@@ -15,6 +15,13 @@ git clone https://github.com/kuangltw/enterprise-ai-operations-agent.git
 cd enterprise-ai-operations-agent
 cp .env.example .env
 # 編輯 .env，替換所有 change- 開頭的密碼；.env 已由 Git 忽略
+docker compose run --rm agent-migrate
+# 進入此專案的本機資料庫，使用 .env 所填的管理員與資料庫名稱。
+docker compose exec agent-db psql -U agent_app -d agent_ops
+# 在 psql 中執行下列三行，再把登入密碼填入 AGENT_RUNTIME_DATABASE_URL。
+# CREATE ROLE agent_api LOGIN IN ROLE agent_runtime;
+# \password agent_api
+# \q
 docker compose up --build -d
 docker compose ps
 ```
@@ -28,6 +35,8 @@ docker compose ps
 - ASP.NET Core Readiness：`http://127.0.0.1:8080/health/ready`
 
 PostgreSQL（兩個實例）、Redis、Qdrant、MinIO 預設只在 Compose 內部網路提供服務。資料庫使用獨立 Volume（資料卷）。
+
+API 以獨立的 `AGENT_RUNTIME_DATABASE_URL` 登入。首次布建使用上述步驟，若名稱與預設不同，調整指令及連線字串對應的名稱，密碼中的 URI 特殊字元須編碼。已有 0011 資料的環境須先依 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md) 完成清退與換憑證，再啟用上傳。
 
 ## 驗證 Migration
 
@@ -56,10 +65,10 @@ docker compose down -v
 
 ## 已知限制與 M1 待辦
 
-- 目前提供健康檢查、登入、目前使用者、登出及本人可存取的租戶讀取端點；租戶 admin 可建立新 User 與非 admin Membership，並變更或撤銷這些成員的角色與資格。使用前須在本機 `.env` 設定至少 32 bytes 的隨機 `JWT_SIGNING_KEY`。未設定或仍為 `change-` 範例值時，登入會回傳 503。首次建立管理員與租戶可在空白資料庫執行 `docker compose run --rm api python -m src.bootstrap_identity`，依終端機提示輸入 Email、租戶名稱與密碼；密碼不應放在指令參數。資料庫已有 User 或 Tenant 時此指令會拒絕重做。公開註冊、完整 RBAC（角色式存取控制）及新 Tenant 寫入 API 仍未實作。
-- 全域 User 停權僅供有 Agent 資料庫操作權限者執行：`docker compose run --rm api python -m src.disable_user`。依提示輸入 Email 並確認；指令會在同筆交易停權 User 及撤銷其所有 Session。租戶 admin API 僅能撤銷其租戶 Membership，無法停用全域帳號。執行前應依組織的操作程序核對身分與影響範圍。
-- 新租戶僅供有 Agent 資料庫操作權限者建立：`docker compose run --rm api python -m src.create_tenant`。依提示輸入租戶名稱、**既有且啟用**的管理員 User Email，再輸入 `CREATE` 確認。租戶與首位 admin Membership 在同筆交易建立；不接受停權帳號。租戶 admin 無權透過 API 自行建立新租戶。
-- 登錄倉庫代碼僅供資料庫操作員執行：`docker compose run --rm api python -m src.register_warehouse`。操作員須先在 ERP 核對倉庫代碼及實際租戶歸屬，再輸入啟用租戶 ID、代碼及 `REGISTER` 確認。資料庫會拒絕同一代碼登錄至其他租戶；此指令本身無法跨資料庫驗證 ERP 資料，禁止把未核實的代碼當成已授權倉庫。
+- 目前提供健康檢查、登入、目前使用者、登出及本人可存取的租戶讀取端點；租戶 admin 可建立新 User 與非 admin Membership，並變更或撤銷這些成員的角色與資格。使用前須在本機 `.env` 設定至少 32 bytes 的隨機 `JWT_SIGNING_KEY`。未設定或仍為 `change-` 範例值時，登入會回傳 503。首次建立管理員與租戶可在空白資料庫執行 `docker compose run --rm --no-deps agent-migrate python -m src.bootstrap_identity`，依終端機提示輸入 Email、租戶名稱與密碼；密碼不應放在指令參數。資料庫已有 User 或 Tenant 時此指令會拒絕重做。公開註冊、完整 RBAC（角色式存取控制）及新 Tenant 寫入 API 仍未實作。
+- 全域 User 停權僅供有 Agent 資料庫操作權限者執行：`docker compose run --rm --no-deps agent-migrate python -m src.disable_user`。依提示輸入 Email 並確認；指令會在同筆交易停權 User 及撤銷其所有 Session。租戶 admin API 僅能撤銷其租戶 Membership，無法停用全域帳號。執行前應依組織的操作程序核對身分與影響範圍。
+- 新租戶僅供有 Agent 資料庫操作權限者建立：`docker compose run --rm --no-deps agent-migrate python -m src.create_tenant`。依提示輸入租戶名稱、**既有且啟用**的管理員 User Email，再輸入 `CREATE` 確認。租戶與首位 admin Membership 在同筆交易建立；不接受停權帳號。租戶 admin 無權透過 API 自行建立新租戶。
+- 登錄倉庫代碼僅供資料庫操作員執行：`docker compose run --rm --no-deps agent-migrate python -m src.register_warehouse`。操作員須先在 ERP 核對倉庫代碼及實際租戶歸屬，再輸入啟用租戶 ID、代碼及 `REGISTER` 確認。資料庫會拒絕同一代碼登錄至其他租戶；此指令本身無法跨資料庫驗證 ERP 資料，禁止把未核實的代碼當成已授權倉庫。
 - C# ERP 只有商品、倉庫與庫存初始資料模型，尚未實作銷售、採購、實際業務工具 API。
 - EF Core 的啟動自動 Migration 只用於本機 Demo；正式環境改以專用部署 Job 執行。
 - React 前端已提供登入、登出、租戶選擇及受保護工作區入口；API 透過同源 Nginx `/api/` 代理呼叫。JWT 只保留在頁面記憶體，重新整理需重新登入。四項業務功能卡片仍標示規劃中，尚無實際業務操作頁面。

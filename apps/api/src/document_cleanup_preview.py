@@ -35,8 +35,17 @@ def preview_upload_cleanup(db: Session, tenant_id: UUID, *,
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValueError("預覽筆數須介於 1 至 100")
 
-    # 單一快照過濾租戶、版本與狀態；跨租戶撞鍵只排除，不洩漏其他租戶。
-    rows = db.execute(text("""
+    # 支援維護窗口中 0011 與 0012 的唯讀預覽，不掃描資料列判斷 schema 版本。
+    has_active_key = db.scalar(text("""
+        SELECT EXISTS (
+            SELECT FROM pg_catalog.pg_attribute
+            WHERE attrelid = 'public.document_versions'::regclass
+              AND attname = 'active_storage_key' AND NOT attisdropped
+        )
+    """))
+    key_column = "active_storage_key" if has_active_key else "storage_key"
+    # 欄名只取自上方固定清單。跨租戶撞鍵只排除，不洩漏其他租戶。
+    rows = db.execute(text(f"""
         SELECT v.document_id, v.id AS version_id, v.storage_status, v.created_at
         FROM document_versions AS v
         JOIN documents AS d ON d.tenant_id = v.tenant_id AND d.id = v.document_id
@@ -46,20 +55,20 @@ def preview_upload_cleanup(db: Session, tenant_id: UUID, *,
           AND v.indexing_status = 'pending'
           AND d.current_version IS DISTINCT FROM v.version
           AND v.created_at <= statement_timestamp() - :minimum_age
-          AND v.storage_key ~ ('^' || CAST(v.tenant_id AS text) || '/' ||
+          AND v.{key_column} ~ ('^' || CAST(v.tenant_id AS text) || '/' ||
               CAST(v.document_id AS text) || '/' || CAST(v.id AS text) ||
-              '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.pdf$')
+              '/[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}\\.pdf$')
           AND NOT EXISTS (
               SELECT 1 FROM document_index_jobs AS j
               WHERE j.tenant_id = v.tenant_id AND j.document_version_id = v.id
           )
           AND NOT EXISTS (
               SELECT 1 FROM document_upload_retired_keys AS r
-              WHERE r.storage_key = v.storage_key
+              WHERE r.storage_key = v.{key_column}
           )
           AND NOT EXISTS (
               SELECT 1 FROM document_versions AS other
-              WHERE other.storage_key = v.storage_key AND other.id <> v.id
+              WHERE other.{key_column} = v.{key_column} AND other.id <> v.id
           )
         ORDER BY v.created_at, v.id
         LIMIT :limit

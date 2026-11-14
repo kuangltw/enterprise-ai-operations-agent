@@ -84,7 +84,7 @@ services:
     build:
       context: ./apps/api
     environment:
-      DATABASE_URL: postgresql+psycopg://${AGENT_DB_USER}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME}
+      DATABASE_URL: ${AGENT_RUNTIME_DATABASE_URL:?請設定獨立且受限的 API 資料庫登入}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
       REDIS_URL: redis://redis:6379/0
       ERP_BASE_URL: http://demo-erp:8080

@@ -37,6 +37,7 @@ def main() -> int:
     env = os.environ.copy()
     env.update({
         "E2E_DB_PASSWORD": secrets.token_hex(24),
+        "E2E_API_DB_PASSWORD": secrets.token_hex(24),
         "E2E_JWT_KEY": secrets.token_hex(48),
         "E2E_WEB_PORT": str(free_port()),
         "E2E_PRIMARY_USER_ID": str(uuid4()),
@@ -55,6 +56,13 @@ def main() -> int:
     ]
     stage = "啟動隔離服務"
     try:
+        subprocess.run(common + ["run", "--rm", "--build", "-T", "agent-migrate"], cwd=ROOT,
+                       env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # 唯一用途是布建本次 tmpfs 資料庫。密碼只經 psql stdin 傳送。
+        subprocess.run(common + ["exec", "-T", "agent-db", "psql", "-U", "e2e", "-d", "e2e",
+                                 "-v", "ON_ERROR_STOP=1"], cwd=ROOT, env=env, check=True, text=True,
+                       input=f"CREATE ROLE e2e_api LOGIN PASSWORD '{env['E2E_API_DB_PASSWORD']}' IN ROLE agent_runtime;\n",
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(common + ["up", "-d", "--build", "--wait"], cwd=ROOT,
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
@@ -62,7 +70,7 @@ def main() -> int:
         seed = common + ["run", "--rm", "--no-deps", "-T"]
         for name in seed_vars:
             seed.extend(["-e", name])
-        seed.extend(["api", "python", "tests/e2e_seed.py"])
+        seed.extend(["-e", "PYTHONPATH=/app", "agent-migrate", "python", "tests/e2e_seed.py"])
         seeded = subprocess.run(seed, cwd=ROOT, env=env, check=False,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 text=True)

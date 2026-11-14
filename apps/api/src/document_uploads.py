@@ -1,211 +1,137 @@
-"""文件上傳的預約與儲存交易。
-
-PostgreSQL 保存權限、冪等鍵與索引工作；MinIO 保存原始 PDF。兩者沒有
-共同交易，因此寫入結果不明時先讀回對帳，再提交 `stored` 與待索引工作。
-版本發布及 Worker 消費由後續模組處理。
-"""
+"""上傳交易與物件對帳。資料庫授權綁定單一世代，外部 I/O 不持資料庫鎖。"""
 
 from dataclasses import dataclass
 from hashlib import sha256
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from minio import Minio
+from minio.error import MinioException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from urllib3.exceptions import HTTPError
 
-from .object_storage import (
-    MAX_PDF_BYTES, PreparedPdf, StoredPdf, reserve_pdf_key,
-    store_prepared_pdf, verify_stored_pdf,
-)
-from .role_policy import allows
+from .object_storage import MAX_PDF_BYTES, PreparedPdf, store_prepared_pdf, verify_stored_pdf
 
 
 class UploadForbidden(PermissionError):
-    """使用者沒有在目前租戶上傳文件的資格。"""
+    """交易內重驗工作階段、租戶或成員資格失敗。"""
 
 
 class IdempotencyConflict(ValueError):
-    """同一冪等鍵已對應其他上傳請求。"""
+    """預約身分、內容、ACL 或預期世代不符。"""
 
 
 class StoredObjectMissing(FileNotFoundError):
-    """已標示儲存完成的版本缺少可核對的物件。"""
+    """物件尚無法驗證，呼叫者可用同一冪等鍵重新對帳。"""
 
 
 @dataclass(frozen=True)
-class ReservedUpload:
-    """預約版本的識別與狀態；`was_existing` 表示冪等重試。"""
+class UploadRequest:
+    """由已驗證的 API context 建立，包含 DB 重新授權及核對內容所需欄位。"""
+
+    tenant_id: UUID
+    user_id: UUID
+    session_id: UUID
+    request_id: UUID
+    title: str
+    pdf: PreparedPdf
+
+
+@dataclass(frozen=True)
+class UploadAttempt:
+    """一次提交的鍵與世代。只有首次確認提交的 put 授權可發送寫入。"""
+
     document_id: UUID
     version_id: UUID
     storage_key: str
-    storage_status: str
-    was_existing: bool
+    generation: UUID
+    attempt_id: UUID | None
+    action: str
 
 
-def _validate_prepared(prepared: PreparedPdf) -> None:
-    """防止呼叫端直接建構不一致的 PreparedPdf，避免錯誤摘要入庫。"""
-    if (prepared.size != len(prepared.data) or prepared.size > MAX_PDF_BYTES
-            or not prepared.data.startswith(b"%PDF-")
-            or prepared.sha256 != sha256(prepared.data).hexdigest()):
-        raise ValueError("PDF 準備資料不一致")
-
-
-def _lock_upload_member(db: Session, tenant_id: UUID, user_id: UUID) -> None:
-    """鎖定目前啟用的 User／Tenant／Membership，避免寫入期間權限變更。"""
-    membership = db.execute(text("""
-        SELECT m.role FROM memberships AS m
-        JOIN tenants AS t ON t.id = m.tenant_id
-        JOIN users AS u ON u.id = m.user_id
-        WHERE m.tenant_id = :tenant_id AND m.user_id = :user_id
-          AND t.status = 'active' AND u.status = 'active'
-        FOR UPDATE OF m, t, u
-    """), {"tenant_id": str(tenant_id), "user_id": str(user_id)}).mappings().first()
-    if membership is None or not allows(membership["role"], "document.upload"):
-        raise UploadForbidden("沒有上傳文件的權限")
-
-
-def _record_failed_upload(db: Session, tenant_id: UUID, version_id: UUID) -> None:
-    """在版本鎖下記錄可重試失敗；提交結果不明時由同鍵重試重新對帳。"""
-    db.execute(text("""
-        UPDATE document_versions SET storage_status = 'failed'
-        WHERE tenant_id = :tenant_id AND id = :version_id
-          AND storage_status IN ('pending_upload', 'failed')
-    """), {"tenant_id": str(tenant_id), "version_id": str(version_id)})
-    db.commit()
-
-
-def reserve_document_upload(db: Session, tenant_id: UUID, user_id: UUID,
-                            title: str, idempotency_key: UUID,
-                            prepared: PreparedPdf) -> ReservedUpload:
-    """預約新文件或回傳同鍵、同建立者與內容的既有預約。
-
-    此函式自行提交或回滾 DB Session。`prepared` 由 `prepare_pdf` 取得；
-    重新核對內容後鎖定成員與租戶，再以租戶加冪等鍵序列化預約。
-    新文件只授予建立者 ACL，尚無 MinIO 物件。權限不足與同鍵內容衝突
-    分別拋出 UploadForbidden、IdempotencyConflict；資料庫錯誤向上傳遞。
-    """
-    normalized_title = title.strip()
-    if not normalized_title or len(normalized_title) > 255:
-        raise ValueError("文件標題不符合長度限制")
-    _validate_prepared(prepared)
+def _run_transaction(db: Session, statement: str, parameters: dict):
     try:
-        _lock_upload_member(db, tenant_id, user_id)
-
-        # 同租戶同鍵請求只能有一筆預約；唯一約束仍是最後防線。
-        db.execute(text("""
-            SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))
-        """), {"lock_key": f"document-upload:{tenant_id}:{idempotency_key}"})
-        existing = db.execute(text("""
-            SELECT v.id AS version_id, v.document_id, v.storage_key,
-                   v.storage_status, v.sha256, d.title, d.owner_id
-            FROM document_versions AS v
-            JOIN documents AS d ON d.tenant_id = v.tenant_id AND d.id = v.document_id
-            WHERE v.tenant_id = :tenant_id AND v.idempotency_key = :idempotency_key
-        """), {"tenant_id": str(tenant_id),
-               "idempotency_key": str(idempotency_key)}).mappings().first()
-        if existing is not None:
-            if (existing["owner_id"] != user_id or existing["title"] != normalized_title
-                    or existing["sha256"] != prepared.sha256):
-                raise IdempotencyConflict("冪等鍵已用於其他文件或內容")
-            result = ReservedUpload(existing["document_id"], existing["version_id"],
-                                    existing["storage_key"], existing["storage_status"],
-                                    True)
-            db.commit()
-            return result
-
-        document_id, version_id = uuid4(), uuid4()
-        storage_key = reserve_pdf_key(tenant_id, document_id, version_id)
-        db.execute(text("""
-            INSERT INTO documents (id, tenant_id, title, owner_id)
-            VALUES (:document_id, :tenant_id, :title, :user_id)
-        """), {"document_id": str(document_id), "tenant_id": str(tenant_id),
-               "title": normalized_title, "user_id": str(user_id)})
-        db.execute(text("""
-            INSERT INTO document_versions
-                (id, tenant_id, document_id, version, storage_key, sha256, idempotency_key)
-            VALUES (:version_id, :tenant_id, :document_id, 1, :storage_key,
-                    :sha256, :idempotency_key)
-        """), {"version_id": str(version_id), "tenant_id": str(tenant_id),
-               "document_id": str(document_id), "storage_key": storage_key,
-               "sha256": prepared.sha256, "idempotency_key": str(idempotency_key)})
-        db.execute(text("""
-            INSERT INTO document_user_acl (tenant_id, document_id, user_id)
-            VALUES (:tenant_id, :document_id, :user_id)
-        """), {"tenant_id": str(tenant_id), "document_id": str(document_id),
-               "user_id": str(user_id)})
+        result = db.execute(text(statement), parameters)
+        row = result.mappings().one()
         db.commit()
-        return ReservedUpload(document_id, version_id, storage_key,
-                              "pending_upload", False)
+        return row
+    except DBAPIError as exc:
+        db.rollback()
+        domain_error = {
+            "P1201": UploadForbidden,
+            "P1202": IdempotencyConflict,
+            "P1203": StoredObjectMissing,
+        }.get(getattr(exc.orig, "sqlstate", None))
+        if domain_error is not None:
+            raise domain_error("上傳授權、狀態或世代驗證未通過") from exc
+        raise
     except Exception:
         db.rollback()
         raise
 
 
-def complete_document_upload(db: Session, client: Minio, bucket: str,
-                             tenant_id: UUID, user_id: UUID,
-                             idempotency_key: UUID,
-                             prepared: PreparedPdf) -> StoredPdf:
-    """對帳預約版本，必要時寫入 MinIO，再原子登錄儲存與索引工作。
+def _scope(request: UploadRequest) -> dict:
+    return {
+        "tenant": request.tenant_id,
+        "actor": request.user_id,
+        "session": request.session_id,
+        "request_id": request.request_id,
+    }
 
-    此函式自行提交或回滾 DB Session，外部 I/O 期間持有成員與版本鎖。
-    寫入回應遺失時讀回核對；已確認缺少物件的寫入失敗會登記 failed，
-    其他無法確認的結果保留原狀。呼叫端可用相同冪等鍵重新對帳；
-    DB 提交結果不明時不可推定提交失敗或刪除物件。已標示 stored 卻缺物件時拒絕回報成功。
-    不發送 Celery 工作，也不發布 current_version。
-    """
-    _validate_prepared(prepared)
+
+def claim_upload(db: Session, request: UploadRequest, *, replace: UUID | None = None) -> UploadAttempt:
+    """提交新 attempt 或取得對帳資訊。提交結果不明時不回傳 PUT 授權。"""
+    pdf = request.pdf
+    if (not request.title or len(request.title) > 255 or "\x00" in request.title
+            or pdf.size != len(pdf.data) or pdf.size > MAX_PDF_BYTES
+            or not pdf.data.startswith(b"%PDF-") or sha256(pdf.data).hexdigest() != pdf.sha256):
+        raise ValueError("上傳標題或 PDF 內容不符")
+    row = _run_transaction(db, """
+        SELECT * FROM upload_recovery.claim(:tenant, :actor, :session, :request_id,
+                                             :title, :digest, :size, :replace)
+    """, {**_scope(request), "title": request.title, "digest": pdf.sha256, "size": pdf.size,
+          "replace": replace})
+    return UploadAttempt(**row)
+
+
+def finish_upload(db: Session, request: UploadRequest, attempt: UploadAttempt, *, verified: bool) -> None:
+    """重新授權並以版本、世代和 attempt 完成或記錄結果未明。"""
+    _run_transaction(db, """
+        SELECT upload_recovery.finish(:tenant, :actor, :session, :request_id,
+                                      :version, :generation, :attempt, :verified)
+    """, {**_scope(request), "version": attempt.version_id, "generation": attempt.generation,
+          "attempt": attempt.attempt_id, "verified": verified})
+
+
+def store_document_upload(db: Session, client: Minio, bucket: str, request: UploadRequest) -> UploadAttempt:
+    """確認完整 PDF 後提交儲存與索引工作。已領用鍵只讀回對帳，不直接重送 PUT。"""
+    attempt = claim_upload(db, request)
+    pdf = request.pdf
+
+    def verify(current: UploadAttempt) -> bool:
+        return verify_stored_pdf(client, bucket, request.tenant_id, current.document_id,
+                                 current.version_id, current.storage_key, pdf.sha256, pdf.size)
+
+    if attempt.action == "verify":
+        if verify(attempt):
+            finish_upload(db, request, attempt, verified=True)
+            return attempt
+        if attempt.attempt_id is None:
+            raise StoredObjectMissing("舊版已儲存物件不存在")
+        attempt = claim_upload(db, request, replace=attempt.attempt_id)
+
     try:
-        _lock_upload_member(db, tenant_id, user_id)
-        row = db.execute(text("""
-            SELECT v.id AS version_id, v.document_id, v.storage_key,
-                   v.storage_status, v.sha256, d.owner_id, d.status,
-                   EXISTS (
-                       SELECT 1 FROM document_user_acl AS ua
-                       WHERE ua.tenant_id = d.tenant_id AND ua.document_id = d.id
-                         AND ua.user_id = :user_id
-                       FOR SHARE
-                   ) AS creator_has_acl
-            FROM document_versions AS v
-            JOIN documents AS d ON d.tenant_id = v.tenant_id AND d.id = v.document_id
-            WHERE v.tenant_id = :tenant_id AND v.idempotency_key = :idempotency_key
-            FOR UPDATE OF v, d
-        """), {"tenant_id": str(tenant_id), "user_id": str(user_id),
-               "idempotency_key": str(idempotency_key)}).mappings().first()
-        if (row is None or row["owner_id"] != user_id or row["status"] != "active"
-                or not row["creator_has_acl"] or row["sha256"] != prepared.sha256):
-            raise IdempotencyConflict("上傳預約不存在或內容不符")
-
-        key = row["storage_key"]
-        ids = (tenant_id, row["document_id"], row["version_id"])
-        exists = verify_stored_pdf(client, bucket, *ids, key,
-                                   prepared.sha256, prepared.size)
-        if row["storage_status"] == "stored" and not exists:
-            raise StoredObjectMissing("已儲存的文件物件不存在")
-        if not exists:
-            try:
-                store_prepared_pdf(client, bucket, *ids, prepared, key)
-            except Exception:
-                # 寫入可能已成功但回應遺失；僅明確缺少物件時記錄失敗。
-                if not verify_stored_pdf(client, bucket, *ids, key,
-                                         prepared.sha256, prepared.size):
-                    _record_failed_upload(db, tenant_id, row["version_id"])
-                    raise
-            if not verify_stored_pdf(client, bucket, *ids, key,
-                                     prepared.sha256, prepared.size):
-                _record_failed_upload(db, tenant_id, row["version_id"])
-                raise StoredObjectMissing("寫入後找不到文件物件")
-        db.execute(text("""
-            UPDATE document_versions SET storage_status = 'stored'
-            WHERE tenant_id = :tenant_id AND id = :version_id
-        """), {"tenant_id": str(tenant_id), "version_id": str(row["version_id"])})
-        # 與儲存狀態同筆提交；重試不能建立第二份索引工作。
-        db.execute(text("""
-            INSERT INTO document_index_jobs (tenant_id, document_version_id)
-            VALUES (:tenant_id, :version_id)
-            ON CONFLICT (tenant_id, document_version_id) DO NOTHING
-        """), {"tenant_id": str(tenant_id), "version_id": str(row["version_id"])})
-        db.commit()
-        return StoredPdf(key=key, sha256=prepared.sha256, size=prepared.size)
-    except Exception:
-        db.rollback()
-        raise
+        store_prepared_pdf(client, bucket, request.tenant_id, attempt.document_id,
+                           attempt.version_id, pdf, attempt.storage_key)
+    except (MinioException, HTTPError, OSError):
+        # 即使 PUT 報錯，物件仍可能存在。未知結果後只在新世代寫入。
+        if not verify(attempt):
+            finish_upload(db, request, attempt, verified=False)
+            raise
+    else:
+        if not verify(attempt):
+            finish_upload(db, request, attempt, verified=False)
+            raise StoredObjectMissing("無法驗證本次寫入")
+    finish_upload(db, request, attempt, verified=True)
+    return attempt

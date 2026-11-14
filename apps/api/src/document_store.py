@@ -45,7 +45,7 @@ def get_document_store(config: Settings = settings) -> DocumentStore:
     try:
         client = Minio(endpoint, access_key=access_key,
                        secret_key=secret_key, secure=config.minio_secure,
-                       # 上傳交易持有資料庫鎖；寫入結果由應用層對帳。
+                       # 寫入結果由應用層以持久 attempt 與原鍵對帳。
                        http_client=PoolManager(timeout=Timeout(connect=2, read=5),
                                                retries=False))
     except ValueError as exc:

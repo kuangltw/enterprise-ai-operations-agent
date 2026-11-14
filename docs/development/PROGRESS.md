@@ -14,14 +14,25 @@
 
 ## 下一個任務
 
+1. M2 主線進入 PDF Parsing（PDF 解析）、Chunking（區塊切分）與 Embedding（向量嵌入）。先驗證合成 PDF 的隔離與資源限制，再建立只接受已儲存、有效世代且同租戶的索引工作消費入口。發布與檢索待各自驗收。
+2. Cleaner 開發停在 `waiting_fence`。寫入排空、正式租戶隔離、故障還原與刪除授權仍未驗證。
+
 > 2026-11-13 [儲存安全性實證](../testing/M2-01-STORAGE-SAFETY-PROOF.md)完成，獨立安全審查為 **CONDITIONAL PASS**。已實測晚到 PUT 在 DELETE 後重建舊鍵，新世代的獨立鍵未受影響。可靠寫入排空及部署安全條件仍待驗，正式 Cleaner DELETE 維持封鎖。
 
 > 2026-11-13 第三切片安全設計：新增 [清理設計與待執行測試矩陣](../architecture/M2-01-CLEANUP-DESIGN.md)。獨立安全審查為 **CONDITIONAL PASS**；舊 PUT 排空、故障還原與資料面隔離仍有 High 未驗證，**不得開始正式刪除實作**。
 
 > 2026-11-13 獨立複驗：第二切片唯讀範圍為 **CONDITIONAL PASS**；第三切片高風險刪除實作仍受阻，詳見 [獨立驗證報告](INDEPENDENT-REVIEW-M2-01.md)。下方既有工作清單與 agy 歷史測試記錄不代表解除此限制。
 
-1. M2-01 第三切片放行前，先驗證舊鍵寫入排空、正式部署的租戶資料面隔離、永久墓碑的 Migration 與容錯還原，以及正式入口共用鎖序。RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
-2. 每完成小任務更新本檔：日期、檔案、測試指令、執行結果、Commit SHA、資安風險及下一項工作。
+RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
+
+## 2026-11-15 M2-01 安全上傳恢復
+
+- 本機 `main` 起始乾淨，與遠端同為 `ed99d55`。該提交的 [0011 專項](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43642403140)、[通用 CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43642403125)及[機密掃描](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43642403106)成功。本輪未 Push。
+- 初評及差異重評命中租戶／ACL、交易與鎖、前向 Migration、並行、冪等及復原。Migration／資料約束 +2，影響上傳入口、資料庫、部署相容性及 API 錯誤語意 +2，無額外未知規格 +0，共 4 分。Sol High Architect 完成前置及差異審查，Sol High Security Reviewer 獨立複驗為 **CONDITIONAL PASS**，本輪程式無 Critical／High 提交阻擋。
+- `0012_upload_recovery` 持久化 attempt 與有效世代，保留 0011 外鍵、觸發器及永久墓碑。同版本原子換鍵固定版本識別、版本號、摘要及冪等鍵。完成、失敗、換鍵與索引工作登錄共用鎖序。舊版查詢原儲存鍵欄位在 I/O 前被拒。既有未完成的 0011 預約拒絕自動換鍵。
+- `python scripts/testing/run_key_registry.py --pull` 在隔離 PostgreSQL／MinIO 用合成資料共 **51 passed**，依序為 9、9、10、1、22；兩次測試選擇分別執行既有資料遷移及其餘 0012 案例。實測同鍵恢復、延遲 PUT、ACL 撤銷、租戶限制、舊 SQL 拒絕、換鍵回滾、索引唯一及 6 MiB 單 PUT。COMMIT 回應不明透過三種 `Session.commit` 注入模擬，未做 0012 真實線路故障切換。未發送 MinIO DELETE。
+- `python scripts/testing/run_m1_e2e.py` 以獨立 API 資料庫登入執行 Playwright，**5 passed**。 `docker compose --env-file .env.example config --quiet` 通過。新版專項與通用工作待後續 Push 確認。提交與掃描以本輪交付回報及 Git 紀錄為準。
+- 正式部署仍須預演維護切換、清退舊程序和連線、撤換既有 PostgreSQL／MinIO 憑證，以及確認目標角色與故障復原。正式 Cleaner DELETE 持續封鎖。 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md)
 
 ## 2026-11-15 M2-01 換鍵決策、隔離原型與 0011 專項 CI
 

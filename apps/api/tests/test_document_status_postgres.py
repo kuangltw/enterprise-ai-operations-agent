@@ -89,7 +89,7 @@ def test_document_status_shows_latest_version_only_to_acl_member(monkeypatch):
                 version_id = uuid4()
                 connection.execute(text("""
                     INSERT INTO document_versions
-                        (id, tenant_id, document_id, version, storage_key, sha256,
+                        (id, tenant_id, document_id, version, active_storage_key, sha256,
                          storage_status, indexing_status)
                     VALUES (:id, :tenant_id, :document_id, :version, :storage_key,
                             :sha256, :storage_status, :indexing_status)

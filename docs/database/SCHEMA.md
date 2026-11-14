@@ -359,7 +359,14 @@ ERP 端使用 PostgreSQL Transaction（交易）與 Unique Constraint（唯一�
 - **換鍵原型與正式 Schema。** 0011 的 `protect_document_version_identity` Trigger 禁止更新 `document_versions.storage_key`。隔離原型保留 Trigger 與複合外鍵，新增專用角色及操作結果表，驗證同版本原子換鍵。正式能力需另行設計前向 Migration 與更新上傳、索引、發布的授權和世代條件。 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md)
 - Registry 不提供鍵輪替／恢復服務，也不實作 Cleaner 或物件 DELETE。`waiting_fence` 不是刪除授權；可靠排空舊 PUT、正式租戶資料面隔離與故障復原仍是未解除的放行條件。
 
-## 9. 待實作營運資料表與 Migration 限制
+## 9. 上傳恢復（Migration `0012_upload_recovery`）
+
+- `document_versions.storage_key` 改名為 `active_storage_key`。PostgreSQL 保留生成欄位及複合外鍵的欄位相依。舊版程式讀取原欄名會在物件 I/O 前失敗。版本的 `recovery_managed` 在建立時固定，既有資料預設為 false。
+- `upload_recovery.attempts` 透過完整 Registry 身分外鍵綁定租戶、文件、版本、物件鍵與世代。每個鍵只領用一次，固定操作者及內容長度，摘要沿用不可變的版本 SHA-256。狀態為 `armed`、`uncertain`、`stored` 或 `waiting_fence`，其中退役及替換紀錄永久保留，沒有物件刪除入口。
+- 受控函式先重驗工作階段、成員與 ACL，再依共同鎖序讀取當前世代。原 attempt ID 作為換代條件。新鍵登錄、版本切換、舊鍵退役及新 attempt 一筆提交。完成只有在當前世代與 attempt 相符時才原子更新 `stored` 並新增唯一索引工作。
+- 執行角色只有文件中繼資料欄位及受控函式的權限。獨立管理角色負責 DDL 與受限登入布建。既有資料保持原始世代，舊未完成上傳暫不自動輪替。0012 拒絕降版。 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md)
+
+## 10. 待實作營運資料表與 Migration 限制
 
 `background_jobs`、`audit_logs`、`llm_usage`、`erp_tool_calls` 用於工作、稽核、成本與工具歷程。所有 Tenant 資料需補齊複合 `(tenant_id,id)` FK 或等效強制不變條件，並評估 PostgreSQL RLS（資料列層級安全）。
 

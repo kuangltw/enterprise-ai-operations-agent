@@ -116,6 +116,8 @@ def store_prepared_pdf(client: Minio, bucket: str, tenant_id: UUID,
         data=BytesIO(prepared.data),
         length=prepared.size,
         content_type="application/pdf",
+        # 上限內只送單一 PUT，避免 multipart 失敗觸發 SDK 的 abort DELETE。
+        part_size=MAX_PDF_BYTES,
     )
     return StoredPdf(key=reserved_key, sha256=prepared.sha256, size=prepared.size)
 

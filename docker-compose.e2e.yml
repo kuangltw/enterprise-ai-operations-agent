@@ -35,7 +35,7 @@ services:
     build: ./apps/api
     environment:
       PYTHONPATH: /app
-      DATABASE_URL: postgresql+psycopg://e2e:${E2E_DB_PASSWORD}@agent-db:5432/e2e
+      DATABASE_URL: postgresql+psycopg://e2e_api:${E2E_API_DB_PASSWORD:?由 E2E 執行器產生執行角色密碼}@agent-db:5432/e2e
       JWT_SIGNING_KEY: ${E2E_JWT_KEY:?由 E2E 執行器產生測試簽章金鑰}
       REDIS_URL: redis://redis:6379/0
     depends_on:

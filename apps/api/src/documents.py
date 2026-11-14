@@ -20,11 +20,10 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from urllib3.exceptions import HTTPError
 
-from .auth import AuthError, get_db
+from .auth import AuthError, Principal, get_current_user, get_db
 from .document_store import DocumentStoreUnavailable, get_document_store
 from .document_uploads import (
-    IdempotencyConflict, UploadForbidden,
-    complete_document_upload, reserve_document_upload,
+    IdempotencyConflict, UploadForbidden, UploadRequest, store_document_upload,
 )
 from .object_storage import (
     MAX_PDF_BYTES, InvalidPdf, PdfTooLarge, StoredPdfMismatch, prepare_pdf,
@@ -98,18 +97,16 @@ async def _bounded_upload_body(request: Request):
     yield bytes(body)
 
 
-def _store_upload(db: Session, context: TenantContext, idempotency_key: UUID,
+def _store_upload(db: Session, context: TenantContext, principal: Principal, idempotency_key: UUID,
                   title: str, file: UploadFile) -> DocumentUploadAccepted:
     """驗證檔頭後委派既有交易；失敗時保留可用同鍵對帳的預約。"""
     try:
         prepared = prepare_pdf(file.file)
         store = get_document_store()
-        reserved = reserve_document_upload(
-            db, context.tenant_id, context.user_id, title, idempotency_key, prepared,
-        )
-        complete_document_upload(
-            db, store.client, store.bucket, context.tenant_id, context.user_id,
-            idempotency_key, prepared,
+        reserved = store_document_upload(
+            db, store.client, store.bucket,
+            UploadRequest(context.tenant_id, principal.user_id, principal.session_id,
+                          idempotency_key, title, prepared),
         )
     except PdfTooLarge as exc:
         raise AuthError(413, "PDF_TOO_LARGE", "PDF 超過大小限制") from exc
@@ -135,7 +132,7 @@ def _store_upload(db: Session, context: TenantContext, idempotency_key: UUID,
         413: {"description": "PDF 或 multipart 請求超過大小限制"},
         415: {"description": "媒體類型或 PDF 檔頭不符"},
         422: {"description": "請求資料不符規定"},
-        503: {"description": "目前無法確認文件已儲存"},
+        503: {"description": "目前無法確認文件已儲存，可使用相同冪等鍵重試對帳"},
     },
     openapi_extra={"requestBody": {"required": True, "content": {
         "multipart/form-data": {"schema": {
@@ -149,6 +146,7 @@ async def upload_document(
     request: Request,
     idempotency_key: UUID = Header(alias="Idempotency-Key"),
     context: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DocumentUploadAccepted:
     """授權後收下新文件；202 表示已儲存並待處理，原文仍未發布。"""
@@ -173,7 +171,7 @@ async def upload_document(
             raise AuthError(422, "VALIDATION_ERROR", "文件標題不符規定")
         if file.content_type != "application/pdf":
             raise AuthError(415, "INVALID_PDF", "檔案媒體類型須為 application/pdf")
-        return await run_in_threadpool(_store_upload, db, context, idempotency_key, title, file)
+        return await run_in_threadpool(_store_upload, db, context, principal, idempotency_key, title, file)
     finally:
         await form.close()
 

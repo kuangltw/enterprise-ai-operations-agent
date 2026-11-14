@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import DBAPIError
 
 from src import documents
-from src.auth import get_db, get_signing_key
-from src.document_store import DocumentStoreUnavailable
+from src.auth import Principal, get_current_user, get_db, get_signing_key
+from src.document_store import DocumentStore, DocumentStoreUnavailable
 from src.main import app
 from src.tenant_context import TenantContext, get_tenant_context
 
@@ -21,6 +21,8 @@ def upload_client(monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: None)
     monkeypatch.setitem(app.dependency_overrides, get_tenant_context,
                         lambda: TenantContext(tenant_id, user_id, "合成租戶", "staff"))
+    monkeypatch.setitem(app.dependency_overrides, get_current_user,
+                        lambda: Principal(user_id, uuid4(), "synthetic@example.invalid"))
 
     def unavailable():
         raise DocumentStoreUnavailable("合成測試環境無儲存設定")
@@ -73,12 +75,12 @@ def test_upload_rejects_oversized_stream_without_content_length(upload_client, m
 
 def test_upload_returns_503_without_database_error_details(upload_client, monkeypatch):
     client, headers = upload_client
-    monkeypatch.setattr(documents, "get_document_store", lambda: object())
+    monkeypatch.setattr(documents, "get_document_store", lambda: DocumentStore(object(), "synthetic"))
 
     def fail_reservation(*args):
         raise DBAPIError("synthetic query", {}, Exception("synthetic database detail"))
 
-    monkeypatch.setattr(documents, "reserve_document_upload", fail_reservation)
+    monkeypatch.setattr(documents, "store_document_upload", fail_reservation)
     response = client.post(PATH, headers=headers, data={"title": "合成文件"},
                            files={"file": ("sop.pdf", b"%PDF-1.4", "application/pdf")})
     assert response.status_code == 503

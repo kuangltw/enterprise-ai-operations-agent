@@ -37,7 +37,7 @@ def test_upload_state_and_idempotency_are_tenant_scoped():
                 version_id = uuid4()
                 return connection.execute(text("""
                     INSERT INTO document_versions
-                    (id, tenant_id, document_id, version, storage_key, sha256, idempotency_key)
+                    (id, tenant_id, document_id, version, active_storage_key, sha256, idempotency_key)
                     VALUES (:id, :tenant_id, :document_id, :version, :storage_key,
                             :sha256, :idempotency_key)
                     RETURNING storage_status
