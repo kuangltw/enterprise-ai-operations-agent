@@ -25,6 +25,29 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-22 M2-02 grant 與清理驗證續作
+
+- 五小時額度恢復後續接，保留所有未提交成果；Worker 保持停用、0013 保持草稿，未執行 Cleaner DELETE、提交或 Push。現有文件恢復點為 `ce0e68a145ad8ec373d2ed49844727780e6d7a61`，不含未驗收程式。
+- grant 原型先於隔離 PostgreSQL 執行 **28 passed**；其後補齊同鍵並行、撤權／完成鎖序、有效異租戶身分混搭及真正安裝前既存 0012 工作。主代理用 `python scripts/testing/run_index_grant_isolated.py` 在兩個一次性環境重跑，主要集合 **44 passed、1 deselected**，既存工作集合 **1 passed、44 deselected**。`verified` 為合成輸入，提交不明為實際成功後在應用層注入例外；未驗 MinIO、真正網路斷線或 failover。
+- Sol High 在隔離原型範圍確認上傳 owner 可被登入角色繼承以偽造 grant 的 High 已關閉；其後提出的對帳前後快照與真實異租戶 SQLSTATE 兩項測試 Medium，修正後受影響案例 **2 passed、43 deselected**，Sol High 唯讀複驗通過。前述 44+1 是這兩項最後修訂前的完整結果；消費端 grant／世代核驗、階段許可、可信 Parser、部署及端對端尚未完成。實際審查回合的模型／強度已確認為 `gpt-6.1-sol`／`high`。
+- Parser 清理測試曾補強僅允許經核驗的直接 `Popen` 子程序發訊號，後代僅觀察；Sol High 限定原語靜態複驗未見新 High，但 pin 失敗後的回收與未清理狀態尚未完成。原完整草稿保留為非執行 `.snapshot`。最新假程序測試為 **29 tests、6 errors**（`DirectChildSupervisor` 尚未實作），之後的測試調整未重跑；`run_stage` 仍強制拒絕，未執行真實四窗口或對真實程序發訊號。
+- 最後查詢五小時額度剩餘 **14%**，依主人指示停止新工作。尚無可宣稱完成並驗收的程式功能階段，所有程式、測試及 Migration 草稿保留未提交；不得啟用 Worker、正式化 0013、執行 Cleaner DELETE 或開始 Embedding／Qdrant。
+- 主人要求未驗收時也保留可交接的恢復點。由於未解除 High 的程式差異尚缺必要 Sol High 複驗，依專案風險政策不納入程式 Commit；已建立 [交接確認清單](M2-02-HANDOFF.md)與本機 `drafts/m2-02-uncommitted-20261122.zip`，包含當時 29 個未提交檔案的 SHA-256 清單。建立前 Gitleaks 通過，逐檔讀回雜湊符合；快照不在 Git 提交內，原工作區保留。
+
+## 2026-11-20 M2-02 授權與隔離續作
+
+- 主人要求按完成階段建立可恢復 Commit；授權 ADR 與當時進度已以 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 建立文件階段 Commit，暫存 Gitleaks 與 Git Hook 均通過。該提交只含文件，不代表未追蹤的程式草稿已提交或驗收；未 Push。
+- 授權世代獨立原型在一次性 PostgreSQL **26 passed**，Sol High 限定範圍複驗未見新 High；部署仍須維護窗口禁止新連線及權限變更，備份還原／故障切換仍須外部復原世代或受控對帳。未正式套用。
+- 新增隔離 grant 原型：在 0012 前向替換函式中嘗試同交易保存工作、來源 attempt 與五個世代快照，隔離 PostgreSQL **11 passed**；`verified` 為合成測試輸入，未驗 MinIO。Sol High 發現上傳 owner 的成員可繞過 Session／ACL 直接偽造 grant 的 High，以及分開安裝時未完整重驗 epoch 邊界；正在修正，尚不得視為可信 grant。
+- 既有 Parser 實驗新增四個 Launcher SIGKILL 窗口，**1 passed（4 subtests）**；每個合成場景追蹤四個 pidfd 並觀察程序退出。解析窗口為合成回呼，pidfd 可讀不證明 zombie 已回收；Launcher 自身清理、不可變 rootfs、正式部署與跨工作完整隔離仍待驗。
+- 上述四窗口結果經 Sol High 複審發現測試程式存在 PID 重用後誤殺無關程序的 High：舊版僅保存 PID，未在 pidfd 開啟時核對發現當下的啟動時間與父子身分。舊測試不得再執行或作放行證據；需先修正身分核驗、補負測，並由 Sol High 重驗後才可安全重跑。
+- Worker 日誌探針補上提交成功後注入回覆遺失；一次性 PostgreSQL 的合成應用程式／資料庫日誌測試通過，不證明真實網路中斷或代理／APM。SQLAlchemy DEBUG 漂移防護與實際 bind 變動的無網路容器單元測試 **16 passed**。Worker 入口仍停用；0013、epoch、grant 均為未提交草稿，完整安全審查仍為 REQUEST CHANGES。
+- Sol High 發現 grant 的 `agent_upload_owner` 權限可能被可登入角色或 ADMIN-only 路徑取得，直接偽造工作與 grant；分開安裝時也須重驗 epoch 不變條件。grant 草稿已開始加入 owner／角色閉包與 epoch 漂移檢查，**新增負測尚未執行、修正未經獨立複驗，High 不得視為解除**。最近一輪乾淨正向 **11 passed** 不涵蓋新增負測；強制 grant INSERT 失敗的原子回滾、NOLOGIN 活躍 backend 及完整偽造負測仍待完成。
+- Sol High 發現 Parser 清理實驗的 PID 重用可能誤殺無關程序。已停止四窗口實測，`run_stage` 入口強制拒絕；PID／starttime／父程序世代核對仍未接線。假 `/proc`／pidfd 負測的首次 RED 為 **6 errors**（實作尚不存在），修正後尚未重跑。先前 1 passed 不得用於放行；必須先完成身分核對、負測及 Sol High 重驗，才可考慮安全重跑。
+- 依主人指定的五小時視窗，官方額度降至 **14%** 後停止新工作；上述未完成 SQL／測試與 Parser 實驗皆保留未提交。文件恢復點 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 只包含授權 ADR 與當時進度，**不包含未驗收程式**。未 Push；Worker 保持停用、0013 保留草稿、禁止 Cleaner DELETE。
+- 2026-11-22 恢復後，grant 原型在一次性 PostgreSQL **28 passed、0 skipped**，涵蓋 ADMIN-only、舊連線、runtime 偽造與 grant 寫入失敗回滾；`verified` 僅為合成輸入，未驗 MinIO。其後代理回報補充測試，但執行器來源待核對。Sol High Security Reviewer 靜態複驗先前直接偽造 grant 的 High 在隔離原型範圍內已關閉；指出所稱提交回覆遺失案例僅測正常提交後重播，不能算故障注入，且錯配測試尚缺真實異租戶／其他有效身分。Worker 與正式授權流程仍未完成。
+- Parser 清理測試的身份原語假測試 **14 passed**；Sol High 指出同 clock tick 的 PID 重用仍無法以 starttime 證明安全，且新原語尚未接入實際流程。`run_stage` 繼續拒絕執行；建議合成測試只對自行建立且尚未 reap 的直接子程序發訊號，後代只觀察。正式全組清理仍需可證明歸屬的獨立 cgroup／container，不能以假測試放行。
+
 ## 2026-11-16 M2-02 授權模型續作
 
 - 保留既有未提交成果，起始 HEAD 為 `83dd2be1ccfef0815ea0663b65f6701072a7bf5f`。Worker 入口仍停用，0013 仍為草稿；未操作正式資料、執行 MinIO 物件 DELETE、提交或 Push。初評命中租戶／ACL、交易與鎖、並行及復原強制條件；Migration／約束 +2、跨模組 +2，共 4 分。
