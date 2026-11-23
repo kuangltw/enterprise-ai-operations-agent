@@ -12,6 +12,8 @@
 
 **恢復後最新結果：Canary 測試映像已受控清理。** 額度恢復後完成精確版本來源查證與兩角色重新審查；RepoDigest 僅接受自有 repository@同 manifest 的精確集合。重新排除 17 個容器及掛載引用後，只執行一次非 force／no-prune 完整 ID 清理；後查映像、tag、RepoDigest 不存在、來源映像保留。原始 unknown 與兩次前置拒絕證據仍在，詳見[後續紀錄](M2-02-CANARY-IMAGE.md)。真實容器、userns、持久化／外部監督及 Parser 仍未放行。
 
+**最新純資料切片：** [有界 checkpoint](M2-02-CHECKPOINT-CONTRACT.md) 已實作與測試，修正例外 context 保留底層輸入的 P2 後，全 cleanup **88 tests OK**，兩角色獨立複驗通過。只有編解碼與保守重啟分類，沒有 store 或可恢復操作；所有操作授權 False。下一步先唯讀確認 WSL 原生儲存、權限與時鐘／鎖環境，不假定 `/mnt/c` 能提供所需耐久性。
+
 ## 現況與保護範圍
 
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。
@@ -52,4 +54,4 @@
 - [ ] **端到端與回歸**：以合成 PDF 及隔離 PostgreSQL／MinIO 完成 Upload → Worker → Parser → Chunk；覆蓋多頁、損毀、空白、上限、撤權、世代、競態與復原，並跑上傳／同鍵重試／ACL／登入回歸。不得以合成 `verified=true` 當成 MinIO 驗證。
 - [ ] **放行與提交**：依完整差異重評風險並取得可核對模型與強度的 Sol High 獨立審查；同步 Schema、API、架構、驗收與進度。正式化 Migration 前完成全部安全條件。提交前核對 Staged Diff、Gitleaks 與 Git Hook，使用正體中文 Commit，不 Push。
 
-最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-23 紀錄為準（2026-11-23 於 Docker Desktop `29.9.3` 重跑 `run_index_grant_isolated.py` 為 44 passed, 1 deselected 與 1 passed, 44 deselected；`test_cleanup_identity.py` 為 29 passed）。因目前環境無法確認官方額度且無 `gpt-6.1-sol`／`high` 獨立審查模型，依規範完成兩項小任務後停止新工作並轉為交接。不要把文件恢復點或隔離原型測試誤認為完整功能驗收。
+最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-23 最新紀錄為準。早期恢復環境曾無法確認官方額度與獨立審查模型，因此完成兩項小任務後停止；後續已可取得官方額度並核對兩個審查角色的 `gpt-6.1-sol`／`high` 執行紀錄。這些工具恢復不代表正式功能通過驗收；仍依最新測試、審查範圍與停止條件接續。

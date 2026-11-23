@@ -25,6 +25,15 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 有界 checkpoint 與保守重啟觀察
+
+- 接續 `b4f8a2d`，新增[checkpoint 契約](M2-02-CHECKPOINT-CONTRACT.md)、`cleanup_checkpoint.py` 與專用測試；implementer 唯一負責 source、tester 唯一負責測試，主代理整合文件。初評復原／安全強制條件，重要契約 +2、原跨重啟規格未明 +2，共 4 分；兩角色前置設計拆成純資料切片後，完整差異重評仍命中強制條件、重要契約 +2。
+- 僅接受 4096 bytes 內的固定 14 欄 flat JSON，先掃結構再解碼；拒絕巢狀、重複／未知／缺鍵、錯型、非有限數字及過長數字 token。encode／decode／restart 均重新驗證固定 spec 與歷史狀態、版本、ID、原因及期限一致性。
+- 重啟只回傳觀察：pending 分為 create_unknown，已綁 ID 分為 cleanup_unknown，intent 也不取得建立許可；原始歷史資料保留，三種操作授權均固定 False。不接受現在時鐘、不重用舊 monotonic、不產生可恢復 actor，也沒有檔案儲存、耐久性、防回滾或跨程序 CAS。
+- 首次 RED 為缺少模組；首版全 cleanup 87 tests OK。安全獨立複驗發現 P2：except 內轉成固定錯誤仍經 context 保留底層 JSON／bytes。新增負測先在非法 UTF-8 與 malformed JSON 兩個 subtests 重現，再改為離開 except 後建立固定錯誤；實作者單檔 **11 tests OK（0.007s）**，主代理修後全 cleanup **88 tests OK（0.030s）**。例外 payload／鏈的保護不包含 traceback frame locals，未來記錄器仍不得收集區域變數或原文。
+- Architect 與 Security Reviewer 修後限定複驗均 **PASS，P2 解除**，各自獨立單檔 11 tests OK（0.005s）；另各有 6／257 個額外負向探針通過，前置工程審查曾以實際 ledger 產生 47 個事件結果往返通過，探針不混入保存的測試方法數。兩角色最新 turn_context 已核對 gpt-6.1-sol／high，實作者為 gpt-6.1-terra／medium。
+- 同步契約及交接、檢查註解／Docstring 與完整差異；僅新增此純模組、測試及文件，不變更 API／Migration／正式入口。5 個暫存檔已核對與已審工作檔一致、Gitleaks 掃描通過；Hook 隨提交執行，不 Push，結果與提交識別以 Git 紀錄為準。最近官方五小時剩 42%、每週剩 33%；下一項先做控制端儲存環境的唯讀可行性查核，不直接實作 store。
+
 ## 2026-11-23 RepoDigest 重審與 Canary 映像清理完成
 
 - 主人要求執行下一步後，官方五小時剩餘恢復為 99%、每週剩 42%；由 `40536b2` 接續，三個原有未追蹤檔與 ignored 證據保留。
