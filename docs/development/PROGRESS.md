@@ -25,6 +25,19 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 本輪停止：五小時剩 13%
+
+- 官方五小時 used 87%／剩 **13%**，每週 used 72%／剩 28%；停止新任務、獨立審查與真實實驗，只保存交接文件，未使用重設額度。
+- 本輪已提交 `dc5f6e3` 有界 checkpoint／例外鏈修正與 `4c4588b` 儲存唯讀查核；各自 Gitleaks／Hook 通過，未 Push。checkpoint 純切片已完成雙角色獨立複驗，唯讀查核也完成限定文件複驗。
+- 後續私有目錄探針仍為未追蹤草稿，尚未雙審或真實執行，不納入本次文件保存提交；精確路徑與 SHA-256 見[探針交接](M2-02-STORAGE-PROBE.md)。三個原有未追蹤檔同樣保留。主代理全 cleanup **92 tests OK（0.050s）**，新增 4 項只有模擬拒絕／baseline，不證明 lock／write／rename／fsync／cleanup。
+- 下一輪先核對官方額度、HEAD／Status 與草稿 hash，再依完整差異進行 Architect／Security Reviewer 複驗；未完成前不得執行 `--execute`、提交高風險程式或開放正式 Parser。最後文件保存 SHA 與 Hook 結果以 Git 紀錄為準。
+- 本次停止保存僅 3 份狀態文件，差異重評加分 0、不含程式放行；已核對暫存內容一致、差異格式檢查及 3 檔 Gitleaks 通過，Hook 隨提交執行。
+
+## 2026-11-23 私有臨時目錄能力探針（尚未執行）
+
+- 唯讀前置查核已提交 `4c4588b`，3 檔 Gitleaks／Hook 通過。接續[功能探針契約](M2-02-STORAGE-PROBE.md)：命中並行／復原／清理／隔離安全強制條件，加分 0；兩角色已完成前置設計，實作及真實執行前仍須獨立複驗。
+- implementer 僅負責新 `storage_capability_probe.py`，tester 僅負責新模擬測試。先取得缺 module 的 RED；之後 mock 單檔 4 tests OK，含合法 baseline、import／預設 CLI 不執行、root／UID／路徑／ACL／filesystem 不明拒絕；主代理全 cleanup 92 tests OK。完成時已達額度警戒，完整差異雙審未啟動，不提交這兩個程式檔。未執行 `--execute`、未建立私有目錄或進行真實清理，不能視為通過。
+
 ## 2026-11-23 控制端儲存環境唯讀查核
 
 - checkpoint 純切片已提交 `dc5f6e3`，5 檔 Gitleaks 與 Hook 通過、未 Push。接續[儲存前置查核](M2-02-STORAGE-PREFLIGHT.md)，本項只讀現有環境，加分 0；另取得兩角色前置範圍建議，沒有修改權限或復原邏輯。
