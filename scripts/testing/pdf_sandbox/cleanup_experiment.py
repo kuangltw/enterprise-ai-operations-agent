@@ -98,6 +98,132 @@ def _waitid_nonreaping(fd):
     return os.waitid(os.P_PIDFD, fd, os.WEXITED | os.WNOHANG | os.WNOWAIT)
 
 
+def _waitid_pid_nonreaping(pid):
+    """在未能取得 pidfd 時，以 WNOWAIT 非破壞性觀察直接子程序是否已退出。"""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
+
+def _expected_exitcode(info):
+    """將 siginfo_t 退出原因轉成與 os.waitstatus_to_exitcode 一致的結果。"""
+    if info.si_code == os.CLD_EXITED:
+        return info.si_status
+    if info.si_code in (os.CLD_KILLED, os.CLD_DUMPED):
+        return -info.si_status
+    return None
+
+
+class PinCleanupUnconfirmed(RuntimeError):
+    """固定身分失敗且 pidfd 關閉結果不明；不得重試該 fd 或宣告清理完成。"""
+
+
+class DirectChildSupervisor:
+    """單次使用的直接子程序監督器；身分固定失敗時保留註冊且絕不發訊號。"""
+
+    def __init__(self):
+        self.state = "idle"
+        self._process = None
+        self._handle = None
+        self._wait_ownership_lost = False
+
+    def start(self, command, *, pin_failure_wait=0.5, **kwargs):
+        """啟動單一直接子程序；僅在身分固定成功時回傳 True。
+
+        一般固定失敗最多等待 pin_failure_wait 秒確認自然退出；fd 清理不明
+        或 wait ownership 失效時保留註冊且不再回收。監督器不可重啟。
+        """
+        if self.state != "idle":
+            raise RuntimeError(f"supervisor cannot restart from state {self.state}")
+        if not isinstance(command, (list, tuple)) or not command or kwargs.get("shell"):
+            raise ValueError("direct argv required")
+        _check_reaper_state()
+        process = subprocess.Popen(command, **kwargs)
+        _OWNED_CHILDREN[id(process)] = process
+        self._process = process
+        try:
+            self._handle = _open_direct_child(process)
+        except PinCleanupUnconfirmed:
+            self.state = "cleanup_unconfirmed"
+            return False
+        except ChildProcessError:
+            self._wait_ownership_lost = True
+            self.state = "unconfirmed"
+            return False
+        except Exception:
+            self._handle = None
+            self.state = "unconfirmed"
+            self.reap(timeout=pin_failure_wait)
+            return False
+        self.state = "running"
+        return True
+
+    def request_stop(self):
+        """只對已通過身分固定的直接子程序送出 SIGKILL。"""
+        if self.state != "running" or self._handle is None:
+            return False
+        _signal_direct_child(self._handle)
+        return True
+
+    def reap(self, timeout=0.0):
+        """確認退出並回收；任何身分、wait owner 或關閉不確定皆 fail closed。"""
+        if self.state == "closed":
+            return True
+        if self.state in ("idle", "cleanup_unconfirmed") or self._process is None:
+            return False
+        if self._wait_ownership_lost:
+            return False
+
+        _check_reaper_state()
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                if self._handle is not None:
+                    info = _waitid_nonreaping(self._handle.fd)
+                else:
+                    info = _waitid_pid_nonreaping(self._process.pid)
+            except ChildProcessError:
+                # ECHILD 後原子程序的 wait ownership 已失效；不能接受重用 PID 的結果。
+                self._wait_ownership_lost = True
+                self.state = "unconfirmed"
+                return False
+
+            if info is not None:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.01, remaining))
+
+        expected_rc = _expected_exitcode(info)
+        if getattr(info, "si_pid", None) != self._process.pid or expected_rc is None:
+            self.state = "unconfirmed"
+            return False
+
+        try:
+            pid, status = os.waitpid(self._process.pid, os.WNOHANG)
+        except ChildProcessError:
+            self._wait_ownership_lost = True
+            self.state = "unconfirmed"
+            return False
+        if pid != self._process.pid or os.waitstatus_to_exitcode(status) != expected_rc:
+            self._wait_ownership_lost = True
+            self.state = "unconfirmed"
+            return False
+
+        self._process.returncode = expected_rc
+        if self._handle is not None:
+            fd = self._handle.fd
+            self._handle = None
+            try:
+                os.close(fd)
+            except OSError:
+                self.state = "cleanup_unconfirmed"
+                return False
+
+        _OWNED_CHILDREN.pop(id(self._process), None)
+        self.state = "closed"
+        return True
+
+
 def _verify_direct_child(handle):
     if (not isinstance(handle, DirectChildHandle) or handle.owner_pid != os.getpid()
             or _OWNED_CHILDREN.get(id(handle.process)) is not handle.process):
@@ -109,7 +235,11 @@ def _verify_direct_child(handle):
 
 
 def _open_direct_child(process):
-    """應緊接 Popen 呼叫；無法證明直接子程序或 pidfd 身分時拒絕。"""
+    """應緊接 Popen 呼叫；無法證明直接子程序或 pidfd 身分時拒絕。
+
+    驗證失敗會嘗試關閉本次 pidfd；若關閉失敗，拋出
+    PinCleanupUnconfirmed，呼叫端必須保留未清理狀態且不得重試該 fd。
+    """
     _check_reaper_state()
     if _OWNED_CHILDREN.get(id(process)) is not process or process.returncode is not None:
         raise AssertionError("direct child already reaped")
@@ -119,7 +249,11 @@ def _open_direct_child(process):
         _verify_direct_child(result)
         return result
     except BaseException:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError as error:
+            # close 失敗後 fd 數字可能已被重用；不可讓一般 pin-failure 回收掩蓋此疑慮。
+            raise PinCleanupUnconfirmed("pidfd cleanup could not be confirmed") from error
         raise
 
 

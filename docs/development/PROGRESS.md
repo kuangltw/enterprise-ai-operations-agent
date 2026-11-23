@@ -25,6 +25,16 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 Parser 回收兩項修正
+
+- 依主人指示先提交審查文件 `3cca198`，再執行回歸測試與修正。使用 Git 工作流程、測試先行及分段實作方式；未啟動其他功能開發。
+- 兩項 P2 範圍限停用回收原型；命中復原強制升級，各加分項皆 0，仍取得 Architect 前置設計及最終獨立複驗。完整差異包含前輪暫存的 `DirectChildSupervisor`；主代理核對審查回合 `01a20632-5836-7822-8250-67819bb6f10a` 本輪實際執行為 `gpt-6.1-sol`／`high`。
+- `cleanup_experiment.py` 新增明確的 fd 清理不確定例外，終止於 `cleanup_unconfirmed` 且保留註冊；pin 驗證、pinned／unpinned waitid、waitpid 的 ECHILD 永久阻止後續 wait。新增 `test_cleanup_recovery_regression.py` 7 項全模擬案例，保留正常自然退出對照。既有 29 項原始測試與隔離副本未改。
+- 測試子代理嘗試 WSL agy CLI，以 `/tmp` plan／sandbox 模式取得純文字建議；未提供專案內容，未採用與保留未清理狀態契約牴觸的解除追蹤建議。實作及 Sol High 複驗由本工作流程完成。
+- 修正前首四項新增案例為 **3 failures、1 error**；最終主代理 WSL `python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p "test_cleanup*.py" -v` 為 **36 tests OK（0.019s）**。兩個 Python 檔語法編譯通過；Architect 另以 Windows 受控替身／全 mock 獨立跑出 **36 tests OK（0.013s）**，其 WSL 存取被沙箱拒絕，未宣稱為原生 Linux 實測。
+- Architect 判定兩項 P2 均解除，完整受審差異可提交至保持停用的 WIP，無必要修正。退出條件已達成，詳見 [追加修正與複驗紀錄](M2-02-REVIEW-20261123.md)。最終暫存差異檢查與 5 檔 Gitleaks 掃描通過；Hook 隨提交執行，結果與本項 SHA 以 Git 紀錄為準。最後查詢官方額度五小時剩餘 49%、每週剩餘 61%。
+- 真實四窗口、Worker、正式 Migration 均維持封閉；未執行真實程序中止、MinIO、各層日誌、完整 E2E／回歸或前端測試。此兩項修正不代表完整 M2-02 驗收，不 Push。下一步先設計及獨立審查四窗口流程。
+
 ## 2026-11-23 M2-02 審查環境接續
 
 - 依 [交接清單](M2-02-HANDOFF.md)完成本輪限定審查，詳見 [審查報告](M2-02-REVIEW-20261123.md)。起始 `dev/m2-02-wip`／`9c1bd38`；保留既有暫存與未追蹤變更，未修改原型程式、Commit 或 Push。
