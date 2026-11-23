@@ -2,6 +2,8 @@
 
 更新：2026-11-23。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
 
+本次審查環境已接續，兩個獨立角色的執行紀錄均核對為 `gpt-6.1-sol`／`high`。grant 建立端隔離複驗完成；Parser 回收新增兩項 P2 待修，真實四窗口仍禁止啟動。詳見 [2026-11-23 審查報告](M2-02-REVIEW-20261123.md)；下方先前「模型／額度無法確認」為上一輪交接時狀態。
+
 ## 現況與保護範圍
 
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。
@@ -34,12 +36,12 @@
 
 ## 必須完成的確認清單
 
-- [ ] **grant 偽造防護**：完成並執行 owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造與 epoch 漂移負測；強制 grant INSERT 失敗時須證明整筆交易回滾。將修正交 Sol High 獨立複驗。
+- [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測，本輪重跑為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。此不涵蓋獨立 epoch 測試全集、grant 消費、MinIO 或正式 Migration 放行。
 - [ ] **grant 消費與授權**：可信 Broker 按 ADR 核對原發起者、不可重用授權世代、單租戶綁定、有效儲存鍵與租約；既有工作 fail closed，同鍵重播不刷新授權。補所有撤權／重授、授權取消與兩種提交順序測試。
-- [ ] **Parser 清理測試安全**：`scripts/testing/pdf_sandbox/cleanup_experiment.py` 的 `run_stage` 必須維持拒絕。完成 `DirectChildSupervisor` 身分固定失敗的受控回收與未清理狀態；先跑假 `/proc`／pidfd 測試，經 Sol High 複驗後才考慮真實四窗口。不得對來源不明的 PID 發信號。
+- [ ] **Parser 清理測試安全**：`run_stage` 必須維持拒絕。本輪假 `/proc`／pidfd 測試 29 passed，但 Sol High Architect 全 mock 複驗發現 pin 失敗時 fd 關閉失敗可能誤報 closed，以及 ECHILD 後再次依數字 PID 回收可能誤認新子程序兩項 P2。須補回歸測試、修正並獨立重驗；真實四窗口仍禁止啟動。不得對來源不明的 PID 發信號。
 - [ ] **正式 Parser 隔離**：完成可信啟動器、固定且不含憑證的執行環境、網路／跨工作隔離、CPU／記憶體／程序／輸出／時間上限及強制終止後整組清理；不能把實驗結果視為部署證據。
 - [ ] **敏感文字**：驗證 PostgreSQL、Worker、Parser、代理及 APM 在成功、拒絕、逾時與結果不明時均不記錄文件內容；先前提交後例外是模擬，不是真實斷線或故障切換。
 - [ ] **端到端與回歸**：以合成 PDF 及隔離 PostgreSQL／MinIO 完成 Upload → Worker → Parser → Chunk；覆蓋多頁、損毀、空白、上限、撤權、世代、競態與復原，並跑上傳／同鍵重試／ACL／登入回歸。不得以合成 `verified=true` 當成 MinIO 驗證。
 - [ ] **放行與提交**：依完整差異重評風險並取得可核對模型與強度的 Sol High 獨立審查；同步 Schema、API、架構、驗收與進度。正式化 Migration 前完成全部安全條件。提交前核對 Staged Diff、Gitleaks 與 Git Hook，使用正體中文 Commit，不 Push。
 
-最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-22 紀錄為準。2026-11-23 保存草稿時，`docker version` 無法連接本機 Docker Desktop Linux daemon，因此本輪未重跑容器、整合或端到端測試。29 個暫存檔通過 Gitleaks，實際 Git Commit Hook 亦通過。不要把文件恢復點或隔離原型測試誤認為完整功能驗收。
+最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-23 紀錄為準（2026-11-23 於 Docker Desktop `29.9.3` 重跑 `run_index_grant_isolated.py` 為 44 passed, 1 deselected 與 1 passed, 44 deselected；`test_cleanup_identity.py` 為 29 passed）。因目前環境無法確認官方額度且無 `gpt-6.1-sol`／`high` 獨立審查模型，依規範完成兩項小任務後停止新工作並轉為交接。不要把文件恢復點或隔離原型測試誤認為完整功能驗收。

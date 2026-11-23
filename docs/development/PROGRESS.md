@@ -25,6 +25,22 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 審查環境接續
+
+- 依 [交接清單](M2-02-HANDOFF.md)完成本輪限定審查，詳見 [審查報告](M2-02-REVIEW-20261123.md)。起始 `dev/m2-02-wip`／`9c1bd38`；保留既有暫存與未追蹤變更，未修改原型程式、Commit 或 Push。
+- 命中授權、交易、並行及復原強制條件，Migration／約束 +2、跨模組 +2，共 4 分。已從角色來源及本輪 `turn_context` 核對 Security Reviewer `01a20632-3bd3-74c0-b699-82a4e4cf6165`、Architect `01a20632-5836-7822-8250-67819bb6f10a` 均為 `gpt-6.1-sol`／`high`。
+- 經提升執行權限確認 WSL Ubuntu／Docker Server `29.9.3` 可用。官方額度查詢當時五小時剩餘 68%、每週剩餘 64%；ZIP 與兩組隔離副本雜湊符合交接文件。
+- 主代理重跑假程序測試 **29 tests OK**；兩個一次性 PostgreSQL grant 集合為 **44 passed, 1 deselected** 與 **1 passed, 44 deselected**。grant 建立端限定靜態複驗未見新增可利用缺陷；未重跑獨立 epoch 測試全集，未驗 MinIO 或真實網路故障。
+- Architect 以全 mock 重現兩項 P2：pin 失敗路徑的 fd 關閉錯誤可能誤報 closed；ECHILD 後重試數字 PID 回收可能接受新子程序。29 項既有測試未覆蓋這兩條狀態轉換，須補回歸案例、修正並獨立重驗。
+- `run_stage` 與 Worker 維持拒絕；grant 消費、正式 Parser 隔離、各層敏感日誌及完整 E2E／回歸未完成，整體仍為 REQUEST CHANGES。原有三個暫存檔 Gitleaks 通過；未執行提交 Hook。下一個最小工作為 Parser 兩項回收修正。
+
+## 2026-11-23 M2-02 DirectChildSupervisor 補齊與交接
+
+- 於 `dev/m2-02-wip` 接續；保持 Worker `run_job` 停用、`0013`／epoch／grant 維持草稿、不操作正式資料或 MinIO DELETE、不 Push。
+- 任務一（測試清理安全原型）：於 [cleanup_experiment.py](../../scripts/testing/pdf_sandbox/cleanup_experiment.py) 補齊 `_waitid_pid_nonreaping` 與 `DirectChildSupervisor`（pin 失敗保留 `_OWNED_CHILDREN` 註冊且絕不發訊號，wait owner 不確定、`waitpid` 狀態不符或 `os.close` 失敗皆 fail closed）；`run_stage` 維持強制拒絕。執行 `python3 -m unittest discover -s scripts/testing/pdf_sandbox -p test_cleanup_identity.py -v`，結果 **29 passed（Ran 29 tests in 0.017s - OK）**。因目前環境無法確認／調用 `gpt-6.1-sol`／`high` 獨立審查，真實四窗口繼續停用，待 Sol High 複驗後再行評估。
+- 任務二（隔離 grant 驗證）：於已啟動的 Docker Desktop（Server `29.9.3`）執行 `python3 scripts/testing/run_index_grant_isolated.py`，隔離 PostgreSQL 測試結果為 **44 passed, 1 deselected** 與 **1 passed, 44 deselected**（維持既有測試邊界：`verified` 為合成輸入，未驗 MinIO 與真實斷線）。
+- 依 `AGENTS.md` 規範（無法取得官方剩餘額度時最多完成兩項小任務即停止，且缺少可核對的 `gpt-6.1-sol`／`high` 獨立審查時不得推進高風險實作與放行），本輪轉為交接模式，暫停新工作並提交目前 WIP 進度。
+
 ## 2026-11-23 M2-02 本機 WIP 保存
 
 - 依主人指示從 `1a2175fcee7c2d1602ecc8315148b893dc80718a` 建立 `dev/m2-02-wip`；不修改或刪除既有未提交程式。此分支僅供本機交接，禁止 Push、Merge、部署或啟用。
