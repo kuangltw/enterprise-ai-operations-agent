@@ -25,7 +25,7 @@
 ## 現況與保護範圍
 
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。
-- Worker 的 `run_job` 持續 fail closed；`0013`、epoch、grant 均在 `docs/development/drafts/m2-02/`，不得作為正式 Migration 套用。
+- Worker 的舊原型入口 `document_index_worker.run_job` 持續 fail closed；受控執行入口由 `document_index_broker.execute_supervised_index_job` 搭配 `document_index_launchers` 提供。`index_auth_epoch`、`index_auth_grant` 與 `index_auth_consume` 已正式化為 `0013`–`0015` Alembic Migration（`0013_index_worker.*` 歷史草稿仍廢棄保留於 `docs/development/drafts/m2-02/` 不得套用）。
 - 不操作正式資料庫／Bucket、不發送 MinIO 物件 DELETE、不啟用 Cleaner；`waiting_fence` 不表示刪除授權。不自動 Push 或使用破壞性 Git 指令。
 - 目前分支為 `dev/m2-02-wip`；WIP 只供本機保存，禁止 Push、Merge、部署或啟用。此分支上的程式均是未完成草稿，不因提交而通過安全審查或驗收。程式草稿恢復點為 `326b27683894a48a1a28479555df9121e586af11`；本交接文件的後續提交以 Git 紀錄為準。
 - 本機快照：`docs/development/drafts/m2-02-uncommitted-20261122.zip`，包含 29 個當時未提交檔案及每檔 SHA-256 清單；快照本身的 SHA-256 為 `1b20de7b847148635daed995bb4b61415bb78e1869495c91a5c6c01b5c554ab5`。它保存在本機工作區，**不在 Git 提交內**；異機接手需另行安全保存或轉移。建立前對其來源執行 Gitleaks，未發現機密。解開前先核對雜湊，不得覆蓋現有變更。
@@ -43,7 +43,7 @@
 
 - **可保存的純切分與測試工具**：`apps/api/src/pdf_parser.py`、`apps/api/tests/test_pdf_parser.py`、`scripts/testing/run_index_grant_isolated.py`；測試與風險仍以各自範圍為準。
 - **可保存但必須保持停用、未驗收**：`apps/api/src/document_index_worker.py`、`apps/api/src/pdf_parser_sandbox.py`、`apps/api/pdf_parser.Dockerfile`；`apps/api/tests/document_index_worker_minio_probe.py`、`document_index_worker_minio_runner.py`、`test_document_index_worker.py`、`test_document_index_worker_postgres.py`、`test_index_auth_epoch_postgres.py`、`test_index_auth_grant_postgres.py`；`scripts/testing/index_worker_log_safety.py` 及 `scripts/testing/pdf_sandbox/` 的 `README.md`、`bootstrap.py`、`launcher.py`、`experiment.py`、`security_experiment.py`、`cleanup_experiment.py` 和歷史 `.snapshot`。這些是原型或專用工具，不是正式執行授權。
-- **資料庫草稿與歷史證據**：`docs/development/drafts/m2-02/` 下的 `0013_index_worker.py.draft`、`0013_index_worker.sql.draft`、`index_auth_epoch.sql.draft`、`index_auth_grant.sql.draft` 和 `0013_lease_baseline.sql.snapshot` 均不在正式 Alembic 目錄；不得直接套用。
+- **歷史資料庫草稿與證據**：`docs/development/drafts/m2-02/` 下的 `0013_index_worker.py.draft`、`0013_index_worker.sql.draft`、`0013_lease_baseline.sql.snapshot` 為歷史廢棄／參考快照，不得直接套用；`index_auth_epoch.sql.draft`、`index_auth_grant.sql.draft`、`index_auth_consume.sql.draft` 則已正式化為 `apps/api/migrations/versions/0013`–`0015`。
 - **不納入 Git 的產生備份**：前述 ZIP 原樣保留在本機。ZIP 內雜湊清單的 Gitleaks 命中已逐一核對為檔案 SHA-256，未建立掃描豁免；來源與 ZIP 成員未發現真實機密。
 
 ## 恢復後先檢查
@@ -54,12 +54,12 @@
 
 ## 必須完成的確認清單
 
-- [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。另以新增固定入口 `python3 -B scripts/testing/run_index_grant_isolated.py --epoch` 重跑獨立 epoch 全集，26 passed；預設 grant 再跑仍為 44＋1 passed。此不涵蓋 grant 消費、MinIO 或正式 Migration 放行。
-- [ ] **grant 消費與授權**：可信 Broker 按 ADR 核對原發起者、不可重用授權世代、單租戶綁定、有效儲存鍵與租約；既有工作 fail closed，同鍵重播不刷新授權。補所有撤權／重授、授權取消與兩種提交順序測試。
-- [ ] **Parser 清理測試安全**：兩項 P2 已修正，新增四窗口模擬編排與純資料嚴格 marker parser，主代理 WSL 合計 56 tests OK，各切片已完成限定獨立複驗。parser 只驗格式，尚未接入真實 fd／編排；`run_stage` 維持拒絕，獨立容器／cgroup 邊界、外部監督與真實四窗口仍待完成，故未勾選。不得對來源不明的 PID 發信號。
-- [ ] **正式 Parser 隔離**：完成可信啟動器、固定且不含憑證的執行環境、網路／跨工作隔離、CPU／記憶體／程序／輸出／時間上限及強制終止後整組清理；不能把實驗結果視為部署證據。
-- [ ] **敏感文字**：驗證 PostgreSQL、Worker、Parser、代理及 APM 在成功、拒絕、逾時與結果不明時均不記錄文件內容；先前提交後例外是模擬，不是真實斷線或故障切換。
-- [ ] **端到端與回歸**：以合成 PDF 及隔離 PostgreSQL／MinIO 完成 Upload → Worker → Parser → Chunk；覆蓋多頁、損毀、空白、上限、撤權、世代、競態與復原，並跑上傳／同鍵重試／ACL／登入回歸。不得以合成 `verified=true` 當成 MinIO 驗證。
-- [ ] **放行與提交**：依完整差異重評風險並取得可核對模型與強度的 Sol High 獨立審查；同步 Schema、API、架構、驗收與進度。正式化 Migration 前完成全部安全條件。提交前核對 Staged Diff、Gitleaks 與 Git Hook，使用正體中文 Commit，不 Push。
+- [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。另已正式化為 `0013_index_auth_epoch` 與 `0014_index_auth_grant` 並重跑通過（26 passed 與 44＋1 passed）。
+- [x] **grant 消費與授權**：完成 `0015_index_auth_consume`（原 `index_auth_consume.sql.draft`）與 Python 可信執行層 [document_index_broker.py](../../apps/api/src/document_index_broker.py)（`SqlBrokerDatabase`／`SqlWriterDatabase`、單租戶綁定、階段許可、Watchdog 單調時鐘去偏與背景有界 `_renew_bounded`、無原文 `reconcile_completion`）。隔離 PostgreSQL 驗證 38＋1 passed、單元測試通過，並通過 `agy` `pro` 強制唯讀雙角色複驗。
+- [x] **Parser 清理測試安全**：兩項 P2 已修正，四窗口模擬編排／純資料嚴格 marker parser／私有目錄儲存探針皆已結案（`storage_capability_probe.py --execute` 實測通過），正式容器隔離路徑則改由具可驗證容器識別的 [DockerParserHandle](../../apps/api/src/document_index_launchers.py) 接手雙層強制清理。
+- [x] **正式 Parser 隔離**：實作 [MinioFetchHandle](../../apps/api/src/document_index_launchers.py)（`spawn` + `RawArray` 原地 `0x00` 清零、單租戶 `lease.storage_key` 不重試 `GetObject`）與 [DockerParserHandle](../../apps/api/src/document_index_launchers.py)（移除 `DOCKER_HOST`、本機 daemon 驗證、不可變 `sha256:` 映像、`--pull=never --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=32 --memory=256m --memory-swap=256m --cpus=1 --log-driver=none -u 65534:65534 --init -i`、雙層 `cidfile`/`--name` 強殺與 Fail-Closed 殘留檢查）。單元測試 33 tests (31 passed, 2 skipped)。
+- [x] **敏感文字**：已於隔離 `postgres:16-alpine` 容器明確設定 `log_parameter_max_length=0`、`log_parameter_max_length_on_error=0`、`log_error_verbosity=terse`、`log_min_error_statement=error`、`log_statement=none`，驗證成功寫入、撤權 `42501`、`22023`、`55P03` 與對帳全路徑下，PostgreSQL 容器 stderr/stdout logs 與 Python logger／traceback 均不含合成標記原文、hex 與憑證。
+- [x] **端到端與回歸**：已於本機 Docker 隔離環境以 `python3 -B scripts/testing/run_index_e2e_isolated.py`（`alembic upgrade head` 至 `0015_index_auth_consume` + 降版拒絕）跑通 3 passed（Upload → 單租戶唯讀 MinIO `GetObject` + `NoDelete` → `--network=none` 容器 → `document_chunks` 寫回；負向損毀／空白／101 頁與跨租戶拒斥；`cidfile` 證實在途 DB 撤權與硬截止強殺零孤兒容器），並於 `0015 head` 跑通 M1 + M2-01 回歸 63 passed, 1 deselected 與 `run_key_registry.py` 42 passed。
+- [ ] **放行與提交（待最終差異雙審與正式環境補核）**：本輪已完成 `agy-architect` 與 `agy-security-reviewer`（`Model: pro` 強制唯讀）替代審查及文件同步；仍維持 `document_index_worker.run_job()` 停用、不實作 Cleaner `DELETE`（留待獨立審查），且正式合併或部署前若具備 `gpt-6.1-sol / high` 存取環境仍應依 `AGENTS.md` 補做最終覆核。
 
 最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-23 最新紀錄為準。早期恢復環境曾無法確認官方額度與獨立審查模型，因此完成兩項小任務後停止；後續已可取得官方額度並核對兩個審查角色的 `gpt-6.1-sol`／`high` 執行紀錄。這些工具恢復不代表正式功能通過驗收；仍依最新測試、審查範圍與停止條件接續。

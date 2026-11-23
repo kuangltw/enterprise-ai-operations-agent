@@ -21,7 +21,7 @@ def test_epoch_preflight_rejects_replica_and_source_trigger_bypass(kind):
     """需在一次性 0012 資料庫、且尚未安裝原型時執行。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    sql = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+    sql = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
     role = "unsafe_epoch_" + secrets.token_hex(8)
     with engine.connect() as db:
         tx = db.begin()
@@ -62,7 +62,7 @@ def test_epoch_preflight_rejects_nologin_role_with_live_backend():
     """停用 LOGIN 不會終止既有連線；仍須檢查該角色的權限閉包。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    sql = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+    sql = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
     role, password = "old_epoch_" + secrets.token_hex(8), secrets.token_hex(24)
     with engine.begin() as db:
         db.exec_driver_sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
@@ -90,7 +90,7 @@ def test_epoch_preflight_rejects_live_replica_session_after_revocation():
     """REVOKE 與 NOLOGIN 不會重設既有 session，必須先排空連線。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    sql = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+    sql = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
     role, password = "replica_epoch_" + secrets.token_hex(8), secrets.token_hex(24)
     with engine.begin() as db:
         db.exec_driver_sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
@@ -125,7 +125,7 @@ def test_epoch_preflight_rejects_admin_only_privilege_path(route, privilege):
     """ADMIN 可自授開啟 SET/INHERIT；即使目前 USAGE、SET 均不可達也必須拒絕。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    sql = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+    sql = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
     suffix = secrets.token_hex(8)
     login, group, bridge = f"epoch_login_{suffix}", f"epoch_group_{suffix}", f"epoch_bridge_{suffix}"
     with engine.connect() as db:
@@ -167,7 +167,7 @@ def test_epoch_preflight_rejects_admin_only_privilege_path(route, privilege):
 def admin():
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    sql = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+    sql = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
     with engine.begin() as db:
         assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0012_upload_recovery"
         p = {"tenant": uuid4(), "user": uuid4(), "doc": uuid4()}

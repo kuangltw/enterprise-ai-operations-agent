@@ -90,20 +90,12 @@ def _sanitized_docker_env() -> dict[str, str]:
     return env
 
 
-def _install_draft_sql(admin_engine) -> None:
+def _verify_head_migrations(admin_engine) -> None:
     with admin_engine.begin() as db:
-        if db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None:
-            db.connection.driver_connection.execute(
-                Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
-            )
-        if db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is None:
-            db.connection.driver_connection.execute(
-                Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
-            )
-        if db.scalar(text("SELECT to_regnamespace('index_worker')")) is None:
-            db.connection.driver_connection.execute(
-                Path("migrations/versions/index_auth_consume.sql").read_text(encoding="utf-8")
-            )
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0015_index_auth_consume"
+        assert db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is not None
+        assert db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is not None
+        assert db.scalar(text("SELECT to_regnamespace('index_worker')")) is not None
 
 
 def _assert_zero_parser_containers(docker_ctx: str) -> None:
@@ -132,7 +124,7 @@ def e2e_env():
     assert parser_img.startswith("sha256:")
 
     admin_engine = create_engine(db_url, future=True)
-    _install_draft_sql(admin_engine)
+    _verify_head_migrations(admin_engine)
 
     # 建立三組獨立最小權限 DB 登入（runtime / broker / writer）
     rt_login, rt_pw = f"rt_{secrets.token_hex(4)}", secrets.token_hex(24)

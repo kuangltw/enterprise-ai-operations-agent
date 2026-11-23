@@ -39,15 +39,15 @@ def _compute_completion_hash(chunks: list[dict]) -> str:
 def _install_all(db):
     if db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None:
         db.connection.driver_connection.execute(
-            Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+            Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
         )
     if db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is None:
         db.connection.driver_connection.execute(
-            Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
+            Path("migrations/versions/0014_index_auth_grant.sql").read_text(encoding="utf-8")
         )
     if db.scalar(text("SELECT to_regnamespace('index_worker')")) is None:
         db.connection.driver_connection.execute(
-            Path("migrations/versions/index_auth_consume.sql").read_text(encoding="utf-8")
+            Path("migrations/versions/0015_index_auth_consume.sql").read_text(encoding="utf-8")
         )
 
 
@@ -191,13 +191,13 @@ def test_consume_preflight_rejects_actual_sql_install_on_drift(kind):
         try:
             if db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None:
                 db.connection.driver_connection.execute(
-                    Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+                    Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
                 )
             if db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is None:
                 db.connection.driver_connection.execute(
-                    Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
+                    Path("migrations/versions/0014_index_auth_grant.sql").read_text(encoding="utf-8")
                 )
-            install = Path("migrations/versions/index_auth_consume.sql").read_text(encoding="utf-8")
+            install = Path("migrations/versions/0015_index_auth_consume.sql").read_text(encoding="utf-8")
             role = "consume_drift_" + secrets.token_hex(6)
             db.exec_driver_sql(f"CREATE ROLE {role} LOGIN")
             if kind == "admin_only_upload_owner":

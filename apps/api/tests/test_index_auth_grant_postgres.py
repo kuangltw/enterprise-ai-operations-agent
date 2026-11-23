@@ -26,8 +26,8 @@ def test_grant_preflight_rejects_owner_epoch_or_acl_drift(kind):
     """僅限尚未安裝 epoch/grant 的一次性 0012；每案例完整回滾。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    epoch = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
-    install = Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
+    epoch = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
+    install = Path("migrations/versions/0014_index_auth_grant.sql").read_text(encoding="utf-8")
     role = "grant_drift_" + secrets.token_hex(8)
     with engine.connect() as db:
         tx = db.begin()
@@ -86,8 +86,8 @@ def test_grant_preflight_rejects_old_backend_retaining_upload_owner():
     """撤銷角色和停用登入不會重設先前 SET ROLE 的既存連線。"""
     engine = create_engine(os.environ["DATABASE_URL"])
     assert engine.url.host == "db" and engine.url.database == "registry_head"
-    epoch = Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
-    install = Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
+    epoch = Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8")
+    install = Path("migrations/versions/0014_index_auth_grant.sql").read_text(encoding="utf-8")
     role, password = "old_grant_" + secrets.token_hex(8), secrets.token_hex(24)
     with engine.begin() as db:
         assert db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None
@@ -123,8 +123,8 @@ def admin():
     with engine.begin() as db:
         assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0012_upload_recovery"
         if db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None:
-            db.connection.driver_connection.execute(Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8"))
-        db.connection.driver_connection.execute(Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8"))
+            db.connection.driver_connection.execute(Path("migrations/versions/0013_index_auth_epoch.sql").read_text(encoding="utf-8"))
+        db.connection.driver_connection.execute(Path("migrations/versions/0014_index_auth_grant.sql").read_text(encoding="utf-8"))
     yield engine
     engine.dispose()
 
@@ -589,7 +589,7 @@ def test_preexisting_0012_stored_jobs_are_not_backfilled():
           VALUES(:ver,:tenant,:doc,1,:key,:digest,:request,'stored',false)"""),{**legacy,"digest":"b"*64})
         db.execute(text("INSERT INTO document_index_jobs(tenant_id,document_version_id) VALUES(:tenant,:ver)"),legacy)
         assert db.scalar(text("SELECT count(*) FROM document_index_jobs WHERE tenant_id=:tenant"),p) == 2
-        for name in ("index_auth_epoch.sql","index_auth_grant.sql"):
+        for name in ("0013_index_auth_epoch.sql", "0014_index_auth_grant.sql"):
             db.connection.driver_connection.execute(Path("migrations/versions",name).read_text(encoding="utf-8"))
         assert db.scalar(text("SELECT count(*) FROM index_auth_grant.accepted")) == 0
     runtime = create_engine(engine.url.set(username=role,password=password))
@@ -605,12 +605,13 @@ def test_preexisting_0012_stored_jobs_are_not_backfilled():
         engine.dispose()
 
 
-def test_epoch_grant_then_0013_draft_install_keeps_worker_closed(attempt):
-    """僅在交易中套用 0013 草稿；回滾後不保留角色或 schema。"""
+def test_epoch_grant_then_0015_consume_install_keeps_worker_closed(attempt):
+    """僅在交易中套用正式 0015_index_auth_consume；回滾後不保留角色或 schema。"""
     admin, runtime, p = attempt
     with runtime.begin() as db:
         finish(db,p)
-    sql = Path("migrations/versions/0013_index_worker.sql").read_text(encoding="utf-8")
+    runtime.dispose()
+    sql = Path("migrations/versions/0015_index_auth_consume.sql").read_text(encoding="utf-8")
     with admin.connect() as db:
         tx = db.begin()
         try:

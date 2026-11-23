@@ -10,7 +10,7 @@
 | M1-03 RBAC 與租戶隔離 | 本機基礎完成，ERP 執行點待 M3 | Tenant Context、Role Policy、倉庫 Scope 與跨租戶測試已實作；實際 ERP 倉庫歸屬仍需 M3 複驗 |
 | M1-04 React 登入與管理介面 | 本機 Headless 瀏覽器驗收通過，仍有間歇性 API 風險 | Playwright Test 驗證登入、錯誤密碼、租戶切換、跨租戶拒絕與登出；一次登出回 500 後未再重現 |
 | M1-05 CI 與整合驗收 | Accepted with Known Issues（有條件驗收通過） | `66aabc9` 的 Python、dotnet、frontend、compose、e2e 與 Gitleaks 工作成功；本次隔離 E2E 4 passed；單次登出 500 留存[獨立追蹤](issues/LOGOUT-500.md) |
-| M2 RAG | 文件中繼資料、ACL、PDF 上傳與索引工作持久登錄已實作 | `0006_documents` 至 `0009_document_index_jobs`；隔離 PostgreSQL／MinIO 已測上傳 API；清理、Worker、掃描、解析、索引及問答待完成 |
+| M2 RAG | M2-01 與 M2-02 核心已實作並通過隔離驗證；M2-03 向量索引、檢索、問答及 Cleaner `DELETE` 待完成 | `0006`–`0012`（上傳／ACL／鍵登錄）與 `0013`–`0015`（授權世代／入隊授權／雙角色索引消費）；隔離 PostgreSQL + MinIO + `--network=none` Parser 容器 E2E 與 M1/M2-01 回歸通過（`agy` `pro` 唯讀替代審查）；`run_job()` 持續停用，Cleaner `DELETE` 維持封鎖 |
 
 ## 下一個任務
 
@@ -30,6 +30,26 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 新增 `gemini-worker` 角色與 `scripts/gemini_worker.py`。Windows Codex 使用既有 Ubuntu WSL2 的 AGY 1.5.15，呼叫模型限 Gemini 4 Hydrogen，預設 Medium。Bridge 只接受乾淨的獨立 detached 工作樹，並回傳基準、差異及 AGY 的測試自述，由主代理審查及複驗。
 - 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
 - 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
+
+## 2026-11-23 M2-02 啟動器、隔離 E2E 與正式 Migration（`0013`–`0015`）完成
+
+- **切片一（提交 `a7de3ed`）：可信無網路 Parser 容器與 MinIO 受監督下載啟動器**
+  - 新增 [document_index_launchers.py](../../apps/api/src/document_index_launchers.py)（`MinioFetchHandle` + `DockerParserHandle`）、[test_document_index_launchers.py](../../apps/api/tests/test_document_index_launchers.py)、[run_index_e2e_isolated.py](../../scripts/testing/run_index_e2e_isolated.py) 與 [test_index_e2e_isolated.py](../../apps/api/tests/test_index_e2e_isolated.py)，並於 [document_index_broker.py](../../apps/api/src/document_index_broker.py) 新增 `WorkerStageProcessError` 以收斂容器確定性拒絕。
+  - 依 `agy-architect` 初審修正後通過雙角色 `pro` 強制唯讀複驗 **PASS**。
+- **切片二：正式化前向 Migration（`0013`–`0015`）、全套回歸與文件同步**
+  - 新增正式 Alembic 前向 Migration：`0013_index_auth_epoch`（`down_revision = "0012_upload_recovery"`）→ `0014_index_auth_grant` → `0015_index_auth_consume`（保留原草稿嚴格 Preflight/Postflight、SHA-256 指紋與禁止降版；歷史草稿 `0013_index_worker.sql.draft` 廢棄不套用），並同步更新 [ADR-M2-02-INDEX-AUTHORIZATION.md](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)、[SCHEMA.md](../database/SCHEMA.md) 與 [M2-02-HANDOFF.md](M2-02-HANDOFF.md)。
+  - 實測證據（全部於原生 WSL + 本機 Docker `29.9.3` 隔離容器實測）：
+    - 單元測試：`PYTHONPATH=apps/api python3 -B -m unittest apps/api/tests/test_document_index_launchers.py apps/api/tests/test_document_index_broker.py apps/api/tests/test_document_index_worker.py -v` → **Ran 33 tests in 1.848s - OK (skipped=2)**。
+    - 隔離 E2E（直接跑正式 `alembic upgrade head` 至 `0015_index_auth_consume`、冪等重跑與 `downgrade -1` 拒斥）：`python3 -B scripts/testing/run_index_e2e_isolated.py` → **3 passed in 3.78s**（含真實 MinIO 單租戶唯讀 `GetObject` + `NoDelete`、`--network=none` 容器解析、`document_chunks` 寫回、`log_parameter_max_length=0`/`terse` 伺服器端日誌脫敏、負向 PDF／跨租戶拒絕、`cidfile` 證實在途 DB 撤權與硬截止強殺零孤兒容器）。
+    - 分階段授權測試集（對正式 `0013`–`0015` 驗證漂移攔截與雙登入消費）：`--epoch`（**26 passed**）、預設 `grant`（**44 passed, 1 deselected** + **1 passed, 44 deselected**）、`--consume`（**38 passed, 1 deselected** + **1 passed, 38 deselected**）。
+    - M2-01 鍵登錄測試：`python3 -B scripts/testing/run_key_registry.py` → **42 passed**（9 + 10 + 1 + 22）。
+    - `0015 head` 下之 M1 + M2-01 全套回歸（`test_document_registry_upload_no_delete.py`（排除舊 `0011` 行案例）、`test_document_upload_api.py`、`test_document_upload_state_postgres.py`、`test_documents_postgres.py`、`test_document_api_postgres.py`、`test_document_list_postgres.py`、`test_document_status_postgres.py`、`test_auth_postgres.py`、`test_auth.py`、`test_health.py`、`test_passwords.py`、`test_tokens.py`、`test_role_policy.py`、`test_create_tenant_postgres.py`、`test_disable_user_postgres.py`、`test_warehouse_scope_postgres.py`、`test_register_warehouse_postgres.py`、`test_email_unique_postgres.py`、`test_pdf_parser.py`）：**63 passed, 1 deselected in 10.36s**。
+- **邊界與剩餘風險**：
+  - `document_index_worker.run_job()` 持續維持停用（`UnsafeWorkerConfiguration`）；受控執行入口由 `document_index_broker.execute_supervised_index_job` 提供。
+  - Cleaner `DELETE` 仍持續停用與封鎖，待後續獨立安全／架構審查解除 Write Fencing 阻擋條件後方可實作。
+  - M2-03（Qdrant 向量嵌入、索引、Hybrid Retrieval 檢索、版本發布 `current_version` 切換與 SOP 問答）尚未進入實作。
+  - 本輪僅執行單元與隔離容器測試，未重跑完整瀏覽器 Playwright M1 E2E（`scripts/testing/run_m1_e2e.py`；M1 身分與 API 已透過 `test_auth_postgres.py` 於 `0015 head` 驗證）。
+  - 本輪獨立審查由 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`，強制唯讀）替代執行；正式合併前如環境具備 `gpt-6.1-sol / high` 仍應補做最終覆核。
 
 ## 2026-11-23 M2-02 Python 可信 Broker / Writer / Watchdog 執行層完成
 

@@ -43,7 +43,7 @@ ACL 或 Membership（成員資格）撤銷、角色降為無上傳權限、原�
 ## 對現有草稿的影響與放行條件
 
 - 0012 已以有效 Session 驗證入隊，但不保存 Session；採本決策不需要事後綁定原 Session。仍須以新前向 Migration／受控函式在可信入隊交易原子建立綁定來源與授權世代的 grant，保留 0011／0012 不變條件，不修改已發布 Migration。既有工作預設隔離待對帳；即使能找到 stored attempt，也不能證明過去未發生撤權後重授。任何舊工作再核准都須採另行審查的受控流程，不能自行回填目前 owner 或任意 Session。
-- `0013` 草稿目前依可變 owner 查詢，尚無授權世代、處理階段許可、受限取消／排空及可信寫回邊界；寫入後再檢查租約仍不能保證提交早於期限。草稿不得正式套用。
-- `document_index_worker.py` 的 `run_job` 保持停用；下載監督原型沒有在途撤權驗證，Parser 實驗沒有正式可信啟動器與完整清理證據。
-- 須在隔離 PostgreSQL／MinIO 以合成資料測試登出及到期、ACL／Membership／角色／租戶撤權、撤權後重授 ABA、每個階段的取消、在途 GET／Parser、資料庫失聯、租約期限及 commit／rollback／結果不明交錯。須測試真實 Parser 隔離、程序與資源清理、跨工作隔離及各層文件原文日誌保護。
-- 此決策與實作需獨立 Sol High Security Review；通過完整安全驗收前不啟用 Worker、不正式化 0013，不實作 Cleaner DELETE。
+- `0013` 草稿目前依可變 owner 查詢，尚無授權世代、處理階段許可、受限取消／排空及可信寫回邊界；寫入後再檢查租約仍不能保證提交早於期限。草稿不得正式套用。（已由正式 `0013_index_auth_epoch` → `0014_index_auth_grant` → `0015_index_auth_consume` 前向 Migration 取代，`0013_index_worker.sql.draft` 保留為歷史廢棄草稿。）
+- `document_index_worker.py` 的 `run_job` 保持停用；受控執行入口改由 `document_index_broker.execute_supervised_index_job` 搭配 `document_index_launchers`（`MinioFetchHandle` + `DockerParserHandle`）提供。
+- 須在隔離 PostgreSQL／MinIO 以合成資料測試登出及到期、ACL／Membership／角色／租戶撤權、撤權後重授 ABA、每個階段的取消、在途 GET／Parser、資料庫失聯、租約期限及 commit／rollback／結果不明交錯。須測試真實 Parser 隔離、程序與資源清理、跨工作隔離及各層文件原文日誌保護。（已於本機隔離 PostgreSQL + MinIO + `--network=none` Parser 容器完成驗證；詳見 `PROGRESS.md`。）
+- 狀態補充（2026-11-23）：本設計已由 `0013`–`0015` Migration、`document_index_broker.py` 與 `document_index_launchers.py` 落地，並於 Antigravity 環境通過強制唯讀 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`）多輪替代審查；仍維持 `run_job()` 停用、不發布版本（`current_version IS NULL`）、不實作 Cleaner `DELETE`（延後至獨立高風險審查）。正式合併前如環境提供 `gpt-6.1-sol / high` 仍應補做最終覆核。

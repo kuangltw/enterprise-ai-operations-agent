@@ -2,7 +2,7 @@
 
 本腳本在宿主端驗證本機 Docker Daemon、從 `apps/api/pdf_parser.Dockerfile` 建置並鎖定不可變 `sha256:` 映像、
 啟動一次性綁定 `127.0.0.1` 之隔離 PostgreSQL（強制 `log_parameter_max_length=0` / `terse`）與 MinIO 容器，
-執行 `alembic upgrade 0012_upload_recovery` 與 `pytest apps/api/tests/test_index_e2e_isolated.py`，
+執行 `alembic upgrade head`（升至 `0015_index_auth_consume`）與 `pytest apps/api/tests/test_index_e2e_isolated.py`，
 最後確保所有臨時容器、映像 tag 與暫存目錄完全清除（不操作正式資料庫與 MinIO）。
 """
 
@@ -121,7 +121,6 @@ def _extract_api_site_packages(ctx: str, target_dir: Path) -> None:
 def main() -> int:
     root = Path(__file__).resolve().parents[2]
     api_dir = root / "apps" / "api"
-    drafts_dir = root / "docs" / "development" / "drafts" / "m2-02"
     ctx = _docker_context()
     _verify_local_docker(ctx)
 
@@ -157,14 +156,9 @@ def main() -> int:
         if not parser_image_id.startswith("sha256:"):
             raise RuntimeError(f"非預期 Parser 映像 ID: {parser_image_id}")
 
-        # 2. 準備暫存工作區副本（含 drafts SQL -> migrations/versions 以便隔離安裝，不汙染正式區）
+        # 2. 準備暫存工作區副本（使用正式 0001..0015 Alembic Migration）
         work_api = tmp_path / "api"
         shutil.copytree(api_dir, work_api, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-        for sql_name in ("index_auth_epoch", "index_auth_grant", "index_auth_consume"):
-            shutil.copyfile(
-                drafts_dir / f"{sql_name}.sql.draft",
-                work_api / "migrations" / "versions" / f"{sql_name}.sql",
-            )
 
         site_pkgs = tmp_path / "site-packages"
         _extract_api_site_packages(ctx, site_pkgs)
@@ -246,14 +240,32 @@ def main() -> int:
                 "E2E_PARSER_IMAGE_ID": parser_image_id,
             })
 
-            # 5. 先執行 alembic upgrade 0012_upload_recovery（至 0012，絕不套用 0013）
+            # 5. 執行正式 alembic upgrade head（升至 0015_index_auth_consume）並測試重複升級冪等
             subprocess.run(
-                [sys.executable, "-m", "alembic", "upgrade", "0012_upload_recovery"],
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
                 cwd=work_api,
                 env=child_env,
                 check=True,
                 timeout=60,
             )
+            subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=work_api,
+                env=child_env,
+                check=True,
+                timeout=30,
+            )
+            # 驗證降版必須 fail closed 拋錯
+            downgrade_res = subprocess.run(
+                [sys.executable, "-m", "alembic", "downgrade", "-1"],
+                cwd=work_api,
+                env=child_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if downgrade_res.returncode == 0:
+                raise RuntimeError("0015_index_auth_consume 降版竟未拒絕")
 
             # 6. 執行隔離 E2E pytest
             result = subprocess.run(

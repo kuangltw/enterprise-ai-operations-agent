@@ -91,7 +91,10 @@ def runtime():
     assert engine.url.host == "db" and engine.url.database == "registry_head"
     password = secrets.token_hex(24)
     with engine.begin() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0012_upload_recovery"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) in (
+            "0012_upload_recovery",
+            "0015_index_auth_consume",
+        )
         db.exec_driver_sql(f"CREATE ROLE recovery_ci LOGIN PASSWORD '{password}' IN ROLE agent_runtime")
     test_engine = create_engine(engine.url.set(username="recovery_ci", password=password))
     yield test_engine

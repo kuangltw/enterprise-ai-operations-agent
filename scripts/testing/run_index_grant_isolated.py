@@ -46,9 +46,6 @@ def main():
         for name in ("migrations", "src", "tests"):
             shutil.copytree(root / "apps" / "api" / name, api / name,
                             ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"))
-        drafts = root / "docs" / "development" / "drafts" / "m2-02"
-        for name in ("index_auth_epoch", "index_auth_grant", "index_auth_consume", "0013_index_worker"):
-            shutil.copyfile(drafts / f"{name}.sql.draft", api / "migrations" / "versions" / f"{name}.sql")
 
         # 每次新 process 都會建立獨立 daemon 資源與資料庫；不輸出產生的憑證。
         bootstrap = (
