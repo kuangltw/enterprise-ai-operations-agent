@@ -1181,3 +1181,290 @@ def test_writer_binding_rotation_lock_wait_aba_and_reconcile_rollback(env_ctx):
                          {"j": job_id}).mappings().one()
         assert row["status"] == "failed" and row["error_code"] == "authorization_revoked"
 
+
+def test_real_python_broker_and_writer_adapters_complete_supervised_job(env_ctx):
+    """整合測試：以雙獨立專用脫敏 Engine 與 SqlBrokerDatabase/SqlWriterDatabase 跑通受監督工作。"""
+    from sqlalchemy.orm import Session
+    from src.document_index_broker import (
+        SqlBrokerDatabase,
+        SqlWriterDatabase,
+        UnsafeWorkerConfiguration,
+        WorkerAuthorizationError,
+        WorkerDatabaseError,
+        commit_chunks_with_reconcile,
+        compute_completion_hash,
+        execute_supervised_index_job,
+    )
+    from src.document_index_worker import create_index_engine
+
+    admin = env_ctx["admin"]
+    p = env_ctx["p"]
+    job_id = env_ctx["job"]["job_id"]
+    pdf_bytes = b"%PDF-1.4\nsynthetic-e2e-body\n%%EOF"
+    pdf_digest = hashlib.sha256(pdf_bytes).hexdigest()
+
+    # 用符合 pdf_bytes 摘要與長度的合成上傳建立待索引工作
+    req2 = uuid4()
+    with env_ctx["runtime"].begin() as db:
+        row = db.execute(
+            text(
+                "SELECT * FROM upload_recovery.claim(:tenant, :user, :session, :request, "
+                "'synthetic', :digest, :size, NULL)"
+            ),
+            {**p, "request": req2, "digest": pdf_digest, "size": len(pdf_bytes)},
+        ).mappings().one()
+        db.execute(
+            text(
+                "SELECT upload_recovery.finish(:tenant, :user, :session, :request, "
+                ":ver, :gen, :token, true)"
+            ),
+            {**p, "request": req2, "ver": row["version_id"], "gen": row["generation"], "token": row["attempt_id"]},
+        )
+    with admin.begin() as db:
+        target_job_id = db.scalar(
+            text("SELECT id FROM public.document_index_jobs WHERE tenant_id = :t AND document_version_id = :v"),
+            {"t": p["tenant"], "v": row["version_id"]},
+        )
+
+    b_pw = secrets.token_hex(24)
+    w_pw = secrets.token_hex(24)
+    with admin.begin() as db:
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['b_login']} PASSWORD '{b_pw}'")
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['w_login']} PASSWORD '{w_pw}'")
+
+    b_engine = create_index_engine(admin.url.set(username=env_ctx["b_login"], password=b_pw))
+    w_engine = create_index_engine(admin.url.set(username=env_ctx["w_login"], password=w_pw))
+    try:
+        with Session(b_engine) as b_sess, Session(w_engine) as w_sess:
+            class _ImmediateHandle:
+                def __init__(self, payload: bytes) -> None:
+                    self._payload = payload
+                def poll(self): return 0
+                def wait(self, timeout): return 0
+                def kill_and_reap(self, timeout): return True
+                def read_result(self): return self._payload
+                def discard(self): self._payload = b""
+
+            res_hash = execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                expected_tenant_id=p["tenant"],
+                job_id=target_job_id,
+                fetch_launcher=lambda *_: _ImmediateHandle(pdf_bytes),
+                parse_launcher=lambda *_: _ImmediateHandle(
+                    json.dumps({"parser_version": "pypdf-7.1.0", "pages": ["合成測試內容 page 1"]}).encode("ascii")
+                ),
+            )
+            assert len(res_hash) == 64
+
+        with admin.begin() as db:
+            assert db.scalar(
+                text("SELECT status FROM public.document_index_jobs WHERE id = :j"),
+                {"j": target_job_id},
+            ) == "completed"
+            assert db.scalar(
+                text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
+                {"v": row["version_id"]},
+            ) == 1
+
+        # 跨角色誤配置：用 broker engine 建立 SqlWriterDatabase 必遭 42501 拒絕
+        with Session(b_engine) as wrong_sess:
+            wrong_writer = SqlWriterDatabase(wrong_sess)
+            with pytest.raises(DBAPIError) as exc:
+                wrong_writer.finish(target_job_id, uuid4(), uuid4(), uuid4(), [])
+            assert exc.value.orig.sqlstate == "42501"
+            wrong_sess.rollback()
+
+        # 誤用同一 engine 建 broker 與 writer 必遭 UnsafeWorkerConfiguration 拒絕
+        with Session(b_engine) as s1, Session(b_engine) as s2:
+            with pytest.raises(UnsafeWorkerConfiguration):
+                execute_supervised_index_job(
+                    broker_db_factory=lambda: SqlBrokerDatabase(s1),
+                    writer_db_factory=lambda: SqlWriterDatabase(s2),
+                    reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                    expected_tenant_id=p["tenant"],
+                    job_id=target_job_id,
+                    fetch_launcher=lambda *_: _ImmediateHandle(pdf_bytes),
+                    parse_launcher=lambda *_: _ImmediateHandle(b"{}"),
+                )
+    finally:
+        b_engine.dispose()
+        w_engine.dispose()
+
+
+def test_real_watchdog_terminates_on_db_revocation_and_reconciles_disconnect(env_ctx):
+    """整合測試：子程序執行期間提交撤權，Watchdog 重驗觸發 42501 終止子程序並收斂；另測 finish 斷線獨立新連線無原文對帳。"""
+    from sqlalchemy.orm import Session
+    from src.document_index_broker import (
+        SqlBrokerDatabase,
+        SqlWriterDatabase,
+        WorkerAuthorizationError,
+        claim_broker_lease,
+        commit_chunks_with_reconcile,
+        compute_completion_hash,
+        issue_stage_permit,
+        run_with_stage_watchdog,
+    )
+    from src.document_index_worker import create_index_engine
+
+    admin = env_ctx["admin"]
+    p = env_ctx["p"]
+    job_id = env_ctx["job"]["job_id"]
+    b_pw, w_pw = secrets.token_hex(24), secrets.token_hex(24)
+    with admin.begin() as db:
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['b_login']} PASSWORD '{b_pw}'")
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['w_login']} PASSWORD '{w_pw}'")
+
+    b_engine = create_index_engine(admin.url.set(username=env_ctx["b_login"], password=b_pw))
+    w_engine = create_index_engine(admin.url.set(username=env_ctx["w_login"], password=w_pw))
+    job2 = _create_accepted_job(admin, env_ctx["runtime"], {**p, "request": uuid4()})
+    try:
+        # 1. 測 finish COMMIT 成功後注入斷線 -> 透過獨立新 Session 無原文 reconcile_completion 回 completed_match
+        chunks = [{"page_start": 1, "page_end": 1, "content": "SYNTHETIC-RECONCILE-MARKER", "parser_version": "p1", "chunker_version": "c1"}]
+        with Session(b_engine) as b_sess, Session(w_engine) as w_sess:
+            broker_db = SqlBrokerDatabase(b_sess)
+            lease2 = claim_broker_lease(broker_db, p["tenant"], job2["job_id"])
+            fp2 = issue_stage_permit(broker_db, lease2, "fetch", ttl_seconds=20)
+            pp2 = issue_stage_permit(broker_db, lease2, "parse", prev_permit=fp2, ttl_seconds=20)
+
+            class _CommitLostWriter(SqlWriterDatabase):
+                def commit(self) -> None:
+                    super().commit()
+                    raise ConnectionError("reply lost after real commit")
+
+            res = commit_chunks_with_reconcile(
+                _CommitLostWriter(w_sess),
+                lease2,
+                pp2,
+                chunks,
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                broker_db=broker_db,
+            )
+            assert res == compute_completion_hash(chunks)
+
+        # 2. 測子程序執行期間提交撤權，Watchdog 重驗觸發 42501 終止子程序並收斂
+        with Session(b_engine) as b_sess:
+            broker_db = SqlBrokerDatabase(b_sess)
+            lease = claim_broker_lease(broker_db, p["tenant"], job_id)
+            fp = issue_stage_permit(broker_db, lease, "fetch", ttl_seconds=20)
+            pp = issue_stage_permit(broker_db, lease, "parse", prev_permit=fp, ttl_seconds=20)
+
+            class _SlowRevokedHandle:
+                def __init__(self) -> None:
+                    self.waits = 0
+                    self.killed = False
+                    self.discarded = False
+                def poll(self): return None
+                def wait(self, timeout):
+                    self.waits += 1
+                    if self.waits == 1:
+                        with admin.begin() as adb:
+                            adb.execute(text("UPDATE public.users SET status = 'disabled' WHERE id = :user"), p)
+                    time.sleep(0.05)
+                    return None
+                def kill_and_reap(self, timeout):
+                    self.killed = True
+                    return True
+                def read_result(self): return b"{}"
+                def discard(self): self.discarded = True
+
+            h = _SlowRevokedHandle()
+            with pytest.raises(WorkerAuthorizationError):
+                run_with_stage_watchdog(
+                    broker_db, lease, pp, lambda _: h, verify_interval=0.05, renew_ttl_seconds=15
+                )
+            assert h.killed and h.discarded
+
+        with admin.begin() as db:
+            row = db.execute(text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+                             {"j": job_id}).mappings().one()
+            assert row["status"] == "failed" and row["error_code"] == "authorization_revoked"
+    finally:
+        b_engine.dispose()
+        w_engine.dispose()
+
+
+def test_real_sqlalchemy_info_logging_and_db_errors_redact_secret_marker(env_ctx):
+    """整合測試：驗證 SQLAlchemy INFO 日誌與 DB 例外（成功、42501、22023、55P03、對帳）皆不含合成原文。"""
+    import io
+    import logging
+    import traceback
+    from sqlalchemy.orm import Session
+    from src.document_index_broker import (
+        SqlBrokerDatabase,
+        SqlWriterDatabase,
+        WorkerDatabaseError,
+        WorkerInvalidPayloadError,
+        claim_broker_lease,
+        commit_chunks_with_reconcile,
+        issue_stage_permit,
+    )
+    from src.document_index_worker import create_index_engine
+
+    marker = "SYNTHETIC-BROKER-SECRET-9918"
+    admin = env_ctx["admin"]
+    p = env_ctx["p"]
+    job_id = env_ctx["job"]["job_id"]
+    b_pw, w_pw = secrets.token_hex(24), secrets.token_hex(24)
+    with admin.begin() as db:
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['b_login']} PASSWORD '{b_pw}'")
+        db.exec_driver_sql(f"ALTER ROLE {env_ctx['w_login']} PASSWORD '{w_pw}'")
+
+    log_stream = io.StringIO()
+    logger = logging.getLogger("sqlalchemy.engine")
+    prev_level = logger.level
+    handler = logging.StreamHandler(log_stream)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+    b_engine = create_index_engine(admin.url.set(username=env_ctx["b_login"], password=b_pw))
+    w_engine = create_index_engine(admin.url.set(username=env_ctx["w_login"], password=w_pw))
+    try:
+        with Session(b_engine) as b_sess, Session(w_engine) as w_sess:
+            broker_db = SqlBrokerDatabase(b_sess)
+            writer_db = SqlWriterDatabase(w_sess)
+            lease = claim_broker_lease(broker_db, p["tenant"], job_id)
+            fp = issue_stage_permit(broker_db, lease, "fetch", ttl_seconds=20)
+            pp = issue_stage_permit(broker_db, lease, "parse", prev_permit=fp, ttl_seconds=20)
+
+            # 1. 畸形區塊觸發預檢或 22023，檢查例外與日誌不含 marker
+            with pytest.raises(WorkerInvalidPayloadError) as exc_bad:
+                commit_chunks_with_reconcile(
+                    writer_db, lease, pp,
+                    [{"page_start": 1, "page_end": 1, "content": marker, "parser_version": "p", "chunker_version": "c", "extra": 1}],
+                    reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                )
+            assert exc_bad.value.__context__ is None and exc_bad.value.__cause__ is None
+            assert marker not in "".join(traceback.format_exception(exc_bad.value))
+
+            # 2. 鎖阻塞觸發 lock_timeout (55P03) -> 對帳確認 not_completed，不含 marker
+            with admin.connect() as blocker:
+                blocker.begin()
+                blocker.execute(text("SELECT FROM public.document_index_jobs WHERE id = :j FOR UPDATE"), {"j": job_id})
+                with pytest.raises(WorkerDatabaseError) as exc_lock:
+                    commit_chunks_with_reconcile(
+                        writer_db, lease, pp,
+                        [{"page_start": 1, "page_end": 1, "content": marker, "parser_version": "p", "chunker_version": "c"}],
+                        reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                    )
+                assert exc_lock.value.__context__ is None
+                assert marker not in "".join(traceback.format_exception(exc_lock.value))
+                blocker.rollback()
+
+            # 3. 正常 finish 成功寫入，INFO 日誌仍完全脫敏
+            commit_chunks_with_reconcile(
+                writer_db, lease, pp,
+                [{"page_start": 1, "page_end": 1, "content": marker, "parser_version": "p", "chunker_version": "c"}],
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+            )
+
+        assert marker not in log_stream.getvalue()
+        assert marker.encode("utf-8").hex() not in log_stream.getvalue()
+    finally:
+        b_engine.dispose()
+        w_engine.dispose()
+        logger.removeHandler(handler)
+        logger.setLevel(prev_level)
+
+

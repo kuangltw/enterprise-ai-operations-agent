@@ -31,6 +31,16 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
 - 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
 
+## 2026-11-23 M2-02 Python 可信 Broker / Writer / Watchdog 執行層完成
+
+- 接續 `96a2001`，依 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`，強制唯讀）前置設計與多輪複驗，新增 [document_index_broker.py](../../apps/api/src/document_index_broker.py) 與 [test_document_index_broker.py](../../apps/api/tests/test_document_index_broker.py)，並於 [test_index_auth_consume_postgres.py](../../apps/api/tests/test_index_auth_consume_postgres.py) 新增真實雙登入與 Watchdog 撤權整合測試。
+- 實作雙角色介面與憑證隔離（`SqlBrokerDatabase`／`SqlWriterDatabase`、每次操作重驗 `_check_redacted_engine`、單租戶組態比對）、單調時鐘去偏與背景有界 `_renew_bounded` Watchdog（防止 DB 阻塞穿透硬截止）、NUL `\x00` 拒斥、`from None` 例外清洗、獨立新連線無原文 `reconcile_completion` 對帳與確定性 `invalid_pdf`/`no_text`/`limit` 收斂。
+- 實際驗證結果：
+  - `PYTHONPATH=apps/api python3 -B -m unittest apps/api/tests/test_document_index_broker.py apps/api/tests/test_document_index_worker.py -v`：**Ran 22 tests in 1.422s - OK（skipped=2，SQLAlchemy 容器內測）**
+  - `python3 -B scripts/testing/run_index_grant_isolated.py --consume`：**38 passed, 1 deselected（13.55s）** ＋ **1 passed, 38 deselected（0.27s）**
+- 雙角色 `pro` 唯讀獨立複驗皆 **PASS**；`document_index_worker.run_job()` 持續維持停用、`0013` 維持草稿、MinIO DELETE 維持禁止。經 Gitleaks 與 Hook 檢查後提交至本機 `dev/m2-02-wip`（不 Push），最新 SHA 以 Git 紀錄為準。
+- 下一步：設計與實作無網路 Parser 容器隔離啟動器與監督配接、PostgreSQL 伺服器端 `terse` stderr 日誌脫敏驗證，以及隔離 MinIO + PostgreSQL 端到端整合。
+
 ## 2026-11-23 M2-02 `index_auth_consume` 隔離消費契約切片完成
 
 - 於非沙箱模式確認 Docker CLI／Server 皆為 `29.9.3`，預設隔離 grant 測試基準通過（`44+1 passed`）。
