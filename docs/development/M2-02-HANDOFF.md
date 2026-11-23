@@ -36,7 +36,7 @@
 
 ## 必須完成的確認清單
 
-- [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測，本輪重跑為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。此不涵蓋獨立 epoch 測試全集、grant 消費、MinIO 或正式 Migration 放行。
+- [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。另以新增固定入口 `python3 -B scripts/testing/run_index_grant_isolated.py --epoch` 重跑獨立 epoch 全集，26 passed；預設 grant 再跑仍為 44＋1 passed。此不涵蓋 grant 消費、MinIO 或正式 Migration 放行。
 - [ ] **grant 消費與授權**：可信 Broker 按 ADR 核對原發起者、不可重用授權世代、單租戶綁定、有效儲存鍵與租約；既有工作 fail closed，同鍵重播不刷新授權。補所有撤權／重授、授權取消與兩種提交順序測試。
 - [ ] **Parser 清理測試安全**：兩項 P2（pin 失敗時 fd 關閉失敗誤報完成、ECHILD 後重試 PID 回收）已補 7 項回歸並修正；主代理 WSL 36 tests OK，Sol High Architect 獨立複驗解除這兩項提交阻礙。`run_stage` 維持拒絕；尚未接入及驗證真實四窗口，故本項仍未勾選。不得對來源不明的 PID 發信號。
 - [ ] **正式 Parser 隔離**：完成可信啟動器、固定且不含憑證的執行環境、網路／跨工作隔離、CPU／記憶體／程序／輸出／時間上限及強制終止後整組清理；不能把實驗結果視為部署證據。

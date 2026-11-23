@@ -25,6 +25,15 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 獨立 epoch 驗證入口
+
+- 接續主人自主開發授權；先發現工作目錄已切回 `main`／`1a2175f`，核對無受追蹤差異、既有三個未追蹤檔無目標衝突後，切回含 `61ba73d` 的 `dev/m2-02-wip`。未覆蓋檔案或修改歷史。
+- 既有 runner 新增固定 `--epoch` 布林模式；測試檔、旗標及選取條件只來自內部常數，外層參數不傳至巢狀 runner。epoch 使用一個全新 0012 DB 按原始順序跑全集，預設 grant 仍使用兩個全新 DB。工作區及正式 Migration 不變。
+- 範圍為隔離安全測試工具，命中授權測試與隔離安全邊界強制審查；各加分項 0。Sol High Security Reviewer 前置與差異複驗均 PASS；回合 `01a20632-3bd3-74c0-b699-82a4e4cf6165` 本輪實際 `gpt-6.1-sol`／`high` 已核對。這不是正式授權流程放行。
+- 先以臨時副本獨立跑 epoch **26 passed（0.50s）**；新增入口後執行 `python3 -B scripts/testing/run_index_grant_isolated.py --epoch` 為 **26 passed（0.51s）**，再跑預設入口為 **44 passed, 1 deselected（4.43s）** 與 **1 passed, 44 deselected（0.27s）**。三個工具測試集合成功退出，專屬資源由 runner finally 清理。重跑是為驗證新增模式及預設相容性。
+- 使用本機 Docker context、internal network、PostgreSQL tmpfs、唯讀測試副本；client Linux UID 65534，資料庫為一次性管理帳號以測試 DDL，不能稱為低資料庫權限測試。未呼叫 MinIO、未驗真實斷線或 grant 消費。正式 Worker／Parser 仍停用。
+- 完整暫存差異檢查與 3 檔 Gitleaks 掃描通過；Hook 隨提交執行，結果及提交 SHA 以 Git 紀錄為準。接續獨立的四窗口模擬編排切片。
+
 ## 2026-11-23 M2-02 Parser 回收兩項修正
 
 - 依主人指示先提交審查文件 `3cca198`，再執行回歸測試與修正。使用 Git 工作流程、測試先行及分段實作方式；未啟動其他功能開發。
