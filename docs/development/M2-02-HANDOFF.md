@@ -6,6 +6,10 @@
 
 **最新狀態：額度恢復後已接續。** `ffdcb59` 保存上一輪停止點；後續完成 `c7080b5` 固定容器觀察契約與[純記憶體 ledger](M2-02-LEDGER-CONTRACT.md)，全 cleanup **77 tests OK**，兩角色獨立複驗通過。沒有持久化、原生 inspect、Docker adapter、監督 ACK 或啟動授權。下一步為現有 Docker 隔離能力的唯讀查核，再決定有界真實探針的設計；不修改 daemon 或放寬政策，不 Push。本項提交以 Git 紀錄為準。
 
+**Image-only 後續限制：** `e5a6093` 已保存 ledger；後續 canary 映像 build 成功、配置唯讀診斷相符，但因 RepoDigests 有 1 筆而未通過已審清理條件，整體為 UNCONFIRMED。映像與 ignored 證據目錄保留，沒有清理／重建或啟動實驗容器。先讀[實驗紀錄](M2-02-CANARY-IMAGE.md)，獨立釐清 RepoDigest 與歸屬後重審清理，不得直接刪除或移除檢查。
+
+**最新停止：官方五小時剩 15%、每週剩 42%，停止新工作。** 只保存目前成果，未使用重設額度；停止保存提交以 Git 紀錄為準。未 Push，真實入口持續封閉。
+
 ## 現況與保護範圍
 
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。

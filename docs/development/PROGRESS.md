@@ -25,6 +25,23 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 本輪再次停止：五小時剩餘 15%
+
+- 官方最新 used 85%／五小時剩餘 **15%**，每週 used 58%／剩餘 42%。依主人持續至警戒線指示，停止新任務、審查與實驗，只完成當前成果保存；未使用重設額度。
+- 本輪已提交 `c7080b5` 固定容器觀察契約、`e5a6093` 記憶體 ledger，主代理全 cleanup **77 tests OK**，兩角色獨立複驗及各自提交 Hook 通過，未 Push。
+- Image-only Dockerfile 已獲兩角色限定靜態複驗；實際 build 成功，但整體 probe 因 RepoDigests 非空而 **UNCONFIRMED**，未達已審清理條件。沒有清理嘗試或實驗容器 create／start／run；不宣稱完整驗收通過。
+- 本次測試映像與 ignored 證據目錄均保留，參見 [canary 實驗紀錄](M2-02-CANARY-IMAGE.md)。下一輪先核對 RepoDigest 與完整產物歸屬、獨立重審清理，不得盲刪、重建或放寬政策。private userns、持久化、raw adapter、外部監督及真實四窗口仍待驗。
+- 三個原有未追蹤檔保留；最後 WIP 保存提交以 Git 紀錄為準。完整暫存差異已與已審工作檔核對一致、4 檔 Gitleaks 掃描通過；Hook 隨提交執行。
+
+## 2026-11-23 M2-02 Image-only canary 配置驗證（清理受阻）
+
+- ledger 已提交 `e5a6093`，掃描與 Hook 通過；全 cleanup 77 tests OK。接續唯讀 Docker／builder／固定來源查核，未修改 daemon 或啟動實驗容器。
+- 依兩角色前置與最終靜態複驗新增 `canary.Dockerfile`，固定 digest、scratch + stage COPY、固定三項 Env／非 root／sleep argv／Healthcheck NONE；沒有 RUN／ADD／ARG／宿主 COPY。獨立審查僅允許 image-only build／inspect 與符合嚴格歸屬條件後的一次非 force 清理。
+- 實際 build 成功，但 inspect 發現新產物 RepoDigests 有 1 筆，違反本次已審的清理前置條件；流程回 **UNCONFIRMED**、build_or_inspect_unknown、previous_state=build_confirmed。未執行清理、重試、force、prune 或實驗容器 create／start／run。
+- 後續單次唯讀診斷確認 Env／UID:GID／工作目錄／固定命令／Healthcheck 等配置相符，來源映像沒有 OnBuild；不能把此有限證據改寫成整體 PASS。private user namespace 仍未獲證，API 1.56 raw adapter 未實作。
+- [實驗證據與未完成限制](M2-02-CANARY-IMAGE.md)已記錄。ignored `test-results/canary-image-e954f34b1ff5ab713a72acf4b60661ec/` 保留 intent／iid／context；本次建置映像亦保留，未將原始輸出或憑證提交 Git。
+- 最近官方額度五小時剩餘 16%、每週剩餘 43%，接近警戒；只整理當前實驗與恢復點，提交前仍檢查暫存差異、Gitleaks、Hook。下一步先核對 RepoDigest 語意及產物歸屬並獨立重審受控清理，不能直接刪除或放寬政策。
+
 ## 2026-11-23 M2-02 單筆實驗 ledger 純資料模型
 
 - 固定容器觀察契約已提交 `c7080b5`，掃描及 Hook 均通過、未 Push。接續[ledger 契約](M2-02-LEDGER-CONTRACT.md)，由 `implementer` 唯一負責新 `cleanup_experiment_ledger.py`、`tester` 唯一負責新測試；沿用已核對 Terra Medium 與兩位 Sol High 角色。
