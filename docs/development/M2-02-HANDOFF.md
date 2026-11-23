@@ -4,7 +4,7 @@
 
 本次審查環境已接續，兩個獨立角色的執行紀錄均核對為 `gpt-6.1-sol`／`high`。grant 建立端及獨立 epoch 隔離驗證完成；Parser 兩項 P2 已修正並通過限定複驗。後續新增四窗口模擬編排、純資料 marker parser 及固定容器觀察契約，全 cleanup 測試 65 項通過，各切片獨立複驗通過。真實四窗口仍禁止啟動。詳見 [審查報告](M2-02-REVIEW-20261123.md)及[四窗口模擬契約](M2-02-STAGE-PROTOCOL.md)；下方先前「模型／額度無法確認」為上一輪交接時狀態。
 
-**最新狀態：額度恢復後已接續。** `ffdcb59` 保存上一輪五小時剩 15% 的停止點；後續已完成容器提案安全前置審查與[固定容器觀察契約](M2-02-CONTAINER-CONTRACT.md)，全 cleanup **65 tests OK**，兩角色修正後複驗通過。這只是合成 DTO／政策核對，沒有原生 inspect、Docker adapter 或啟動授權。下一步為純資料 ledger 的完整 ID 綁定與 unknown 狀態，不 Push；本項提交以 Git 紀錄為準。
+**最新狀態：額度恢復後已接續。** `ffdcb59` 保存上一輪停止點；後續完成 `c7080b5` 固定容器觀察契約與[純記憶體 ledger](M2-02-LEDGER-CONTRACT.md)，全 cleanup **77 tests OK**，兩角色獨立複驗通過。沒有持久化、原生 inspect、Docker adapter、監督 ACK 或啟動授權。下一步為現有 Docker 隔離能力的唯讀查核，再決定有界真實探針的設計；不修改 daemon 或放寬政策，不 Push。本項提交以 Git 紀錄為準。
 
 ## 現況與保護範圍
 

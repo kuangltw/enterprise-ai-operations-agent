@@ -4,7 +4,7 @@
 
 ## 目的與範圍
 
-沿用 [容器邊界提案](M2-02-STAGE-PROTOCOL.md)，先建立固定的合成 sleep canary profile（探針規格）與不可變觀察資料核對。首版不接受任意命令、宿主路徑、掛載或額外 Docker 選項；ledger、外部監督與持久化另行實作。
+沿用 [容器邊界提案](M2-02-STAGE-PROTOCOL.md)，先建立固定的合成 sleep canary profile（探針規格）與不可變觀察資料核對。首版不接受任意命令、宿主路徑、掛載或額外 Docker 選項；[純記憶體 ledger](M2-02-LEDGER-CONTRACT.md)已另成切片，外部監督與持久化仍未實作。
 
 假設呼叫端已獨立取得可信預期 Engine／Image ID。純資料相符不證明來源真實，也不能證明核心資源限制已生效、外部監督已接管或程序群組已清空。即使比對成功，`start_authorized` 仍固定 False。
 

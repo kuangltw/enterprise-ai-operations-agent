@@ -25,6 +25,17 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 單筆實驗 ledger 純資料模型
+
+- 固定容器觀察契約已提交 `c7080b5`，掃描及 Hook 均通過、未 Push。接續[ledger 契約](M2-02-LEDGER-CONTRACT.md)，由 `implementer` 唯一負責新 `cleanup_experiment_ledger.py`、`tester` 唯一負責新測試；沿用已核對 Terra Medium 與兩位 Sol High 角色。
+- 初評及完整差異重評命中復原／隔離安全強制條件，加分項 0；Architect 與 Security Reviewer 完成前置設計及最後差異複驗，均通過，無必要修正。
+- 只以記憶體模型保存 intent／create_pending／created_bound／spec_matched；unknown 與 intent_expired 是吸收態，完整 ID 不改綁。match 重跑原 spec 的完整 validator；版本優先於期限與事件，失去可信時間或結果不明時保留 unknown，no-op 不刷新期限或版本。啟動授權永遠 False。
+- 首次 RED 為模組尚不存在。之後修正測試對標準庫 replace(init=False) 的例外期望（ValueError，不是模型行為修正）；最新單檔 **12 tests OK（0.005s）**。主代理 WSL 全 cleanup **77 tests OK（0.023s）**。
+- Security Reviewer 獨立 **12 tests OK（0.004s）**及 **40 組 unknown 探針通過**；Architect 獨立 **12 tests OK（0.003s）**及 **104 情境通過**。額外探針未計入保存測試方法數。型別、身份、未知與錯序、版本及期限均完成限定複驗。
+- 沒有持久化、跨程序 CAS、全域唯一登錄、Docker／時鐘／檔案／信號 adapter、外部監督 ACK 或真實入口。新增 ledger 不代表舊 unknown 被解決；資料快照不能用作啟動許可。
+- 同步規格、交接及進度；完整暫存差異與已審工作檔一致、6 檔 Gitleaks 掃描通過。Hook 隨提交執行，結果與 SHA 以 Git 紀錄為準。最近官方額度五小時剩 40%、每週剩 46%；續作前再查。
+- 下一步先做現有 Docker 目標及隔離能力的唯讀前置查核，確認真實有界探針所需條件，不修改 daemon、不放寬固定政策；持久化、raw adapter 及外部監督仍須各自設計與審查。
+
 ## 2026-11-23 恢復續作：固定容器觀察契約
 
 - 主人要求繼續後，官方五小時剩餘恢復為 99%、每週剩餘 55%；由 `dev/m2-02-wip`／`ffdcb59` 接續，三個既有未追蹤檔保留。沿用規格／介面設計與測試先行，未啟動真實四窗口。
