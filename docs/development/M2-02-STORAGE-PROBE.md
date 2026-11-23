@@ -1,17 +1,19 @@
 # M2-02 私有臨時目錄儲存能力探針
 
-日期：2026-11-23。狀態：前置設計完成、實作草稿已寫入，**完整差異獨立複驗未完成，尚未執行真實探針**。接續 `4c4588b` 的[唯讀查核](M2-02-STORAGE-PREFLIGHT.md)。此為合成能力實驗，不是 checkpoint store；下列固定實驗是驗收目標，不能當成目前草稿已滿足全部條件。
+日期：2026-11-23。狀態：已完成雙角色 `pro` 唯讀替代審查修正與模擬測試複驗 **PASS**；單次 `--execute` 於執行沙箱內回傳 `preflight_rejected`（exit 1，無 `/tmp` 殘留），**未宣稱真實能力實測通過**。接續 `4c4588b` 的[唯讀查核](M2-02-STORAGE-PREFLIGHT.md)。此為合成能力實驗，不是 checkpoint store。
 
-## 警戒線停止與恢復點
+## 審查修正、複驗與沙箱實測停止點
 
-實作者完成草稿及模擬測試後，官方五小時 used 87%／剩 **13%**、每週剩 28%，停止啟動新審查或實驗；未使用重設額度。只提交狀態文件，兩個程式檔保留本機未追蹤，不包含於文件保存提交，也沒有自動隔離副本：
+在 Antigravity CLI（Gemini 4 Hydrogen (Medium)）環境下，依使用者授權以強制唯讀自訂子代理 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`）替代 `gpt-6.1-sol / high` 進行獨立審查：
 
-| 本機檔案 | SHA-256 |
+1. **首次審查（REQUEST CHANGES）**：指出失敗清理狀態機未涵蓋已確認回收的失敗路徑、缺固定原因碼、`main(["--execute"])` 未攔截 `ProbeError`、`_child_lock_test()` 快速退出競態與 `reap(5)` 短路、`rmdir` 前先關 `directory_fd`、匯入期觸及 DrvFS，以及 `_verify_ext4`／`run_probe` 缺乏模擬測試。
+2. **修正與複驗（雙角色 PASS）**：完成修正並僅為 `DirectChildSupervisor` 新增唯讀 `@property returncode`；移除測試對 `_verify_ext4` 的全 mock，補齊 `0xEF53` + `mountinfo`、`_read_proc_mountinfo`、`run_probe()` 全步驟與失敗／競態／不重試測試。單檔 **10 tests OK（0.141s）**、全 cleanup **98 tests OK（0.082s）**，雙角色獨立複驗均為 **PASS**。
+3. **單次真實 `--execute` 與額度停止**：依契約執行一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，輸出 `{'probe_outcome': 'rejected', 'probe_reason': 'preflight_rejected', 'cleanup_outcome': 'not_needed', 'cleanup_reason': None, 'artifact': None}`（exit 1，沙箱內環境隔離限制，未建立 `/tmp` 目錄）。依契約不重試、不放寬條件、不自動繞過沙箱；因額度接近警戒線，完成本機審查切片提交與交接後停止。
+
+| 本機檔案（已納本輪提交） | SHA-256 |
 |---|---|
-| `scripts/testing/pdf_sandbox/storage_capability_probe.py` | `4938278aecd516c71f40d142cdbdb6b2f3732c5d33817b5fbc5ae4ae0152e104` |
-| `scripts/testing/pdf_sandbox/test_cleanup_storage_probe.py` | `8f8faaabae1b67e4ec76c754b4aa539807c0910cd0671688141d03eb85d1f27d` |
-
-首次 RED 為 module 不存在。tester 以相同 mock 加入合法前置 baseline，連同 import／預設 CLI／UID／路徑／ACL／filesystem 拒絕合計 **4 tests OK（0.019s）**；主代理完整 cleanup **92 tests OK（0.050s）**，僅此 4 項是本次草稿新測試。沒有建立私有目錄或真實鎖／寫入／清理證據，模擬測試不代表實作安全。後續必須核對上述工作檔與完整差異，取得 Architect／Security Reviewer 的獨立審查，修正並重驗後才決定能否單次執行；不能因有前置設計就跳過此門檻。
+| `scripts/testing/pdf_sandbox/storage_capability_probe.py` | `08bd31aef6a0156db6db05a6f6a8ce7c67dd0260b3fded0de0d521cf19ac7781` |
+| `scripts/testing/pdf_sandbox/test_cleanup_storage_probe.py` | `5cd47d69ca6634dbb4b574844094024e660489588ad2fc9b9ce5f0fcb109f1a0` |
 
 ## 範圍與風險
 

@@ -223,6 +223,11 @@ class DirectChildSupervisor:
         self.state = "closed"
         return True
 
+    @property
+    def returncode(self):
+        """回傳受監督直接子程序的已知退出碼（只讀）。"""
+        return None if self._process is None else self._process.returncode
+
 
 def _verify_direct_child(handle):
     if (not isinstance(handle, DirectChildHandle) or handle.owner_pid != os.getpid()

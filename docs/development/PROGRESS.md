@@ -25,6 +25,21 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 Gemini Worker 最小整合
+
+- 新增 `gemini-worker` 角色與 `scripts/gemini_worker.py`。Windows Codex 使用既有 Ubuntu WSL2 的 AGY 1.5.15，呼叫模型限 Gemini 4 Hydrogen，預設 Medium。Bridge 只接受乾淨的獨立 detached 工作樹，並回傳基準、差異及 AGY 的測試自述，由主代理審查及複驗。
+- 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
+- 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
+
+## 2026-11-23 本輪停止：Antigravity 額度警戒與儲存探針切片保存
+
+- 使用者告知額度接近警戒線，依 `AUTONOMOUS_LOOP.md` 完成本輪 2 項小任務與交接後停止；本環境（Antigravity CLI / Gemini 4 Hydrogen (Medium)）無法讀取官方剩餘額度百分比且無 `docker` 指令。
+- 依使用者同意，建立強制唯讀（`EnableWriteTools: false`、`EnableSubagentTools: false`）自訂子代理 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`）替代 `gpt-6.1-sol / high` 完成[儲存能力探針](M2-02-STORAGE-PROBE.md)雙輪獨立審查。首輪雙雙 REQUEST CHANGES（失敗清理狀態機、缺固定原因碼、`main(["--execute"])` 未攔截 `ProbeError`、`_child_lock_test()` 競態、`rmdir` 前先關 `directory_fd`、匯入觸及 DrvFS 及 `_verify_ext4`／`run_probe` 缺測試）。
+- 修正 `storage_capability_probe.py`、`test_cleanup_storage_probe.py` 並僅為 `cleanup_experiment.py` 的 `DirectChildSupervisor` 新增唯讀 `@property returncode`；主代理實測探針單檔 **10 tests OK（0.141s）**、全 cleanup **98 tests OK（0.082s）**，雙角色獨立複驗皆 **PASS**。
+- 依契約執行唯一一次真實 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，於執行沙箱內回傳 `{'probe_outcome': 'rejected', 'probe_reason': 'preflight_rejected', 'cleanup_outcome': 'not_needed', 'cleanup_reason': None, 'artifact': None}`（exit 1，無 `/tmp` 殘留）。未重試、未放寬條件或繞過沙箱，**不得宣稱真實 ext4 探針通過**。
+- 本輪僅選擇性暫存本次變更的 3 個程式／測試檔與 3 份交接／進度文件（排除工作區 86 個 CRLF/LF 純換行差異檔與既有未追蹤檔），經 `gitleaks 8.30.1` 與本機 `.githooks` 檢查後提交至 `dev/m2-02-wip`（不 Push），最新 SHA 以 Git 紀錄為準。
+- 下一步：額度恢復後，於無沙箱 WSL 環境決定是否重跑唯一一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`（勿加外層 `-I`），並在可用 Docker 環境後依 [M2-02 交接確認清單](M2-02-HANDOFF.md)推進 `grant 消費與授權` 等未勾選項目。
+
 ## 2026-11-23 本輪停止：五小時剩 13%
 
 - 官方五小時 used 87%／剩 **13%**，每週 used 72%／剩 28%；停止新任務、獨立審查與真實實驗，只保存交接文件，未使用重設額度。

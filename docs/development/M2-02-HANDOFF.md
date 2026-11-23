@@ -2,7 +2,9 @@
 
 更新：2026-11-23。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
 
-**最新停止點：官方五小時剩 13%、每週剩 28%。** 已提交 `dc5f6e3` checkpoint 與 `4c4588b` 唯讀儲存查核；後續[私有目錄探針](M2-02-STORAGE-PROBE.md)僅完成本機未追蹤草稿及模擬測試，尚未完整差異雙審或真實執行。全 cleanup 92 tests OK 不代表 probe 安全放行。只保存文件、不提交高風險草稿、不 Push；恢復後先查額度與草稿 hash，再獨立複驗。
+**最新交接點（Antigravity 額度警戒停止）：** 在 Antigravity CLI（Gemini 4 Hydrogen (Medium)）環境，依使用者同意採用強制唯讀自訂子代理 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`）替代 `gpt-6.1-sol / high` 完成[私有目錄探針](M2-02-STORAGE-PROBE.md)雙輪審查與修正，雙角色複驗皆 **PASS**。全 cleanup 模擬測試 **98 tests OK（0.082s）**（探針單檔 **10 tests OK（0.141s）**）。後續唯一一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute` 於執行沙箱內回傳 `preflight_rejected`（exit 1，`artifact: None`），未重試或繞過沙箱，**不得宣稱真實 ext4 探針通過**。本輪已通過 Gitleaks／Hook 保存探針切片至本機 `dev/m2-02-wip`（未 Push），因額度接近警戒線停止新工作。下一輪請視環境決定是否於非沙箱 WSL 終端執行單次 `--execute`（注意不可使用外層 `-I`）、並在具 Docker 環境後依下方確認清單推進；正式合併或正式 Migration 前仍可依規範補做 `gpt-6.1-sol / high` 覆核。
+
+**先前停止點（11c61aa）：** 官方五小時剩 13%、每週剩 28%。已提交 `dc5f6e3` checkpoint 與 `4c4588b` 唯讀儲存查核；後續[私有目錄探針](M2-02-STORAGE-PROBE.md)僅完成本機未追蹤草稿及模擬測試，尚未完整差異雙審或真實執行。全 cleanup 92 tests OK 不代表 probe 安全放行。只保存文件、不提交高風險草稿、不 Push；恢復後先查額度與草稿 hash，再獨立複驗。
 
 本次審查環境已接續，兩個獨立角色的執行紀錄均核對為 `gpt-6.1-sol`／`high`。grant 建立端及獨立 epoch 隔離驗證完成；Parser 兩項 P2 已修正並通過限定複驗。後續新增四窗口模擬編排、純資料 marker parser 及固定容器觀察契約，全 cleanup 測試 65 項通過，各切片獨立複驗通過。真實四窗口仍禁止啟動。詳見 [審查報告](M2-02-REVIEW-20261123.md)及[四窗口模擬契約](M2-02-STAGE-PROTOCOL.md)；下方先前「模型／額度無法確認」為上一輪交接時狀態。
 
