@@ -31,6 +31,13 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
 - 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
 
+## 2026-11-23 M2-02 私有臨時目錄儲存能力探針實測通過
+
+- 接續 `dc0b084`，經使用者授權於非沙箱真實 WSL Ubuntu 環境執行唯一一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，exit code `0`，結果為 `{'probe_outcome': 'passed', 'probe_reason': None, 'cleanup_outcome': 'complete', 'cleanup_reason': None, 'artifact': None}`（無 `/tmp` 殘留）。
+- 先前於終端沙箱內回傳 `preflight_rejected` 確認為沙箱隔離環境所致；真實原生 ext4 `/tmp` 下已完成 0700/0600 建立、`O_EXCL` 拒斥、跨程序 `flock` 衝突與釋放、`DirectChildSupervisor` 回收、file/dir `fsync` + `os.replace` 原子替換與逐一安全清理。
+- 本探針任務至此結案，仍**不構成** durable intent、防回滾、真正 CAS、全域單寫入者或正式 Parser 隔離證據；未變更程式檔，沿用 `dc0b084` 之 98 tests OK 與雙 `pro` 唯讀複驗 PASS 紀錄。
+- 僅更新本輪紀錄文件，經 Gitleaks 與 Hook 檢查後提交至 `dev/m2-02-wip`（不 Push）。目前環境無 `docker` 指令，暫停進入需 Docker／隔離 DB 之新任務，待使用者確認下一步。
+
 ## 2026-11-23 本輪停止：Antigravity 額度警戒與儲存探針切片保存
 
 - 使用者告知額度接近警戒線，依 `AUTONOMOUS_LOOP.md` 完成本輪 2 項小任務與交接後停止；本環境（Antigravity CLI / Gemini 4 Hydrogen (Medium)）無法讀取官方剩餘額度百分比且無 `docker` 指令。

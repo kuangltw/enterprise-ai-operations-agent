@@ -1,14 +1,17 @@
 # M2-02 私有臨時目錄儲存能力探針
 
-日期：2026-11-23。狀態：已完成雙角色 `pro` 唯讀替代審查修正與模擬測試複驗 **PASS**；單次 `--execute` 於執行沙箱內回傳 `preflight_rejected`（exit 1，無 `/tmp` 殘留），**未宣稱真實能力實測通過**。接續 `4c4588b` 的[唯讀查核](M2-02-STORAGE-PREFLIGHT.md)。此為合成能力實驗，不是 checkpoint store。
+日期：2026-11-23。狀態：**已完成雙角色 `pro` 唯讀替代審查複驗 PASS，且於真實 WSL Ubuntu 環境單次 `--execute` 實測通過（`passed` / `complete`，無 `/tmp` 殘留）**。接續 `4c4588b` 的[唯讀查核](M2-02-STORAGE-PREFLIGHT.md)。此為合成能力實驗，不是 checkpoint store。
 
-## 審查修正、複驗與沙箱實測停止點
+## 審查修正、複驗與真實 `--execute` 實測結果
 
 在 Antigravity CLI（Gemini 4 Hydrogen (Medium)）環境下，依使用者授權以強制唯讀自訂子代理 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`）替代 `gpt-6.1-sol / high` 進行獨立審查：
 
 1. **首次審查（REQUEST CHANGES）**：指出失敗清理狀態機未涵蓋已確認回收的失敗路徑、缺固定原因碼、`main(["--execute"])` 未攔截 `ProbeError`、`_child_lock_test()` 快速退出競態與 `reap(5)` 短路、`rmdir` 前先關 `directory_fd`、匯入期觸及 DrvFS，以及 `_verify_ext4`／`run_probe` 缺乏模擬測試。
-2. **修正與複驗（雙角色 PASS）**：完成修正並僅為 `DirectChildSupervisor` 新增唯讀 `@property returncode`；移除測試對 `_verify_ext4` 的全 mock，補齊 `0xEF53` + `mountinfo`、`_read_proc_mountinfo`、`run_probe()` 全步驟與失敗／競態／不重試測試。單檔 **10 tests OK（0.141s）**、全 cleanup **98 tests OK（0.082s）**，雙角色獨立複驗均為 **PASS**。
-3. **單次真實 `--execute` 與額度停止**：依契約執行一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，輸出 `{'probe_outcome': 'rejected', 'probe_reason': 'preflight_rejected', 'cleanup_outcome': 'not_needed', 'cleanup_reason': None, 'artifact': None}`（exit 1，沙箱內環境隔離限制，未建立 `/tmp` 目錄）。依契約不重試、不放寬條件、不自動繞過沙箱；因額度接近警戒線，完成本機審查切片提交與交接後停止。
+2. **修正與複驗（雙角色 PASS）**：完成修正並僅為 `DirectChildSupervisor` 新增唯讀 `@property returncode`；移除測試對 `_verify_ext4` 的全 mock，補齊 `0xEF53` + `mountinfo`、`_read_proc_mountinfo`、`run_probe()` 全步驟與失敗／競態／不重試測試。單檔 **10 tests OK（0.141s）**、全 cleanup **98 tests OK（0.082s）**，雙角色獨立複驗均為 **PASS**（已於 `dc0b084` 提交本機）。
+3. **單次真實 `--execute` 實測通過**：
+   - 先前於終端沙箱內執行時回傳 `preflight_rejected`（exit 1，顯示沙箱環境主動 fail-closed）。
+   - 經使用者授權於非沙箱真實 WSL Ubuntu 環境執行一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，exit code `0`，輸出：`{'probe_outcome': 'passed', 'probe_reason': None, 'cleanup_outcome': 'complete', 'cleanup_reason': None, 'artifact': None}`。
+   - 依契約本實驗已一次完成驗證；**仍不構成 durable intent、防回滾、真正 CAS、全域單寫入者或正式 Parser 隔離證據**。
 
 | 本機檔案（已納本輪提交） | SHA-256 |
 |---|---|
