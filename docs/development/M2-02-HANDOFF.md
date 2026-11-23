@@ -1,14 +1,30 @@
 # M2-02 未完成工作交接
 
-日期：2026-11-22。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
+更新：2026-11-23。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
 
 ## 現況與保護範圍
 
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。
 - Worker 的 `run_job` 持續 fail closed；`0013`、epoch、grant 均在 `docs/development/drafts/m2-02/`，不得作為正式 Migration 套用。
 - 不操作正式資料庫／Bucket、不發送 MinIO 物件 DELETE、不啟用 Cleaner；`waiting_fence` 不表示刪除授權。不自動 Push 或使用破壞性 Git 指令。
-- 目前程式、測試與 Migration 草稿仍未納入 Git 提交；本機工作區和另行建立的快照必須一併保留。先檢查 `git status` 與快照，再動任何既有檔案。
+- 目前分支為 `dev/m2-02-wip`；WIP 只供本機保存，禁止 Push、Merge、部署或啟用。此分支上的程式均是未完成草稿，不因提交而通過安全審查或驗收。WIP 提交識別以後續交接更新及 Git 紀錄為準。
 - 本機快照：`docs/development/drafts/m2-02-uncommitted-20261122.zip`，包含 29 個當時未提交檔案及每檔 SHA-256 清單；快照本身的 SHA-256 為 `1b20de7b847148635daed995bb4b61415bb78e1869495c91a5c6c01b5c554ab5`。它保存在本機工作區，**不在 Git 提交內**；異機接手需另行安全保存或轉移。建立前對其來源執行 Gitleaks，未發現機密。解開前先核對雜湊，不得覆蓋現有變更。
+
+## WIP 檔案分類與隔離副本
+
+本輪 27 個未追蹤來源檔的內容已列入 WIP 保存範圍；下列兩個會被 pytest 自動收集，原檔在現有工作區保留未追蹤，Git 保存不會自動收集的逐字 `.py.wip` 副本：
+
+| 原路徑 | Git 隔離副本（均位於 `docs/development/drafts/m2-02/wip-quarantine/` 下） | SHA-256 |
+|---|---|---|
+| `apps/api/tests/pdf_parser_container_test.py` | `apps/api/tests/pdf_parser_container_test.py.wip` | `dd6e0af3c9067c3f020186bfac6b8e6279d5a7fc16a826b574bd414025281f84` |
+| `scripts/testing/pdf_sandbox/test_cleanup_identity.py` | `scripts/testing/pdf_sandbox/test_cleanup_identity.py.wip` | `9edcec0282661a1c196976e9d373495900b08e7b11af259fb00b80465d4277cd` |
+
+只有在隔離測試環境明確需要時，才將副本複製到原路徑；先確認目標不存在或內容雜湊相同，禁止覆蓋其他人的變更。原 `pdf_parser_container_test.py` 會由一般 API pytest 收集並啟動 Docker，原 `test_cleanup_identity.py` 會由根目錄 pytest 收集且包含未完成案例；直接還原會重新帶入這些限制。
+
+- **可保存的純切分與測試工具**：`apps/api/src/pdf_parser.py`、`apps/api/tests/test_pdf_parser.py`、`scripts/testing/run_index_grant_isolated.py`；測試與風險仍以各自範圍為準。
+- **可保存但必須保持停用、未驗收**：`apps/api/src/document_index_worker.py`、`apps/api/src/pdf_parser_sandbox.py`、`apps/api/pdf_parser.Dockerfile`；`apps/api/tests/document_index_worker_minio_probe.py`、`document_index_worker_minio_runner.py`、`test_document_index_worker.py`、`test_document_index_worker_postgres.py`、`test_index_auth_epoch_postgres.py`、`test_index_auth_grant_postgres.py`；`scripts/testing/index_worker_log_safety.py` 及 `scripts/testing/pdf_sandbox/` 的 `README.md`、`bootstrap.py`、`launcher.py`、`experiment.py`、`security_experiment.py`、`cleanup_experiment.py` 和歷史 `.snapshot`。這些是原型或專用工具，不是正式執行授權。
+- **資料庫草稿與歷史證據**：`docs/development/drafts/m2-02/` 下的 `0013_index_worker.py.draft`、`0013_index_worker.sql.draft`、`index_auth_epoch.sql.draft`、`index_auth_grant.sql.draft` 和 `0013_lease_baseline.sql.snapshot` 均不在正式 Alembic 目錄；不得直接套用。
+- **不納入 Git 的產生備份**：前述 ZIP 原樣保留在本機。ZIP 內雜湊清單的 Gitleaks 命中已逐一核對為檔案 SHA-256，未建立掃描豁免；來源與 ZIP 成員未發現真實機密。
 
 ## 恢復後先檢查
 

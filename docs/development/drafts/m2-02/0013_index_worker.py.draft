@@ -1,0 +1,18 @@
+"""新增有租約柵欄的文件索引交易；不發布文件版本。"""
+
+from pathlib import Path
+
+from alembic import op
+
+revision = "0013_index_worker"
+down_revision = "0012_upload_recovery"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute(Path(__file__).with_suffix(".sql").read_text(encoding="utf-8"))
+
+
+def downgrade() -> None:
+    op.execute("DO $$ BEGIN RAISE EXCEPTION '索引結果與工作紀錄禁止降版'; END $$")
