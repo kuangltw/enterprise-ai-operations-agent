@@ -38,6 +38,21 @@ class WorkerCommitUnknownError(WorkerDatabaseError):
     """資料庫交易失敗或提交結果不明；須以無原文對帳確認，禁止重試 finish。"""
 
 
+class WorkerStageProcessError(RuntimeError):
+    """受監督階段子程序／容器非零退出或執行失敗（不含未脫敏原文）。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int,
+        failure_reason: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.failure_reason = failure_reason
+
+
 @dataclass(frozen=True)
 class BrokerLease:
     """經交易確認提交後取得的單租戶工作租約。"""
@@ -653,8 +668,20 @@ def run_with_stage_watchdog(
                     _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
                     raise TimeoutError("stage permit deadline exceeded")
                 if exit_code != 0:
+                    raw_reason = getattr(handle, "failure_reason", None)
+                    if callable(raw_reason):
+                        raw_reason = raw_reason()
+                    safe_reason = (
+                        raw_reason
+                        if raw_reason in ("invalid_pdf", "no_text", "limit", "transient")
+                        else None
+                    )
                     handle.discard()
-                    raise RuntimeError("supervised stage execution failed")
+                    raise WorkerStageProcessError(
+                        "supervised stage execution failed",
+                        exit_code=exit_code,
+                        failure_reason=safe_reason,
+                    )
                 output = bytes(handle.read_result())
                 handle.discard()
                 return output
@@ -859,17 +886,27 @@ def execute_supervised_index_job(
             raise
 
         # Parser 僅接收經驗證之原始 PDF bytes，絕不接收任何租約、token、DB 或 MinIO 憑證。
-        parser_raw = run_with_stage_watchdog(
-            broker_db,
-            lease,
-            parse_permit,
-            lambda deadline: parse_launcher(pdf_bytes, deadline),
-            verify_interval=verify_interval,
-            renew_ttl_seconds=permit_ttl_seconds,
-            reap_timeout=reap_timeout,
-            safety_margin=safety_margin,
-            clock=clock,
-        )
+        parser_fail_reason: str | None = None
+        try:
+            parser_raw = run_with_stage_watchdog(
+                broker_db,
+                lease,
+                parse_permit,
+                lambda deadline: parse_launcher(pdf_bytes, deadline),
+                verify_interval=verify_interval,
+                renew_ttl_seconds=permit_ttl_seconds,
+                reap_timeout=reap_timeout,
+                safety_margin=safety_margin,
+                clock=clock,
+            )
+        except WorkerStageProcessError as exc:
+            if exc.failure_reason in ("invalid_pdf", "no_text", "limit"):
+                parser_fail_reason = exc.failure_reason
+            else:
+                raise
+        if parser_fail_reason is not None:
+            _best_effort_fail(broker_db, lease, parser_fail_reason)
+            raise WorkerInvalidPayloadError("parser container rejected pdf") from None
         fail_reason: str | None = None
         try:
             parser_version, pages = _parse_sandbox_json_output(parser_raw)

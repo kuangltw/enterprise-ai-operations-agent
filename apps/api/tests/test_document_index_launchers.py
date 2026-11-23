@@ -1,0 +1,640 @@
+"""`MinioFetchHandle` 與 `DockerParserHandle` 純模擬單元測試（無須 Docker 或真實 MinIO）。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import io
+import json
+import os
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from src.document_index_broker import (
+    BrokerLease,
+    StagePermit,
+    WorkerAuthorizationError,
+    WorkerInvalidPayloadError,
+    WorkerStageProcessError,
+    execute_supervised_index_job,
+    run_with_stage_watchdog,
+)
+from src.document_index_launchers import (
+    MAX_PARSER_STDERR_BYTES,
+    MAX_PARSER_STDOUT_BYTES,
+    DockerParserHandle,
+    MinioFetchHandle,
+    create_docker_parser_launcher,
+    create_minio_fetch_launcher,
+    validate_immutable_parser_image,
+    verify_local_docker_engine,
+)
+from src.document_index_worker import MAX_PDF_BYTES, StorageConfig, UnsafeWorkerConfiguration, run_job
+
+
+class _FakeValue:
+    def __init__(self, _tc: str, value: int = 0) -> None:
+        self.value = value
+
+
+class _FakeProcess:
+    def __init__(self, target, args) -> None:
+        self._target = target
+        self._args = args
+        self.exitcode: int | None = None
+        self.alive = False
+        self.killed = False
+        self.closed = False
+        self.joined_with: list[float | None] = []
+
+    def start(self) -> None:
+        self.alive = True
+        self._target(*self._args)
+
+    def join(self, timeout: float | None = None) -> None:
+        self.joined_with.append(timeout)
+
+    def is_alive(self) -> bool:
+        return self.alive
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def close(self) -> None:
+        if self.alive:
+            raise ValueError("cannot close a process while it is still running")
+        self.closed = True
+
+
+class _FakeMpContext:
+    def __init__(self, process_cls=_FakeProcess) -> None:
+        self.process_cls = process_cls
+        self.last_buffer: bytearray | None = None
+        self.last_process: _FakeProcess | None = None
+
+    def RawArray(self, _tc: str, size: int) -> bytearray:
+        self.last_buffer = bytearray(size)
+        return self.last_buffer
+
+    def Value(self, tc: str, value: int = 0) -> _FakeValue:
+        return _FakeValue(tc, value)
+
+    def Process(self, target, args) -> _FakeProcess:
+        proc = self.process_cls(target=target, args=args)
+        self.last_process = proc
+        return proc
+
+
+class _FakePipePopen:
+    """模擬 Docker CLI subprocess.Popen（支援大流量 stdin 寫入與邊界排水）。"""
+
+    def __init__(
+        self,
+        cmd,
+        *,
+        stdout_bytes: bytes = b'{"parser_version": "pypdf-7.1.0", "pages": ["ok"]}',
+        stderr_bytes: bytes = b"",
+        returncode: int = 0,
+        delay_stdout: float = 0.0,
+        never_exit: bool = False,
+        cidfile_value: str | None = None,
+        exit_before_stdout_done: bool = False,
+    ) -> None:
+        self.cmd = cmd
+        self._stdout_bytes = stdout_bytes
+        self._stderr_bytes = stderr_bytes
+        self._final_rc = returncode
+        self.returncode: int | None = 0 if exit_before_stdout_done else None
+        self._delay_stdout = delay_stdout
+        self._never_exit = never_exit
+        self._exit_before_stdout_done = exit_before_stdout_done
+        self.killed = False
+
+        self.stdin_received = bytearray()
+        self.stdin = _CollectingStdin(self.stdin_received)
+        self.stdout = _DelayedBytesReader(stdout_bytes, delay=delay_stdout)
+        self.stderr = _DelayedBytesReader(stderr_bytes, delay=0.0)
+
+        if cidfile_value is not None and "--cidfile" in cmd:
+            cid_path = cmd[cmd.index("--cidfile") + 1]
+            with open(cid_path, "w", encoding="ascii") as fh:
+                fh.write(cidfile_value)
+
+    def poll(self) -> int | None:
+        if self._never_exit and not self.killed:
+            return None
+        if self.returncode is not None:
+            return self.returncode
+        return None
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self._never_exit and not self.killed:
+            raise subprocess.TimeoutExpired(self.cmd, timeout or 0.0)
+        if self.returncode is None:
+            self.returncode = self._final_rc
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+
+class _CollectingStdin(io.RawIOBase):
+    def __init__(self, target: bytearray) -> None:
+        self._target = target
+        self.closed_flag = False
+
+    def write(self, b) -> int:
+        if self.closed_flag:
+            raise OSError("closed")
+        chunk = bytes(b)
+        self._target.extend(chunk)
+        return len(chunk)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed_flag = True
+        super().close()
+
+
+class _DelayedBytesReader(io.RawIOBase):
+    def __init__(self, data: bytes, *, delay: float = 0.0) -> None:
+        self._data = data
+        self._offset = 0
+        self._delay = delay
+        self._delayed_once = False
+        self.closed_flag = False
+
+    def read1(self, n: int = -1) -> bytes:
+        return self.read(n)
+
+    def read(self, n: int = -1) -> bytes:
+        if self.closed_flag:
+            return b""
+        if self._delay > 0 and not self._delayed_once:
+            self._delayed_once = True
+            time.sleep(self._delay)
+        if self._offset >= len(self._data):
+            return b""
+        end = len(self._data) if n < 0 else min(len(self._data), self._offset + n)
+        out = self._data[self._offset : end]
+        self._offset = end
+        return out
+
+    def close(self) -> None:
+        self.closed_flag = True
+        super().close()
+
+
+class _StubBrokerDB:
+    def __init__(self, lease_row: dict) -> None:
+        self.lease_row = lease_row
+        self.cancelled: list[tuple] = []
+        self.failed: list[tuple] = []
+        self.permits = 0
+        self.revoke_on_renew = False
+
+    def claim(self, job_id):
+        return self.lease_row
+
+    def issue_stage_permit(self, job_id, token, gen, stage, ttl, prev):
+        self.permits += 1
+        now = datetime.now(timezone.utc)
+        return {
+            "permit_id": uuid4(),
+            "issued_at": now,
+            "expires_at": now + timedelta(seconds=ttl),
+        }
+
+    def renew_stage_permit(self, job_id, token, gen, permit_id, ttl):
+        if self.revoke_on_renew:
+            raise WorkerAuthorizationError("revoked")
+        return datetime.now(timezone.utc) + timedelta(seconds=ttl)
+
+    def cancel_job(self, job_id, reason):
+        self.cancelled.append((job_id, reason))
+
+    def fail(self, job_id, token, gen, reason):
+        self.failed.append((job_id, token, gen, reason))
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+class _StubWriterDB:
+    def __init__(self) -> None:
+        self.finished: list[tuple] = []
+
+    def finish(self, job_id, token, gen, permit_id, payload):
+        self.finished.append((job_id, token, gen, permit_id, payload))
+        return "completed"
+
+    def reconcile_completion(self, job_id, token, gen, expected_hash):
+        return "not_completed"
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def _make_lease(tenant_id=None):
+    tid = tenant_id or uuid4()
+    doc_id = uuid4()
+    ver_id = uuid4()
+    gen = uuid4()
+    return BrokerLease(
+        job_id=uuid4(),
+        tenant_id=tid,
+        document_id=doc_id,
+        version_id=ver_id,
+        generation=gen,
+        storage_key=f"{tid}/{doc_id}/{ver_id}/{gen}.pdf",
+        digest="a" * 64,
+        expected_size=12,
+        token=uuid4(),
+        binding_id=uuid4(),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=120),
+        claim_started_mono=100.0,
+        lease_deadline_mono=219.5,
+    )
+
+
+class MinioFetchHandleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tenant = uuid4()
+        self.config = StorageConfig(
+            endpoint="127.0.0.1:9000",
+            access_key="tenant_ro",
+            secret_key="synthetic-secret-only",
+            bucket="docs",
+            secure=False,
+        )
+        self.lease = _make_lease(self.tenant)
+        self.permit = StagePermit(
+            permit_id=uuid4(),
+            job_id=self.lease.job_id,
+            tenant_id=self.tenant,
+            token=self.lease.token,
+            generation=self.lease.generation,
+            binding_id=self.lease.binding_id,
+            stage="fetch",
+            issued_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+            issued_started_mono=100.0,
+            deadline_mono=129.5,
+        )
+
+    def test_cross_tenant_lease_rejected(self) -> None:
+        launcher = create_minio_fetch_launcher(self.config, uuid4())
+        with self.assertRaises(ValueError):
+            launcher(self.lease, self.permit, 129.5)
+
+    def test_success_read_and_idempotent_zero_discard(self) -> None:
+        payload = b"%PDF-1.4\nabc"
+
+        def _ok_target(_cfg, _key, buf, cnt, st):
+            buf[: len(payload)] = payload
+            cnt.value = len(payload)
+            st.value = 1
+
+        ctx = _FakeMpContext()
+        launcher = create_minio_fetch_launcher(self.config, self.tenant, mp_context=ctx, target=_ok_target)
+        handle = launcher(self.lease, self.permit, 129.5)
+        ctx.last_process.alive = False
+        ctx.last_process.exitcode = 0
+
+        self.assertEqual(handle.wait(1.0), 0)
+        self.assertEqual(handle.read_result(), payload)
+        handle.discard()
+        self.assertTrue(all(b == 0 for b in ctx.last_buffer))
+        self.assertEqual(ctx.last_process.closed, True)
+        with self.assertRaises(ValueError):
+            handle.read_result()
+        # 再次呼叫 discard 須維持冪等
+        handle.discard()
+
+    def test_status_not_one_even_with_exitcode_zero_synthesizes_failure(self) -> None:
+        def _bad_status(_cfg, _key, buf, cnt, st):
+            buf[:5] = b"%PDF-"
+            cnt.value = 5
+            st.value = 2
+
+        ctx = _FakeMpContext()
+        handle = MinioFetchHandle(
+            config=self.config,
+            expected_tenant_id=self.tenant,
+            lease=self.lease,
+            mp_context=ctx,
+            target=_bad_status,
+        )
+        ctx.last_process.alive = False
+        ctx.last_process.exitcode = 0
+
+        self.assertEqual(handle.poll(), 1)
+        with self.assertRaises(ValueError):
+            handle.read_result()
+        handle.discard()
+        self.assertTrue(all(b == 0 for b in ctx.last_buffer))
+
+    def test_kill_and_reap_failure_returns_false_and_discard_still_zeroes_without_close_error(self) -> None:
+        def _hang(_cfg, _key, buf, cnt, st):
+            buf[:6] = b"secret"
+
+        ctx = _FakeMpContext()
+        handle = MinioFetchHandle(
+            config=self.config,
+            expected_tenant_id=self.tenant,
+            lease=self.lease,
+            mp_context=ctx,
+            target=_hang,
+        )
+        # 模擬程序無法被殺死（is_alive 仍為 True）
+        self.assertFalse(handle.kill_and_reap(0.5))
+        self.assertTrue(ctx.last_process.killed)
+        # discard 須先清零記憶體且不對活程序呼叫 close() 而掩蓋主異常
+        handle.discard()
+        self.assertFalse(ctx.last_process.closed)
+        self.assertTrue(all(b == 0 for b in ctx.last_buffer))
+
+    def test_closed_handle_guards_poll_wait_and_kill_and_reap(self) -> None:
+        def _ok_target(_cfg, _key, buf, cnt, st):
+            buf[:5] = b"%PDF-"
+            cnt.value = 5
+            st.value = 1
+
+        ctx = _FakeMpContext()
+        handle = MinioFetchHandle(
+            config=self.config,
+            expected_tenant_id=self.tenant,
+            lease=self.lease,
+            mp_context=ctx,
+            target=_ok_target,
+        )
+        ctx.last_process.alive = False
+        ctx.last_process.exitcode = 0
+        handle.discard()
+        self.assertTrue(ctx.last_process.closed)
+        self.assertEqual(handle.poll(), 1)
+        self.assertEqual(handle.wait(0.1), 1)
+        self.assertTrue(handle.kill_and_reap(0.1))
+
+
+class DockerParserHandleTests(unittest.TestCase):
+    IMAGE = "pdf-parser@sha256:" + ("b" * 64)
+
+    def _ok_run_fn(self, remaining_ids: list[str] | None = None):
+        calls: list[list[str]] = []
+
+        def _run(cmd, **kwargs):
+            calls.append(cmd)
+            if "context" in cmd and "inspect" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            if "ps" in cmd:
+                out = "\n".join(remaining_ids or [])
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        return _run, calls
+
+    def test_rejects_mutable_tag_and_remote_docker_endpoint(self) -> None:
+        with self.assertRaises(ValueError):
+            validate_immutable_parser_image("pdf-parser:latest")
+        with self.assertRaises(ValueError):
+            validate_immutable_parser_image("--privileged@sha256:" + "a" * 64)
+
+        def _remote_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout="tcp://10.0.0.5:2375\n", stderr="")
+
+        with self.assertRaises(RuntimeError):
+            verify_local_docker_engine("default", run_fn=_remote_run)
+
+        def _npipe_run(cmd, **kwargs):
+            self.assertNotIn("DOCKER_HOST", kwargs["env"])
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="npipe:////./pipe/dockerDesktopLinuxEngine\n", stderr=""
+            )
+
+        with patch.dict(os.environ, {"DOCKER_HOST": "tcp://evil:2375"}, clear=False):
+            ep = verify_local_docker_engine("desktop-linux", run_fn=_npipe_run)
+        self.assertEqual(ep, "npipe:////./pipe/dockerDesktopLinuxEngine")
+
+    def test_hardened_flags_sanitized_env_and_piped_drain(self) -> None:
+        run_fn, calls = self._ok_run_fn()
+        captured_popen = {}
+        large_pdf = b"%PDF-1.4\n" + b"0" * (256 * 1024)
+
+        def _popen(cmd, **kwargs):
+            captured_popen["cmd"] = cmd
+            captured_popen["env"] = kwargs["env"]
+            proc = _FakePipePopen(
+                cmd,
+                stdout_bytes=b'{"parser_version":"pypdf-7.1.0","pages":["p1"]}',
+                delay_stdout=0.02,
+                exit_before_stdout_done=True,
+            )
+            captured_popen["proc"] = proc
+            return proc
+
+        with patch.dict(
+            os.environ,
+            {"DOCKER_HOST": "tcp://evil:2375", "MINIO_SECRET_KEY": "topsecret", "DATABASE_URL": "pg://x"},
+            clear=False,
+        ):
+            launcher = create_docker_parser_launcher(
+                self.IMAGE, docker_context="default", popen_fn=_popen, run_fn=run_fn
+            )
+            handle = launcher(large_pdf, 129.5)
+            rc = handle.wait(2.0)
+            self.assertEqual(rc, 0)
+            self.assertEqual(handle.read_result(), b'{"parser_version":"pypdf-7.1.0","pages":["p1"]}')
+            cid_path = captured_popen["cmd"][captured_popen["cmd"].index("--cidfile") + 1]
+            handle.discard()
+
+        cmd = captured_popen["cmd"]
+        for required_flag in (
+            "--rm", "--init", "--pull=never", "--log-driver=none",
+            "--network=none", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges:true", "--pids-limit=32",
+            "--memory=256m", "--memory-swap=256m", "--cpus=1",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m", "-u", "65534:65534", "-i",
+        ):
+            self.assertIn(required_flag, cmd)
+        self.assertEqual(cmd[-1], self.IMAGE)
+        for forbidden_env in ("DOCKER_HOST", "MINIO_SECRET_KEY", "DATABASE_URL"):
+            self.assertNotIn(forbidden_env, captured_popen["env"])
+        self.assertEqual(bytes(captured_popen["proc"].stdin_received), large_pdf)
+        self.assertFalse(os.path.exists(cid_path))
+        self.assertTrue(any("context" in c and "inspect" in c for c in calls))
+
+    def test_stdout_overflow_triggers_limit_and_kill_and_reap(self) -> None:
+        run_fn, calls = self._ok_run_fn()
+        huge_stdout = b"x" * (MAX_PARSER_STDOUT_BYTES + 128)
+
+        def _popen(cmd, **kwargs):
+            return _FakePipePopen(cmd, stdout_bytes=huge_stdout, returncode=0)
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=_popen,
+            run_fn=run_fn,
+        )
+        rc = handle.wait(2.0)
+        self.assertEqual(rc, 1)
+        self.assertEqual(handle.failure_reason, "limit")
+        with self.assertRaises(ValueError):
+            handle.read_result()
+        handle.discard()
+        self.assertTrue(any("rm" in c and "-f" in c for c in calls))
+
+    def test_stderr_overflow_and_overflow_reap_failure_fail_closed(self) -> None:
+        run_fn, _ = self._ok_run_fn()
+        huge_stderr = b"SECRET_STDERR_" + b"y" * (MAX_PARSER_STDERR_BYTES + 128)
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, stdout_bytes=b"{}", stderr_bytes=huge_stderr, returncode=0),
+            run_fn=run_fn,
+        )
+        self.assertEqual(handle.wait(2.0), 1)
+        self.assertEqual(handle.failure_reason, "limit")
+        handle.discard()
+
+        # 若溢出強殺時容器仍殘留（kill_and_reap 回 False），必須 fail closed 拋 RuntimeError
+        run_fn_leaked, _ = self._ok_run_fn(remaining_ids=["leaked_cid"])
+        handle_leaked = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, stdout_bytes=b"z" * (MAX_PARSER_STDOUT_BYTES + 64), returncode=0),
+            run_fn=run_fn_leaked,
+        )
+        with self.assertRaises(RuntimeError):
+            handle_leaked.wait(2.0)
+        handle_leaked.discard()
+
+    def test_kill_and_reap_uses_cidfile_and_fails_closed_if_container_remains(self) -> None:
+        cid = "c" * 64
+        run_fn, calls = self._ok_run_fn()
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=cid),
+            run_fn=run_fn,
+        )
+        self.assertTrue(handle.kill_and_reap(1.0))
+        self.assertTrue(any("kill" in c and cid in c for c in calls))
+        self.assertTrue(any("rm" in c and "-f" in c and cid in c for c in calls))
+        handle.discard()
+
+        # 缺失 cidfile 時回退使用唯一 --name 清理且無殘留 -> 回傳 True
+        run_fn_fallback, calls_fb = self._ok_run_fn(remaining_ids=[])
+        handle_fb = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=None),
+            run_fn=run_fn_fallback,
+        )
+        self.assertTrue(handle_fb.kill_and_reap(1.0))
+        self.assertTrue(any(c[-1].startswith("pdf-parser-") for c in calls_fb if "rm" in c))
+        handle_fb.discard()
+
+        # 若殘留容器仍出現在 docker ps -aq，必回傳 False（fail closed）
+        run_fn_leaked, _ = self._ok_run_fn(remaining_ids=[cid])
+        handle2 = DockerParserHandle(
+            b"%PDF-1.4\nok",
+            image=self.IMAGE,
+            docker_context="default",
+            popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=None),
+            run_fn=run_fn_leaked,
+        )
+        self.assertFalse(handle2.kill_and_reap(1.0))
+        handle2.discard()
+
+    def test_invalid_pdf_exit_converges_via_execute_supervised_index_job(self) -> None:
+        run_fn, _ = self._ok_run_fn()
+        pdf = b"%PDF-1.4\nbad"
+        import hashlib
+
+        tenant = uuid4()
+        doc_id = uuid4()
+        ver_id = uuid4()
+        gen = uuid4()
+        job_id = uuid4()
+        lease_row = {
+            "job_id": job_id,
+            "document_id": doc_id,
+            "version_id": ver_id,
+            "generation": gen,
+            "storage_key": f"{tenant}/{doc_id}/{ver_id}/{gen}.pdf",
+            "digest": hashlib.sha256(pdf).hexdigest(),
+            "expected_size": len(pdf),
+            "token": uuid4(),
+            "binding_id": uuid4(),
+            "expires_at": datetime.now(timezone.utc) + timedelta(seconds=120),
+        }
+        broker_db = _StubBrokerDB(lease_row)
+        writer_db = _StubWriterDB()
+
+        def _ok_fetch_target(_cfg, _key, buf, cnt, st):
+            buf[: len(pdf)] = pdf
+            cnt.value = len(pdf)
+            st.value = 1
+
+        class _DoneFakeProcess(_FakeProcess):
+            def start(self) -> None:
+                super().start()
+                self.alive = False
+                self.exitcode = 0
+
+        mp_ctx = _FakeMpContext(process_cls=_DoneFakeProcess)
+        cfg = StorageConfig(
+            endpoint="127.0.0.1:9000",
+            access_key="ro",
+            secret_key="sec",
+            bucket="docs",
+            secure=False,
+        )
+        with self.assertRaises(WorkerInvalidPayloadError):
+            execute_supervised_index_job(
+                broker_db_factory=lambda: broker_db,
+                writer_db_factory=lambda: writer_db,
+                reconcile_db_factory=lambda: _StubWriterDB(),
+                expected_tenant_id=tenant,
+                job_id=job_id,
+                fetch_launcher=create_minio_fetch_launcher(cfg, tenant, mp_context=mp_ctx, target=_ok_fetch_target),
+                parse_launcher=create_docker_parser_launcher(
+                    self.IMAGE,
+                    docker_context="default",
+                    popen_fn=lambda cmd, **kw: _FakePipePopen(
+                        cmd, stdout_bytes=b"", stderr_bytes=b"invalid_or_unsupported_pdf\n", returncode=1
+                    ),
+                    run_fn=run_fn,
+                ),
+            )
+        self.assertEqual(len(broker_db.failed), 1)
+        self.assertEqual(broker_db.failed[0][3], "invalid_pdf")
+        self.assertEqual(writer_db.finished, [])
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            run_job(job_id)
+
+
+if __name__ == "__main__":
+    unittest.main()

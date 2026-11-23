@@ -1,0 +1,708 @@
+"""可信無網路 Parser 容器啟動器與 MinIO 受監督下載啟動器。
+
+本模組實作 `SupervisedTaskHandle` 介面以對接
+`document_index_broker.execute_supervised_index_job`：
+- `MinioFetchHandle`：以 `spawn` 隔離子程序 + 固定大小 `RawArray` 執行單次、
+  不重試的單租戶 MinIO `GetObject`，並在 `discard()` 時原地以 `0x00` 清零緩衝區。
+- `DockerParserHandle`：於清除 `DOCKER_HOST` 與所有機密環境變數後，驗證本機
+  Docker daemon 端點並以不可變 `sha256` 映像、嚴格硬化旗標（`--network=none`、
+  `--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges:true`、
+  `--pids-limit=32`、`--memory=256m`、`--memory-swap=256m`、`--cpus=1`、
+  `--log-driver=none`、`-u 65534:65534`、`--init`、`-i`）啟動無網路容器，
+  提供有界 pipe 排水與雙層（容器本體 + CLI 子程序）Fail-Closed 清理。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import multiprocessing
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Callable
+from uuid import UUID, uuid4
+
+from src.document_index_broker import BrokerLease, StagePermit, validate_broker_lease
+from src.document_index_worker import MAX_PDF_BYTES, StorageConfig
+
+MAX_PARSER_STDOUT_BYTES = 12_000_000
+MAX_PARSER_STDERR_BYTES = 65_536
+_ALLOWED_DOCKER_CONTEXTS = frozenset({"default", "desktop-linux"})
+_ALLOWED_DOCKER_ENDPOINTS = frozenset({
+    "unix:///var/run/docker.sock",
+    "npipe:////./pipe/dockerDesktopLinuxEngine",
+})
+_IMMUTABLE_IMAGE_RE = re.compile(
+    r"^(?:sha256:[0-9a-f]{64}|[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64})$"
+)
+_CID_RE = re.compile(r"^[0-9a-f]{64}$")
+_CONTAINER_NAME_RE = re.compile(r"^pdf-parser-[0-9a-f]{32}$")
+_SAFE_HOST_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "XDG_RUNTIME_DIR",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+)
+
+
+def _zero_buffer(buf: Any) -> None:
+    """盡力原地以 0x00 清零共用或本地可變位元組緩衝區。"""
+    if buf is None:
+        return
+    try:
+        size = len(buf)
+    except Exception:
+        return
+    if size <= 0:
+        return
+    try:
+        ctypes.memset(ctypes.addressof(buf), 0, size)
+        return
+    except Exception:
+        pass
+    try:
+        mv = memoryview(buf)
+        if not mv.readonly:
+            mv[:] = b"\x00" * size
+            return
+    except Exception:
+        pass
+    try:
+        buf[:] = b"\x00" * size
+    except Exception:
+        pass
+
+
+def _download_child_secure(config: StorageConfig, key: str, buffer: Any, count: Any, status: Any) -> None:
+    """MinIO 下載子程序：單次 GET、不重試、不外洩例外細節，失敗即清零已寫入區段。"""
+    response = None
+    offset = 0
+    try:
+        import urllib3
+        from minio import Minio
+
+        http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=5, read=5), retries=False)
+        client = Minio(
+            config.endpoint,
+            access_key=config.access_key,
+            secret_key=config.secret_key,
+            secure=config.secure,
+            region=config.region,
+            http_client=http,
+        )
+        response = client.get_object(config.bucket, key)
+        while True:
+            block = response.read(min(65536, MAX_PDF_BYTES + 1 - offset))
+            if not block:
+                break
+            if len(block) > MAX_PDF_BYTES - offset:
+                status.value = 2
+                _zero_buffer(memoryview(buffer)[:offset])
+                sys.exit(1)
+            buffer[offset : offset + len(block)] = block
+            offset += len(block)
+        count.value = offset
+        status.value = 1
+    except SystemExit:
+        raise
+    except Exception:
+        status.value = 2
+        count.value = 0
+        if offset > 0:
+            try:
+                _zero_buffer(memoryview(buffer)[:offset])
+            except Exception:
+                pass
+        sys.exit(1)
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            finally:
+                response.release_conn()
+
+
+class MinioFetchHandle:
+    """對接 `SupervisedTaskHandle` 的單租戶 MinIO 受監督下載控制柄。"""
+
+    def __init__(
+        self,
+        *,
+        config: StorageConfig,
+        expected_tenant_id: UUID,
+        lease: BrokerLease,
+        mp_context: Any | None = None,
+        target: Callable[..., None] = _download_child_secure,
+    ) -> None:
+        if not isinstance(config, StorageConfig):
+            raise ValueError("invalid StorageConfig")
+        validate_broker_lease(lease, expected_tenant_id)
+        self._ctx = mp_context if mp_context is not None else multiprocessing.get_context("spawn")
+        self._buffer = self._ctx.RawArray("B", MAX_PDF_BYTES + 1)
+        self._count = self._ctx.Value("i", 0)
+        self._status = self._ctx.Value("i", 0)
+        self._process = self._ctx.Process(
+            target=target,
+            args=(config, lease.storage_key, self._buffer, self._count, self._status),
+        )
+        self._discarded = False
+        self._closed = False
+        self._process.start()
+
+    def poll(self) -> int | None:
+        if self._discarded or self._closed or self._process is None:
+            return 1
+        code = self._process.exitcode
+        if code is None:
+            return None
+        if code != 0:
+            return code
+        # 即使子程序意外以 0 結束，若狀態或長度不合法仍合成非零失敗碼。
+        if self._status.value != 1 or not 0 <= self._count.value <= MAX_PDF_BYTES:
+            return 1
+        return 0
+
+    def wait(self, timeout: float) -> int | None:
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("invalid wait timeout")
+        if self._discarded or self._closed or self._process is None:
+            return 1
+        if self._process.exitcode is None:
+            self._process.join(timeout)
+        return self.poll()
+
+    def kill_and_reap(self, timeout: float) -> bool:
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("invalid reap timeout")
+        if self._closed or self._process is None:
+            return True
+        if self._process.exitcode is not None:
+            try:
+                self._process.join(0)
+            except Exception:
+                return False
+            return not self._process.is_alive()
+        try:
+            self._process.kill()
+        except Exception:
+            pass
+        try:
+            self._process.join(timeout)
+        except Exception:
+            return False
+        return not self._process.is_alive()
+
+    def read_result(self) -> bytes:
+        if self._discarded:
+            raise ValueError("fetch handle already discarded")
+        if self._process is None or self._process.exitcode != 0:
+            raise ValueError("download process did not succeed")
+        n = int(self._count.value)
+        if self._status.value != 1 or not 0 <= n <= MAX_PDF_BYTES:
+            raise ValueError("download failed or exceeded limit")
+        return bytes(memoryview(self._buffer)[:n])
+
+    def discard(self) -> None:
+        if self._discarded:
+            return
+        self._discarded = True
+        proc = self._process
+        can_close = False
+        if proc is not None and not self._closed:
+            try:
+                if proc.exitcode is not None:
+                    proc.join(0)
+                can_close = not proc.is_alive()
+            except Exception:
+                can_close = False
+        _zero_buffer(self._buffer)
+        if self._count is not None:
+            self._count.value = 0
+        if self._status is not None:
+            self._status.value = 0
+        self._buffer = None
+        if can_close and proc is not None and not self._closed:
+            try:
+                proc.close()
+                self._closed = True
+            except Exception:
+                pass
+
+
+def create_minio_fetch_launcher(
+    config: StorageConfig,
+    expected_tenant_id: UUID,
+    *,
+    mp_context: Any | None = None,
+    target: Callable[..., None] = _download_child_secure,
+) -> Callable[[BrokerLease, StagePermit, float], MinioFetchHandle]:
+    """建立對接 `execute_supervised_index_job` 的單租戶 MinIO 下載啟動器。"""
+    if not isinstance(config, StorageConfig):
+        raise ValueError("invalid StorageConfig")
+    if not isinstance(expected_tenant_id, UUID):
+        raise ValueError("invalid expected_tenant_id")
+
+    def _launch(lease: BrokerLease, _permit: StagePermit, _hard_deadline: float) -> MinioFetchHandle:
+        return MinioFetchHandle(
+            config=config,
+            expected_tenant_id=expected_tenant_id,
+            lease=lease,
+            mp_context=mp_context,
+            target=target,
+        )
+
+    return _launch
+
+
+def _default_docker_context() -> str:
+    return "desktop-linux" if sys.platform == "win32" else "default"
+
+
+def _sanitized_docker_env() -> dict[str, str]:
+    """僅保留最小安全 OS 變數，徹底移除 DOCKER_HOST 與所有憑證／資料庫變數。"""
+    env: dict[str, str] = {}
+    for key in _SAFE_HOST_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    return env
+
+
+def validate_immutable_parser_image(image: str) -> str:
+    """只允許不可變 `sha256:` 或 `repo@sha256:` 映像識別，拒絕可變 tag 與參數注入。"""
+    if (
+        not isinstance(image, str)
+        or not image
+        or image.startswith("-")
+        or any(ch.isspace() or ord(ch) < 32 for ch in image)
+        or _IMMUTABLE_IMAGE_RE.fullmatch(image) is None
+    ):
+        raise ValueError("parser image must be an immutable sha256 digest reference")
+    return image
+
+
+def verify_local_docker_engine(
+    docker_context: str,
+    *,
+    run_fn: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """驗證指定本機 Docker context 端點，防止透過 DOCKER_HOST 劫持至遠端 daemon。"""
+    if not isinstance(docker_context, str) or docker_context not in _ALLOWED_DOCKER_CONTEXTS:
+        raise ValueError("unsupported docker context")
+    res = run_fn(
+        [
+            "docker",
+            "--context",
+            docker_context,
+            "context",
+            "inspect",
+            docker_context,
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=_sanitized_docker_env(),
+    )
+    endpoint = res.stdout.strip()
+    if endpoint not in _ALLOWED_DOCKER_ENDPOINTS:
+        raise RuntimeError("docker context endpoint is not an allowed local daemon")
+    return endpoint
+
+
+class DockerParserHandle:
+    """無網路、只讀、零憑證的隔離 PDF Parser 容器控制柄。"""
+
+    def __init__(
+        self,
+        pdf_bytes: bytes,
+        *,
+        image: str,
+        docker_context: str | None = None,
+        popen_fn: Callable[..., Any] = subprocess.Popen,
+        run_fn: Callable[..., Any] = subprocess.run,
+    ) -> None:
+        if (
+            not isinstance(pdf_bytes, bytes)
+            or not 5 <= len(pdf_bytes) <= MAX_PDF_BYTES
+            or not pdf_bytes.startswith(b"%PDF-")
+        ):
+            raise ValueError("invalid PDF bytes for parser container")
+        validated_image = validate_immutable_parser_image(image)
+        ctx = docker_context if docker_context is not None else _default_docker_context()
+        verify_local_docker_engine(ctx, run_fn=run_fn)
+
+        self._docker_context = ctx
+        self._run_fn = run_fn
+        self._container_name = f"pdf-parser-{uuid4().hex}"
+        if _CONTAINER_NAME_RE.fullmatch(self._container_name) is None:
+            raise ValueError("invalid container name")
+
+        self._tmp_dir = tempfile.TemporaryDirectory(prefix="pdf-parser-cid-")
+        try:
+            os.chmod(self._tmp_dir.name, 0o700)
+        except OSError:
+            pass
+        self._cid_path = Path(self._tmp_dir.name) / "container.cid"
+        if self._cid_path.exists():
+            self._tmp_dir.cleanup()
+            raise RuntimeError("cidfile path unexpectedly exists")
+
+        self._cmd = [
+            "docker",
+            "--context",
+            ctx,
+            "run",
+            "--rm",
+            "--init",
+            "--pull=never",
+            "--log-driver=none",
+            "--name",
+            self._container_name,
+            "--cidfile",
+            str(self._cid_path),
+            "--network=none",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges:true",
+            "--pids-limit=32",
+            "--memory=256m",
+            "--memory-swap=256m",
+            "--cpus=1",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m",
+            "-u",
+            "65534:65534",
+            "-i",
+            validated_image,
+        ]
+
+        self._stop_event = threading.Event()
+        self._overflow = threading.Event()
+        self._buf_lock = threading.Lock()
+        self._stdout_buf = bytearray()
+        self._stderr_buf = bytearray()
+        self._discarded = False
+        self._cleaned_daemon = False
+        self._overflow_reaped = False
+        self._pdf_ref: bytes | None = pdf_bytes
+
+        try:
+            self._proc = popen_fn(
+                self._cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=_sanitized_docker_env(),
+                close_fds=True,
+            )
+        except Exception:
+            self._pdf_ref = None
+            self._tmp_dir.cleanup()
+            raise
+
+        self._stdin_thread = threading.Thread(
+            target=self._feed_stdin, name="pdf-parser-stdin", daemon=True
+        )
+        self._stdout_thread = threading.Thread(
+            target=self._read_stream,
+            args=(self._proc.stdout, self._stdout_buf, MAX_PARSER_STDOUT_BYTES),
+            name="pdf-parser-stdout",
+            daemon=True,
+        )
+        self._stderr_thread = threading.Thread(
+            target=self._read_stream,
+            args=(self._proc.stderr, self._stderr_buf, MAX_PARSER_STDERR_BYTES),
+            name="pdf-parser-stderr",
+            daemon=True,
+        )
+        self._stdin_thread.start()
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
+    def _feed_stdin(self) -> None:
+        stdin = self._proc.stdin
+        data = self._pdf_ref
+        self._pdf_ref = None
+        try:
+            if stdin is None or data is None:
+                return
+            view = memoryview(data)
+            offset = 0
+            total = len(view)
+            while offset < total and not self._stop_event.is_set():
+                chunk = view[offset : offset + 65536]
+                stdin.write(chunk)
+                offset += len(chunk)
+            stdin.flush()
+        except OSError:
+            pass
+        finally:
+            data = None
+            if stdin is not None:
+                try:
+                    stdin.close()
+                except OSError:
+                    pass
+
+    def _read_stream(self, stream: Any, target_buf: bytearray, limit: int) -> None:
+        if stream is None:
+            return
+        read_fn = getattr(stream, "read1", stream.read)
+        try:
+            while not self._stop_event.is_set():
+                chunk = read_fn(65536)
+                if not chunk:
+                    break
+                with self._buf_lock:
+                    if self._discarded:
+                        break
+                    if len(target_buf) + len(chunk) > limit:
+                        self._overflow.set()
+                        _zero_buffer(target_buf)
+                        target_buf.clear()
+                        break
+                    target_buf.extend(chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def _read_cid(self) -> str | None:
+        try:
+            if self._cid_path.is_file():
+                raw = self._cid_path.read_text(encoding="ascii", errors="ignore").strip()
+                if _CID_RE.fullmatch(raw):
+                    return raw
+        except OSError:
+            pass
+        return None
+
+    def _remaining_containers(self, cid: str | None) -> list[str]:
+        found: list[str] = []
+        filters = [f"name=^/{self._container_name}$"]
+        if cid is not None:
+            filters.append(f"id={cid}")
+        env = _sanitized_docker_env()
+        for f_expr in filters:
+            res = self._run_fn(
+                ["docker", "--context", self._docker_context, "ps", "-aq", "--filter", f_expr],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+                env=env,
+            )
+            for line in res.stdout.splitlines():
+                val = line.strip()
+                if val:
+                    found.append(val)
+        return found
+
+    def _ensure_post_exit_clean(self) -> None:
+        if self._cleaned_daemon:
+            return
+        self._cleaned_daemon = True
+        cid = self._read_cid()
+        env = _sanitized_docker_env()
+        try:
+            if self._remaining_containers(cid):
+                target = cid if cid is not None else self._container_name
+                self._run_fn(
+                    ["docker", "--context", self._docker_context, "rm", "-f", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                    env=env,
+                )
+        except Exception:
+            pass
+
+    @property
+    def failure_reason(self) -> str | None:
+        if self._overflow.is_set():
+            return "limit"
+        with self._buf_lock:
+            err = bytes(self._stderr_buf)
+        if self._proc.poll() == 1 and err == b"invalid_or_unsupported_pdf\n":
+            return "invalid_pdf"
+        return None
+
+    def _reap_overflow_or_fail_closed(self) -> None:
+        if not self._overflow_reaped:
+            if not self.kill_and_reap(2.0):
+                raise RuntimeError("parser output overflow container failed to terminate")
+            self._overflow_reaped = True
+
+    def poll(self) -> int | None:
+        if self._discarded:
+            return 1
+        if self._overflow.is_set():
+            self._reap_overflow_or_fail_closed()
+            return 1
+        rc = self._proc.poll()
+        if rc is None:
+            return None
+        if self._stdout_thread.is_alive() or self._stderr_thread.is_alive():
+            return None
+        self._ensure_post_exit_clean()
+        return rc
+
+    def wait(self, timeout: float) -> int | None:
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("invalid wait timeout")
+        if self._discarded:
+            return 1
+        deadline = time.monotonic() + timeout
+        rc = self._proc.poll()
+        if rc is None:
+            try:
+                rc = self._proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                if self._overflow.is_set():
+                    self._reap_overflow_or_fail_closed()
+                    return 1
+                return None
+        for th in (self._stdout_thread, self._stderr_thread, self._stdin_thread):
+            rem = deadline - time.monotonic()
+            if th.is_alive() and rem > 0:
+                th.join(timeout=rem)
+        return self.poll()
+
+    def kill_and_reap(self, timeout: float) -> bool:
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("invalid reap timeout")
+        self._stop_event.set()
+        cid = self._read_cid()
+        target = cid if cid is not None else self._container_name
+        env = _sanitized_docker_env()
+        docker_ok = True
+
+        # 雙層強制終止：必須先向 Docker daemon 停掉並移除容器本體，再回收本地 CLI 程序。
+        for subcmd in ("kill", "rm"):
+            args = ["docker", "--context", self._docker_context, subcmd]
+            if subcmd == "rm":
+                args.append("-f")
+            args.append(target)
+            try:
+                self._run_fn(
+                    args,
+                    capture_output=True,
+                    text=True,
+                    timeout=min(timeout, 5.0),
+                    check=False,
+                    env=env,
+                )
+            except Exception:
+                docker_ok = False
+
+        if self._proc.poll() is None:
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
+        try:
+            self._proc.wait(timeout=timeout)
+        except Exception:
+            docker_ok = False
+
+        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
+            th.join(timeout=min(timeout, 2.0))
+
+        try:
+            if self._remaining_containers(cid):
+                return False
+        except Exception:
+            return False
+
+        self._cleaned_daemon = True
+        return (
+            docker_ok
+            and self._proc.poll() is not None
+            and not self._stdout_thread.is_alive()
+            and not self._stderr_thread.is_alive()
+        )
+
+    def read_result(self) -> bytes:
+        if self._discarded:
+            raise ValueError("parser handle already discarded")
+        if self._overflow.is_set():
+            raise ValueError("parser output limit exceeded")
+        if self._proc.poll() != 0 or self._stdout_thread.is_alive():
+            raise ValueError("parser container did not succeed")
+        with self._buf_lock:
+            return bytes(self._stdout_buf)
+
+    def discard(self) -> None:
+        if self._discarded:
+            return
+        self._discarded = True
+        self._stop_event.set()
+        self._pdf_ref = None
+        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
+            if th.is_alive():
+                th.join(timeout=1.0)
+        with self._buf_lock:
+            _zero_buffer(self._stdout_buf)
+            self._stdout_buf.clear()
+            _zero_buffer(self._stderr_buf)
+            self._stderr_buf.clear()
+        self._ensure_post_exit_clean()
+        try:
+            self._tmp_dir.cleanup()
+        except OSError:
+            pass
+
+
+def create_docker_parser_launcher(
+    image: str,
+    *,
+    docker_context: str | None = None,
+    popen_fn: Callable[..., Any] = subprocess.Popen,
+    run_fn: Callable[..., Any] = subprocess.run,
+) -> Callable[[bytes, float], DockerParserHandle]:
+    """建立對接 `execute_supervised_index_job` 的無網路 Parser 容器啟動器。"""
+    validated_image = validate_immutable_parser_image(image)
+    ctx = docker_context if docker_context is not None else _default_docker_context()
+    verify_local_docker_engine(ctx, run_fn=run_fn)
+
+    def _launch(pdf_bytes: bytes, _hard_deadline: float) -> DockerParserHandle:
+        return DockerParserHandle(
+            pdf_bytes,
+            image=validated_image,
+            docker_context=ctx,
+            popen_fn=popen_fn,
+            run_fn=run_fn,
+        )
+
+    return _launch

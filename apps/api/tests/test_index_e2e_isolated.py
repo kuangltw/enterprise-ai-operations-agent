@@ -1,0 +1,630 @@
+"""M2-02 隔離端到端整合測試（Upload → MinIO GET → 無網路 Parser 容器 → PostgreSQL 寫回與伺服器端日誌脫敏）。"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import logging
+import os
+from pathlib import Path
+import secrets
+import subprocess
+from uuid import UUID, uuid4
+
+from minio import Minio
+from minio.credentials import StaticProvider
+from minio.error import S3Error
+from minio.minioadmin import MinioAdmin
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+from urllib3 import PoolManager
+
+from src.document_index_broker import (
+    SqlBrokerDatabase,
+    SqlWriterDatabase,
+    WorkerAuthorizationError,
+    WorkerDatabaseError,
+    WorkerInvalidPayloadError,
+    claim_broker_lease,
+    commit_chunks_with_reconcile,
+    compute_completion_hash,
+    execute_supervised_index_job,
+    issue_stage_permit,
+)
+from src.document_index_launchers import (
+    create_docker_parser_launcher,
+    create_minio_fetch_launcher,
+)
+from src.document_index_worker import StorageConfig, create_index_engine
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("RUN_INDEX_E2E_ISOLATED_TESTS") != "1",
+    reason="僅限 run_index_e2e_isolated.py 在一次性隔離環境執行",
+)
+
+
+class _NoDeletePoolManager(PoolManager):
+    def urlopen(self, method, url, *args, **kwargs):
+        if method.upper() == "DELETE":
+            raise AssertionError("禁止索引流程或測試期間執行 MinIO DELETE")
+        return super().urlopen(method, url, *args, **kwargs)
+
+
+def _make_pdf(texts: list[str]) -> bytes:
+    """產生含確定可抽取 ASCII 文字之最小合法多頁 PDF。"""
+    objects: list[bytes | None] = [b"<< /Type /Catalog /Pages 2 0 R >>", None]
+    page_ids: list[int] = []
+    for txt in texts:
+        page_id = len(objects) + 1
+        page_ids.append(page_id)
+        escaped = txt.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream = f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("ascii")
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> "
+            f"/Contents {page_id + 1} 0 R >>".encode("ascii")
+        )
+        objects.append(b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream")
+    objects[1] = f"<< /Type /Pages /Count {len(page_ids)} /Kids [{' '.join(f'{n} 0 R' for n in page_ids)}] >>".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for idx, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{idx} 0 obj\n".encode("ascii") + (obj or b"") + b"\nendobj\n"
+    xref_pos = len(out)
+    out += f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii")
+    for off in offsets[1:]:
+        out += f"{off:010d} 00000 n \n".encode("ascii")
+    out += f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    return bytes(out)
+
+
+def _sanitized_docker_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    for key in ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TEMP", "TMP"):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    return env
+
+
+def _install_draft_sql(admin_engine) -> None:
+    with admin_engine.begin() as db:
+        if db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is None:
+            db.connection.driver_connection.execute(
+                Path("migrations/versions/index_auth_epoch.sql").read_text(encoding="utf-8")
+            )
+        if db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is None:
+            db.connection.driver_connection.execute(
+                Path("migrations/versions/index_auth_grant.sql").read_text(encoding="utf-8")
+            )
+        if db.scalar(text("SELECT to_regnamespace('index_worker')")) is None:
+            db.connection.driver_connection.execute(
+                Path("migrations/versions/index_auth_consume.sql").read_text(encoding="utf-8")
+            )
+
+
+def _assert_zero_parser_containers(docker_ctx: str) -> None:
+    res = subprocess.run(
+        ["docker", "--context", docker_ctx, "ps", "-aq", "--filter", "name=^/pdf-parser-"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=_sanitized_docker_env(),
+    )
+    assert res.stdout.strip() == "", f"偵測到殘留 Parser 容器: {res.stdout}"
+
+
+@pytest.fixture(scope="module")
+def e2e_env():
+    db_url = os.environ["DATABASE_URL"]
+    minio_ep = os.environ["E2E_MINIO_ENDPOINT"]
+    minio_root = os.environ["E2E_MINIO_ROOT_USER"]
+    minio_pw = os.environ["E2E_MINIO_ROOT_PASSWORD"]
+    parser_img = os.environ["E2E_PARSER_IMAGE_ID"]
+    pg_container = os.environ["E2E_PG_CONTAINER"]
+    docker_ctx = os.environ["E2E_DOCKER_CONTEXT"]
+
+    assert "127.0.0.1" in db_url and minio_ep.startswith("127.0.0.1:"), "只允許本機一次性隔離服務"
+    assert parser_img.startswith("sha256:")
+
+    admin_engine = create_engine(db_url, future=True)
+    _install_draft_sql(admin_engine)
+
+    # 建立三組獨立最小權限 DB 登入（runtime / broker / writer）
+    rt_login, rt_pw = f"rt_{secrets.token_hex(4)}", secrets.token_hex(24)
+    b_login, b_pw = f"bk_{secrets.token_hex(4)}", secrets.token_hex(24)
+    w_login, w_pw = f"wr_{secrets.token_hex(4)}", secrets.token_hex(24)
+
+    tenant_a, user_a, session_a = uuid4(), uuid4(), uuid4()
+    tenant_b, user_b, session_b = uuid4(), uuid4(), uuid4()
+
+    with admin_engine.begin() as db:
+        # 先建立合成租戶、使用者與成員身分（broker_login_identities 有 tenant 外鍵約束）
+        for t_id, t_name in ((tenant_a, "e2e-tenant-a"), (tenant_b, "e2e-tenant-b")):
+            db.execute(
+                text("INSERT INTO public.tenants(id, name) VALUES (:id, :name)"),
+                {"id": t_id, "name": t_name},
+            )
+        for u_id, email in ((user_a, "a@e2e.invalid"), (user_b, "b@e2e.invalid")):
+            db.execute(
+                text(
+                    "INSERT INTO public.users(id, email, password_hash) "
+                    "VALUES (:id, :email, 'synthetic-hash')"
+                ),
+                {"id": u_id, "email": email},
+            )
+        for t_id, u_id, s_id in ((tenant_a, user_a, session_a), (tenant_b, user_b, session_b)):
+            db.execute(
+                text(
+                    "INSERT INTO public.memberships(tenant_id, user_id, role) "
+                    "VALUES (:t, :u, 'staff')"
+                ),
+                {"t": t_id, "u": u_id},
+            )
+            db.execute(
+                text(
+                    "INSERT INTO public.sessions(id, user_id, expires_at) "
+                    "VALUES (:s, :u, clock_timestamp() + interval '1 hour')"
+                ),
+                {"s": s_id, "u": u_id},
+            )
+
+        db.exec_driver_sql(f"CREATE ROLE {rt_login} LOGIN PASSWORD '{rt_pw}'")
+        db.exec_driver_sql(f"GRANT agent_runtime TO {rt_login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+
+        db.exec_driver_sql(f"CREATE ROLE {b_login} LOGIN PASSWORD '{b_pw}'")
+        db.exec_driver_sql(f"GRANT agent_index_broker TO {b_login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+
+        db.exec_driver_sql(f"CREATE ROLE {w_login} LOGIN PASSWORD '{w_pw}'")
+        db.exec_driver_sql(f"GRANT agent_index_writer TO {w_login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+
+        for role_login, purpose in ((b_login, "index_broker"), (w_login, "index_writer")):
+            db.execute(
+                text(
+                    "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                    "SELECT rolname, oid, :t, :p FROM pg_roles WHERE rolname = :l"
+                ),
+                {"t": tenant_a, "p": purpose, "l": role_login},
+            )
+            db.execute(
+                text(
+                    "INSERT INTO index_worker.broker_bindings(login_name, login_oid, tenant_id, purpose) "
+                    "SELECT login_name, login_oid, tenant_id, purpose FROM index_worker.broker_login_identities "
+                    "WHERE login_name = :l"
+                ),
+                {"l": role_login},
+            )
+
+    # 隔離 MinIO：建立 bucket 與僅限 tenant_a 的唯讀 s3:GetObject 憑證
+    http = _NoDeletePoolManager(retries=False)
+    minio_admin_client = Minio(
+        minio_ep, access_key=minio_root, secret_key=minio_pw, secure=False, region="us-east-1", http_client=http
+    )
+    minio_iam = MinioAdmin(
+        endpoint=minio_ep, credentials=StaticProvider(minio_root, minio_pw), secure=False, http_client=http
+    )
+    bucket = "e2e-docs-" + uuid4().hex[:10]
+    minio_admin_client.make_bucket(bucket)
+
+    ro_access = "e2e-ro-" + uuid4().hex[:10]
+    ro_secret = secrets.token_hex(24)
+    minio_iam.user_add(ro_access, ro_secret)
+    minio_iam.policy_add(
+        f"ro-{tenant_a.hex}",
+        policy={
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["s3:GetObject"],
+                    "Resource": [f"arn:aws:s3:::{bucket}/{tenant_a}/*"],
+                }
+            ],
+        },
+    )
+    minio_iam.policy_set(f"ro-{tenant_a.hex}", user=ro_access)
+
+    rt_engine = create_engine(admin_engine.url.set(username=rt_login, password=rt_pw), future=True)
+    b_engine = create_index_engine(admin_engine.url.set(username=b_login, password=b_pw))
+    w_engine = create_index_engine(admin_engine.url.set(username=w_login, password=w_pw))
+
+    storage_cfg = StorageConfig(
+        endpoint=minio_ep,
+        bucket=bucket,
+        access_key=ro_access,
+        secret_key=ro_secret,
+        secure=False,
+    )
+
+    try:
+        yield {
+            "admin": admin_engine,
+            "runtime": rt_engine,
+            "b_engine": b_engine,
+            "w_engine": w_engine,
+            "b_pw": b_pw,
+            "w_pw": w_pw,
+            "tenant_a": tenant_a,
+            "user_a": user_a,
+            "session_a": session_a,
+            "tenant_b": tenant_b,
+            "minio_admin": minio_admin_client,
+            "bucket": bucket,
+            "storage_cfg": storage_cfg,
+            "ro_secret": ro_secret,
+            "parser_img": parser_img,
+            "pg_container": pg_container,
+            "docker_ctx": docker_ctx,
+        }
+    finally:
+        rt_engine.dispose()
+        b_engine.dispose()
+        w_engine.dispose()
+        admin_engine.dispose()
+
+
+def _upload_and_accept_pdf(env, pdf_bytes: bytes, *, override_digest: str | None = None) -> tuple[UUID, UUID, str]:
+    req_id = uuid4()
+    digest = override_digest or hashlib.sha256(pdf_bytes).hexdigest()
+    with env["runtime"].begin() as db:
+        row = db.execute(
+            text(
+                "SELECT * FROM upload_recovery.claim(:t, :u, :s, :r, 'e2e.pdf', :digest, :size, NULL)"
+            ),
+            {
+                "t": env["tenant_a"],
+                "u": env["user_a"],
+                "s": env["session_a"],
+                "r": req_id,
+                "digest": digest,
+                "size": len(pdf_bytes),
+            },
+        ).mappings().one()
+        key = row["storage_key"]
+        env["minio_admin"].put_object(env["bucket"], key, io.BytesIO(pdf_bytes), len(pdf_bytes))
+        db.execute(
+            text("SELECT upload_recovery.finish(:t, :u, :s, :r, :ver, :gen, :tok, true)"),
+            {
+                "t": env["tenant_a"],
+                "u": env["user_a"],
+                "s": env["session_a"],
+                "r": req_id,
+                "ver": row["version_id"],
+                "gen": row["generation"],
+                "tok": row["attempt_id"],
+            },
+        )
+    with env["admin"].begin() as db:
+        job_id = db.scalar(
+            text("SELECT id FROM public.document_index_jobs WHERE tenant_id = :t AND document_version_id = :v"),
+            {"t": env["tenant_a"], "v": row["version_id"]},
+        )
+    return job_id, row["version_id"], key
+
+
+def test_e2e_upload_fetch_networkless_parse_writer_and_server_log_redaction(e2e_env) -> None:
+    """完整 E2E：Upload → MinIO 唯讀 GET → 無網路 Parser 容器 → PostgreSQL 寫回與伺服器端日誌脫敏。"""
+    admin = e2e_env["admin"]
+    marker = "SYNTHETIC-E2E-MARKER-7741"
+    pdf_bytes = _make_pdf([f"Page1 {marker}", "Page2 ordinary"])
+
+    # 1. 驗證隔離 PostgreSQL 伺服器端脫敏參數確已生效
+    with admin.connect() as db:
+        assert db.scalar(text("SHOW log_parameter_max_length")) == "0"
+        assert db.scalar(text("SHOW log_parameter_max_length_on_error")) == "0"
+        assert db.scalar(text("SHOW log_error_verbosity")) == "terse"
+        assert db.scalar(text("SHOW log_min_error_statement")) == "error"
+        assert db.scalar(text("SHOW log_statement")) == "none"
+        # 發出一個不含原文的安全標記至伺服器端 stderr，證明 docker logs 確實可觀測
+        db.execute(text("DO $$ BEGIN RAISE LOG 'E2E-LOG-PROBE-OK'; END $$"))
+
+    job_id, ver_id, obj_key = _upload_and_accept_pdf(e2e_env, pdf_bytes)
+
+    log_stream = io.StringIO()
+    sa_logger = logging.getLogger("sqlalchemy.engine")
+    prev_level = sa_logger.level
+    handler = logging.StreamHandler(log_stream)
+    sa_logger.addHandler(handler)
+    sa_logger.setLevel(logging.INFO)
+    try:
+        with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+            result = execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                expected_tenant_id=e2e_env["tenant_a"],
+                job_id=job_id,
+                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                parse_launcher=create_docker_parser_launcher(
+                    e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"]
+                ),
+            )
+        assert isinstance(result, str) and len(result) == 64
+    finally:
+        sa_logger.removeHandler(handler)
+        sa_logger.setLevel(prev_level)
+
+    # 2. 檢查資料庫結果與公開邊界（不提前發布文件版本）
+    with admin.begin() as db:
+        job_row = db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": job_id},
+        ).mappings().one()
+        assert job_row["status"] == "completed" and job_row["error_code"] is None
+
+        chunks = db.execute(
+            text(
+                "SELECT chunk_index, page_start, page_end, content, parser_version, chunker_version "
+                "FROM public.document_chunks WHERE document_version_id = :v ORDER BY chunk_index"
+            ),
+            {"v": ver_id},
+        ).mappings().all()
+        assert len(chunks) >= 1
+        combined_content = "\n".join(c["content"] for c in chunks)
+        assert marker in combined_content
+        assert "Page2 ordinary" in combined_content
+        assert all(c["parser_version"] == "pypdf-7.1.0" for c in chunks)
+        assert result == compute_completion_hash([
+            {
+                "page_start": c["page_start"],
+                "page_end": c["page_end"],
+                "content": c["content"],
+                "parser_version": c["parser_version"],
+                "chunker_version": c["chunker_version"],
+            }
+            for c in chunks
+        ])
+
+        doc_cur = db.scalar(
+            text(
+                "SELECT d.current_version FROM public.documents d "
+                "JOIN public.document_versions v ON v.document_id = d.id WHERE v.id = :v"
+            ),
+            {"v": ver_id},
+        )
+        ver_row = db.execute(
+            text("SELECT storage_status, indexing_status FROM public.document_versions WHERE id = :v"),
+            {"v": ver_id},
+        ).mappings().one()
+        assert doc_cur is None
+        assert ver_row["storage_status"] == "stored"
+        assert ver_row["indexing_status"] == "pending"
+
+    # 3. 驗證 MinIO 物件仍存在（零 DELETE）且零殘留 Parser 容器
+    stat = e2e_env["minio_admin"].stat_object(e2e_env["bucket"], obj_key)
+    assert stat.size == len(pdf_bytes)
+    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+
+    # 4. 再刻意在 DB 觸發含 marker 之錯誤 (22023)，驗證伺服器端 stderr logs 亦完全脫敏
+    with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+        job_bad, _, _ = _upload_and_accept_pdf(e2e_env, pdf_bytes)
+        lease = claim_broker_lease(SqlBrokerDatabase(b_sess), e2e_env["tenant_a"], job_bad)
+        fp = issue_stage_permit(SqlBrokerDatabase(b_sess), lease, "fetch", ttl_seconds=20)
+        pp = issue_stage_permit(SqlBrokerDatabase(b_sess), lease, "parse", ttl_seconds=20, prev_permit=fp)
+        with pytest.raises(WorkerInvalidPayloadError):
+            commit_chunks_with_reconcile(
+                SqlWriterDatabase(w_sess),
+                lease,
+                pp,
+                [{"page_start": 1, "page_end": 1, "content": marker, "parser_version": "p", "chunker_version": "c", "extra": 1}],
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+            )
+
+    pg_logs = subprocess.run(
+        ["docker", "--context", e2e_env["docker_ctx"], "logs", e2e_env["pg_container"]],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=_sanitized_docker_env(),
+    )
+    combined_pg_logs = pg_logs.stdout + "\n" + pg_logs.stderr
+    assert "E2E-LOG-PROBE-OK" in combined_pg_logs
+    for sensitive in (
+        marker,
+        marker.encode("utf-8").hex(),
+        e2e_env["b_pw"],
+        e2e_env["w_pw"],
+        e2e_env["ro_secret"],
+    ):
+        assert sensitive not in combined_pg_logs
+        assert sensitive not in log_stream.getvalue()
+
+
+def test_e2e_negative_pdfs_and_cross_tenant_minio_rejection(e2e_env) -> None:
+    """驗證空白/損毀/超頁 PDF 經真實無網路容器拒絕並收斂 failed，且 MinIO 拒絕跨租戶存取。"""
+    admin = e2e_env["admin"]
+    bad_cases = (
+        b"%PDF-1.4\ncorrupt-payload",
+        _make_pdf(["   "]),
+        _make_pdf(["p"] * 101),
+    )
+    for bad_pdf in bad_cases:
+        job_id, ver_id, _ = _upload_and_accept_pdf(e2e_env, bad_pdf)
+        with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+            with pytest.raises(WorkerInvalidPayloadError):
+                execute_supervised_index_job(
+                    broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                    writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                    reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                    expected_tenant_id=e2e_env["tenant_a"],
+                    job_id=job_id,
+                    fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                    parse_launcher=create_docker_parser_launcher(
+                        e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"]
+                    ),
+                )
+        with admin.begin() as db:
+            row = db.execute(
+                text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+                {"j": job_id},
+            ).mappings().one()
+            assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
+            cnt = db.scalar(text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"), {"v": ver_id})
+            assert cnt == 0
+            st = db.scalar(text("SELECT storage_status FROM public.document_versions WHERE id = :v"), {"v": ver_id})
+            assert st == "stored"
+    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+
+    # MinIO 單租戶 S3 Policy 拒絕讀取 tenant_b 物件
+    foreign_key = f"{e2e_env['tenant_b']}/{uuid4()}/{uuid4()}/{uuid4()}.pdf"
+    e2e_env["minio_admin"].put_object(e2e_env["bucket"], foreign_key, io.BytesIO(b"%PDF-1.4\nforeign"), 16)
+    ro_client = Minio(
+        e2e_env["storage_cfg"].endpoint,
+        access_key=e2e_env["storage_cfg"].access_key,
+        secret_key=e2e_env["storage_cfg"].secret_key,
+        secure=False,
+        region="us-east-1",
+    )
+    with pytest.raises(S3Error):
+        ro_client.get_object(e2e_env["bucket"], foreign_key)
+
+    # 摘要篡改（MinIO 物件與 DB digest 不符）-> validate_pdf 拒絕並收斂 failed
+    real_pdf = _make_pdf(["tamper check"])
+    tampered_job, _, _ = _upload_and_accept_pdf(e2e_env, real_pdf, override_digest="0" * 64)
+    with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+        with pytest.raises(WorkerInvalidPayloadError):
+            execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                expected_tenant_id=e2e_env["tenant_a"],
+                job_id=tampered_job,
+                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                parse_launcher=create_docker_parser_launcher(
+                    e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"]
+                ),
+            )
+    with admin.begin() as db:
+        row = db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": tampered_job},
+        ).mappings().one()
+        assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
+
+
+def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_env) -> None:
+    """驗證在途 DB 撤權與 Watchdog 本地硬截止皆能強殺真實已啟動的無網路容器且零孤兒殘留。"""
+    import time as _time
+
+    admin = e2e_env["admin"]
+    big_pdf = _make_pdf([f"page-{i} " + ("synthetic " * 40) for i in range(95)])
+    base_parser = create_docker_parser_launcher(e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"])
+
+    def _wait_for_cid(handle) -> str:
+        deadline = _time.monotonic() + 5.0
+        while _time.monotonic() < deadline:
+            cid = handle._read_cid()
+            if cid is not None:
+                return cid
+            _time.sleep(0.01)
+        raise AssertionError("真實 Parser 容器尚未寫出 cidfile")
+
+    # 1. Watchdog 本地硬截止：提供充足 TTL 讓容器確實啟動並寫出 cidfile 後再推進時鐘觸發強殺
+    job_timeout, ver_timeout, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
+    mono_state = {"now": 100.0}
+    timeout_trace: dict[str, object] = {"launched": 0, "cid": None, "kill_calls": []}
+
+    def _timeout_parse_launcher(pdf_bytes: bytes, hard_deadline: float):
+        timeout_trace["launched"] = int(timeout_trace["launched"]) + 1
+        handle = base_parser(pdf_bytes, hard_deadline)
+        orig_wait = handle.wait
+        orig_kill = handle.kill_and_reap
+
+        def _wrapped_kill(reap_timeout: float) -> bool:
+            ok = orig_kill(reap_timeout)
+            timeout_trace["kill_calls"].append(ok)  # type: ignore[union-attr]
+            return ok
+
+        def _wrapped_wait(timeout: float):
+            if timeout_trace["cid"] is None:
+                timeout_trace["cid"] = _wait_for_cid(handle)
+                mono_state["now"] += 15.0
+                return None
+            return orig_wait(timeout)
+
+        handle.kill_and_reap = _wrapped_kill  # type: ignore[method-assign]
+        handle.wait = _wrapped_wait  # type: ignore[method-assign]
+        return handle
+
+    with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+        with pytest.raises(TimeoutError):
+            execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                expected_tenant_id=e2e_env["tenant_a"],
+                job_id=job_timeout,
+                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                parse_launcher=_timeout_parse_launcher,
+                permit_ttl_seconds=10,
+                safety_margin=0.5,
+                verify_interval=20.0,
+                clock=lambda: mono_state["now"],
+            )
+    assert timeout_trace["launched"] == 1
+    assert isinstance(timeout_trace["cid"], str) and len(timeout_trace["cid"]) == 64
+    assert timeout_trace["kill_calls"] == [True]
+    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+    with admin.begin() as db:
+        row = db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": job_timeout},
+        ).mappings().one()
+        assert row["status"] == "failed" and row["error_code"] == "watchdog_timeout"
+        assert db.scalar(text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"), {"v": ver_timeout}) == 0
+
+    # 2. 在途 DB 撤權：於容器確實啟動（寫出 cidfile）後撤銷使用者，觸發 Watchdog 42501 強殺真實容器
+    job_rev, ver_rev, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
+    rev_trace: dict[str, object] = {"launched": 0, "cid": None, "kill_calls": []}
+
+    def _revoking_parse_launcher(pdf_bytes: bytes, hard_deadline: float):
+        rev_trace["launched"] = int(rev_trace["launched"]) + 1
+        handle = base_parser(pdf_bytes, hard_deadline)
+        orig_wait = handle.wait
+        orig_kill = handle.kill_and_reap
+
+        def _wrapped_kill(reap_timeout: float) -> bool:
+            ok = orig_kill(reap_timeout)
+            rev_trace["kill_calls"].append(ok)  # type: ignore[union-attr]
+            return ok
+
+        def _wrapped_wait(timeout: float):
+            if rev_trace["cid"] is None:
+                rev_trace["cid"] = _wait_for_cid(handle)
+                with admin.begin() as db:
+                    db.execute(text("UPDATE public.users SET status = 'disabled' WHERE id = :u"), {"u": e2e_env["user_a"]})
+            return orig_wait(timeout)
+
+        handle.kill_and_reap = _wrapped_kill  # type: ignore[method-assign]
+        handle.wait = _wrapped_wait  # type: ignore[method-assign]
+        return handle
+
+    with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+        with pytest.raises(WorkerAuthorizationError):
+            execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                expected_tenant_id=e2e_env["tenant_a"],
+                job_id=job_rev,
+                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                parse_launcher=_revoking_parse_launcher,
+                permit_ttl_seconds=10,
+                verify_interval=0.01,
+            )
+    assert rev_trace["launched"] == 1
+    assert isinstance(rev_trace["cid"], str) and len(rev_trace["cid"]) == 64
+    assert rev_trace["kill_calls"] == [True]
+    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+    with admin.begin() as db:
+        row = db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": job_rev},
+        ).mappings().one()
+        assert row["status"] == "failed" and row["error_code"] == "authorization_revoked"
+        assert db.scalar(text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"), {"v": ver_rev}) == 0
