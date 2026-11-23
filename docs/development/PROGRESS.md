@@ -25,7 +25,17 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
-## 2026-11-23 自主續作停止：五小時剩餘 15%
+## 2026-11-23 恢復續作：固定容器觀察契約
+
+- 主人要求繼續後，官方五小時剩餘恢復為 99%、每週剩餘 55%；由 `dev/m2-02-wip`／`ffdcb59` 接續，三個既有未追蹤檔保留。沿用規格／介面設計與測試先行，未啟動真實四窗口。
+- [固定容器契約](M2-02-CONTAINER-CONTRACT.md)限定無宿主掛載、固定 sleep argv／環境及完整安全政策；新 `cleanup_container_spec.py` 提供不可變 spec／profile／觀察 DTO 與嚴格比對。成功僅為 created_spec_match，start_authorized 永遠 False；不解析原生 inspect，不含 Docker adapter、ledger 或監督 ACK。
+- 初評及完整差異重評命中隔離／安全與復原強制條件，加分項皆 0。Architect 與 Security Reviewer 完成前置審查及修正後複驗，最終均通過。實作回合 `01a20735-9ce6-7ab3-9c26-cde0e9e7d079` 為 `gpt-6.1-terra`／`medium`，審查回合沿用 `01a20632-5836-7822-8250-67819bb6f10a`、`01a20632-3bd3-74c0-b699-82a4e4cf6165`，本輪實際 `gpt-6.1-sol`／`high` 均已核對。
+- 新測試先 RED（ModuleNotFoundError）；初版 8 項及全 cleanup 64 項通過，但獨立探針重現 2,000 層 tuple 外拋 RecursionError 的 P2。先補建構時拒絕回歸取得 1 error，再限制每欄兩層 tuple／每 tuple 8 項，防止無界遍歷。
+- 最終主代理 WSL `python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p "test_cleanup*.py" -q`：**65 tests OK（0.021s）**。兩審查者獨立新單檔各 **9 tests OK（0.004s）**，相關深度／寬度探針通過，P2 已解除。
+- 新增實作、測試及規格文件；同步交接與進度。沒有修改 API／Schema／Migration、Launcher、Bootstrap、Worker 或真實入口，未操作 Docker 或信號。完整暫存差異與工作區核對一致、6 檔 Gitleaks 掃描通過；Hook 隨提交執行，結果與 SHA 以 Git 紀錄為準，不 Push。
+- 下一最小切片為純資料 ledger：建立意圖、create_pending／create_unknown、完整 ID 綁定與 spec_matched；仍不授權 start，持久化與外部監督另驗。最近查詢五小時剩餘 73%、每週剩餘 51%，續作前再查額度。
+
+## 2026-11-23 自主續作停止：五小時剩餘 15%（上一輪）
 
 - 依主人「完成即接續直到額度警戒線」指示，本輪接續保存 `a8df3d2`（固定 epoch 驗證入口）、`c498220`（四窗口模擬編排）、`73eb79e`（純資料 marker parser）；各項暫存差異、Gitleaks 及實際提交 Hook 均通過，未 Push。
 - 最後官方查詢：五小時 used 85%／剩餘 **15%**，每週 used 44%／剩餘 56%。已停止新工作，不啟動新實作、審查或實驗，也未使用重設額度。

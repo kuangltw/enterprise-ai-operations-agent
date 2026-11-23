@@ -59,7 +59,7 @@ Sol High Security Reviewer 最後差異複驗 **PASS，無必要修正**；獨�
 
 ## 下輪提案：容器內實驗、容器外監督
 
-**狀態：Architect 前置設計提案；尚未實作、未執行 Docker 實驗，也未取得此提案的 Security Reviewer 獨立審查。** 整理此節時官方五小時額度已剩 15%，僅保存已完成設計與停止交接，不開始實作或新審查。
+此節最初於額度警戒時保存為 Architect 提案。**後續已取得安全前置審查，完成[固定容器觀察契約](M2-02-CONTAINER-CONTRACT.md)的純資料切片與兩角色複驗；仍未執行 Docker 實驗、建立 ledger／外部監督或放行真實四窗口。** 下列完整容器生命週期條件仍是未實作提案，不能由 DTO 比對結果推定已完成。
 
 主代理唯讀 Docker info：SecurityOptions 為 `seccomp,profile=builtin` 與 `cgroupns`、cgroup v2、driver cgroupfs。這不是正式部署隔離證據；未測 bwrap 在下列政策下的相容性。
 
