@@ -12,7 +12,7 @@
 
 **恢復後最新結果：Canary 測試映像已受控清理。** 額度恢復後完成精確版本來源查證與兩角色重新審查；RepoDigest 僅接受自有 repository@同 manifest 的精確集合。重新排除 17 個容器及掛載引用後，只執行一次非 force／no-prune 完整 ID 清理；後查映像、tag、RepoDigest 不存在、來源映像保留。原始 unknown 與兩次前置拒絕證據仍在，詳見[後續紀錄](M2-02-CANARY-IMAGE.md)。真實容器、userns、持久化／外部監督及 Parser 仍未放行。
 
-**最新純資料切片：** [有界 checkpoint](M2-02-CHECKPOINT-CONTRACT.md) 已實作與測試，修正例外 context 保留底層輸入的 P2 後，全 cleanup **88 tests OK**，兩角色獨立複驗通過。只有編解碼與保守重啟分類，沒有 store 或可恢復操作；所有操作授權 False。下一步先唯讀確認 WSL 原生儲存、權限與時鐘／鎖環境，不假定 `/mnt/c` 能提供所需耐久性。
+**最新純資料切片：** [有界 checkpoint](M2-02-CHECKPOINT-CONTRACT.md) 已提交 `dc5f6e3`，修正例外 context 保留底層輸入的 P2 後，全 cleanup **88 tests OK**，兩角色獨立複驗通過。只有編解碼與保守重啟分類，沒有 store 或可恢復操作；所有操作授權 False。後續[唯讀儲存查核](M2-02-STORAGE-PREFLIGHT.md)確認 repo 為 DrvFS、原生 ext4 候選存在；兩角色文件複驗通過，但未驗 ACL／鎖／寫入／fsync。下一步為經審查的私有目錄功能探針，不假定已有耐久性。
 
 ## 現況與保護範圍
 

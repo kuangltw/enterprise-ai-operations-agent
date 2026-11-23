@@ -25,6 +25,13 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 控制端儲存環境唯讀查核
+
+- checkpoint 純切片已提交 `dc5f6e3`，5 檔 Gitleaks 與 Hook 通過、未 Push。接續[儲存前置查核](M2-02-STORAGE-PREFLIGHT.md)，本項只讀現有環境，加分 0；另取得兩角色前置範圍建議，沒有修改權限或復原邏輯。
+- 主代理以 WSL `/usr/bin/timeout 30 /usr/bin/python3 -I -B -` 單次 stdin 探查四個固定路徑，各 findmnt 上限 5 秒、只輸出白名單摘要，exit 0（0.260s）。有效／真實 UID 1000，repo 為 9p／DrvFS、0777，metadata 旗標未出現；`/tmp` 為 ext4／1777／sticky，home 為 ext4／1000:1000／0750。均為非 symlink 目錄、固定路徑解析相符；不列私人內容或印完整掛載選項。
+- boot／time namespace 兩次摘要穩定、monotonic 有限不倒退，只代表本次觀察一致。flock／open flags 僅確認 API 存在；尚未核對完整祖先／ACL、實際寫入、鎖、rename、fsync 或耐久性。DrvFS 不作 POSIX store 證據，原生 ext4 只列未來私有臨時實驗候選；沒有建立目錄、鎖或任何寫入／清理／Docker 動作。
+- 本項只新增觀察紀錄，未變更 source／API／Schema，未重跑無關的 88 項套件。兩角色限定文件複驗均 PASS、無必要修正，未重跑環境查核；沿用已核對的 Sol High 角色。完整暫存差異／Gitleaks／Hook 依提交檢查，不 Push。下一項已取得雙角色前置設計：只允許有界私有目錄功能探針，實作仍須獨立複驗，不能當成 durable intent 或正式放行。
+
 ## 2026-11-23 有界 checkpoint 與保守重啟觀察
 
 - 接續 `b4f8a2d`，新增[checkpoint 契約](M2-02-CHECKPOINT-CONTRACT.md)、`cleanup_checkpoint.py` 與專用測試；implementer 唯一負責 source、tester 唯一負責測試，主代理整合文件。初評復原／安全強制條件，重要契約 +2、原跨重啟規格未明 +2，共 4 分；兩角色前置設計拆成純資料切片後，完整差異重評仍命中強制條件、重要契約 +2。
