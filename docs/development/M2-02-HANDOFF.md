@@ -7,7 +7,7 @@
 - 文件恢復點：`ce0e68a145ad8ec373d2ed49844727780e6d7a61`。新的交接文件提交識別以 Git 紀錄為準。
 - Worker 的 `run_job` 持續 fail closed；`0013`、epoch、grant 均在 `docs/development/drafts/m2-02/`，不得作為正式 Migration 套用。
 - 不操作正式資料庫／Bucket、不發送 MinIO 物件 DELETE、不啟用 Cleaner；`waiting_fence` 不表示刪除授權。不自動 Push 或使用破壞性 Git 指令。
-- 目前分支為 `dev/m2-02-wip`；WIP 只供本機保存，禁止 Push、Merge、部署或啟用。此分支上的程式均是未完成草稿，不因提交而通過安全審查或驗收。WIP 提交識別以後續交接更新及 Git 紀錄為準。
+- 目前分支為 `dev/m2-02-wip`；WIP 只供本機保存，禁止 Push、Merge、部署或啟用。此分支上的程式均是未完成草稿，不因提交而通過安全審查或驗收。程式草稿恢復點為 `326b27683894a48a1a28479555df9121e586af11`；本交接文件的後續提交以 Git 紀錄為準。
 - 本機快照：`docs/development/drafts/m2-02-uncommitted-20261122.zip`，包含 29 個當時未提交檔案及每檔 SHA-256 清單；快照本身的 SHA-256 為 `1b20de7b847148635daed995bb4b61415bb78e1869495c91a5c6c01b5c554ab5`。它保存在本機工作區，**不在 Git 提交內**；異機接手需另行安全保存或轉移。建立前對其來源執行 Gitleaks，未發現機密。解開前先核對雜湊，不得覆蓋現有變更。
 
 ## WIP 檔案分類與隔離副本
@@ -42,4 +42,4 @@
 - [ ] **端到端與回歸**：以合成 PDF 及隔離 PostgreSQL／MinIO 完成 Upload → Worker → Parser → Chunk；覆蓋多頁、損毀、空白、上限、撤權、世代、競態與復原，並跑上傳／同鍵重試／ACL／登入回歸。不得以合成 `verified=true` 當成 MinIO 驗證。
 - [ ] **放行與提交**：依完整差異重評風險並取得可核對模型與強度的 Sol High 獨立審查；同步 Schema、API、架構、驗收與進度。正式化 Migration 前完成全部安全條件。提交前核對 Staged Diff、Gitleaks 與 Git Hook，使用正體中文 Commit，不 Push。
 
-最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-22 紀錄為準。不要把文件恢復點或隔離原型測試誤認為完整功能驗收。
+最近測試及其限制以 [PROGRESS.md](PROGRESS.md) 的 2026-11-22 紀錄為準。2026-11-23 保存草稿時，`docker version` 無法連接本機 Docker Desktop Linux daemon，因此本輪未重跑容器、整合或端到端測試。29 個暫存檔通過 Gitleaks，實際 Git Commit Hook 亦通過。不要把文件恢復點或隔離原型測試誤認為完整功能驗收。
