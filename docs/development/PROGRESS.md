@@ -31,6 +31,18 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
 - 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
 
+## 2026-11-23 M2-02 `index_auth_consume` 隔離消費契約切片完成
+
+- 於非沙箱模式確認 Docker CLI／Server 皆為 `29.9.3`，預設隔離 grant 測試基準通過（`44+1 passed`）。
+- 依 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`，強制唯讀）前置設計與多輪複驗，新增隔離消費原型 [index_auth_consume.sql.draft](drafts/m2-02/index_auth_consume.sql.draft)、[test_index_auth_consume_postgres.py](../../apps/api/tests/test_index_auth_consume_postgres.py) 並擴充 [run_index_grant_isolated.py](../../scripts/testing/run_index_grant_isolated.py) `--consume` 模式。
+- 核心契約包含：`agent_index_broker`／`agent_index_writer` 雙角色分離、`agent_index_owner` 收斂至最小識別欄、`scope()` 雙向角色閉包與 `NOLOGIN` 殘留連線檢查、`lock_source` 嚴格消費 `index_auth_grant.accepted` 與 5 維 `auth_epoch`（無 grant 舊工作 fail closed、排除角色級 `document_acl`）、15 步共同線性鎖序、`stage_permits` 複合外鍵綁定 5 維世代與短期許可狀態機、單次 `clock_timestamp()` 判定期限與單一集合寫入 `finish`、`compute_completion_hash` 3VL 防護與無原文 `reconcile_completion`，以及 `cancel_job` 輪替收斂與防覆寫保護。
+- 實際隔離 PostgreSQL 驗證結果：
+  - `python3 -B scripts/testing/run_index_grant_isolated.py --consume`：**35 passed, 1 deselected（9.20s）** ＋ **1 passed, 35 deselected（0.26s）**
+  - `python3 -B scripts/testing/run_index_grant_isolated.py`（預設 grant 回歸）：**44 passed, 1 deselected（4.23s）** ＋ **1 passed, 44 deselected（0.22s）**
+  - `python3 -B scripts/testing/run_index_grant_isolated.py --epoch`（epoch 回歸）：**26 passed（0.51s）**
+- 雙角色 `pro` 唯讀獨立複驗皆 **PASS**；未修改正式 Alembic、`0013` 維持草稿、`document_index_worker.py` 的 `run_job` 維持停用、MinIO DELETE 維持禁止。
+- 本輪完成 2 項小任務後依 `AUTONOMOUS_LOOP.md` 規範暫停，經 Gitleaks 與 Hook 檢查後提交至本機 `dev/m2-02-wip`（不 Push），最新 SHA 以 Git 紀錄為準。下一步為 Python Broker／Watchdog 接線與獨立容器／Parser 隔離設計。
+
 ## 2026-11-23 M2-02 私有臨時目錄儲存能力探針實測通過
 
 - 接續 `dc0b084`，經使用者授權於非沙箱真實 WSL Ubuntu 環境執行唯一一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，exit code `0`，結果為 `{'probe_outcome': 'passed', 'probe_reason': None, 'cleanup_outcome': 'complete', 'cleanup_reason': None, 'artifact': None}`（無 `/tmp` 殘留）。

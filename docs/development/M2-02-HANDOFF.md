@@ -2,7 +2,9 @@
 
 更新：2026-11-23。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
 
-**最新交接點（儲存能力探針實測通過）：** 接續 `dc0b084`，經使用者授權於非沙箱真實 WSL Ubuntu 環境執行一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，exit code `0` 輸出 `{'probe_outcome': 'passed', 'probe_reason': None, 'cleanup_outcome': 'complete', 'cleanup_reason': None, 'artifact': None}`（無 `/tmp` 殘留）。[私有目錄探針](M2-02-STORAGE-PROBE.md)任務已結案（仍僅屬合成能力實驗，不構成 durable intent、CAS 或正式 Parser 隔離證據）。下一步請在具備 Docker 環境或選定下一個純資料／無須 Docker 的小任務後，依下方確認清單推進；正式合併或正式 Migration 前仍可依規範補做 `gpt-6.1-sol / high` 覆核。
+**最新交接點（`index_auth_consume` 隔離消費契約切片完成）：** 在非沙箱模式確認 Docker 29.9.3 後，依 `agy-architect` 與 `agy-security-reviewer`（`Model: pro`，強制唯讀）前置設計新增隔離消費原型 [index_auth_consume.sql.draft](docs/development/drafts/m2-02/index_auth_consume.sql.draft)、[test_index_auth_consume_postgres.py](../../apps/api/tests/test_index_auth_consume_postgres.py) 與 `run_index_grant_isolated.py --consume`。實測 `--consume`（**35＋1 passed**）、預設 grant（**44＋1 passed**）與 `--epoch`（**26 passed**）皆全數通過，雙角色 `pro` 唯讀複驗皆 **PASS**，已通過 Gitleaks／Hook 提交至本機 `dev/m2-02-wip`（不 Push）。本切片仍維持 `0013` 為草稿、`run_job` 停用、MinIO DELETE 禁止；因 Python Watchdog／真實 MinIO／Parser 整合尚未實作，下方確認清單「grant 消費與授權」暫不勾選。
+
+**先前交接點（`363f279` 儲存能力探針實測通過）：** 接續 `dc0b084`，經使用者授權於非沙箱真實 WSL Ubuntu 環境執行一次 `python3 -B scripts/testing/pdf_sandbox/storage_capability_probe.py --execute`，exit code `0` 輸出 `{'probe_outcome': 'passed', 'probe_reason': None, 'cleanup_outcome': 'complete', 'cleanup_reason': None, 'artifact': None}`（無 `/tmp` 殘留）。[私有目錄探針](M2-02-STORAGE-PROBE.md)任務已結案（仍僅屬合成能力實驗，不構成 durable intent、CAS 或正式 Parser 隔離證據）。下一步請在具備 Docker 環境或選定下一個純資料／無須 Docker 的小任務後，依下方確認清單推進；正式合併或正式 Migration 前仍可依規範補做 `gpt-6.1-sol / high` 覆核。
 
 **先前停止點（11c61aa）：** 官方五小時剩 13%、每週剩 28%。已提交 `dc5f6e3` checkpoint 與 `4c4588b` 唯讀儲存查核；後續[私有目錄探針](M2-02-STORAGE-PROBE.md)僅完成本機未追蹤草稿及模擬測試，尚未完整差異雙審或真實執行。全 cleanup 92 tests OK 不代表 probe 安全放行。只保存文件、不提交高風險草稿、不 Push；恢復後先查額度與草稿 hash，再獨立複驗。
 
