@@ -25,6 +25,15 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 四窗口模擬編排
+
+- epoch 驗證入口已以 `a8df3d2` 保存，暫存掃描與 Hook 通過、未 Push。接續先完成四窗口模擬編排，不直接移除真實入口的拒絕例外。
+- 命中復原及安全邊界強制升級，各加分項 0。Architect 與 Security Reviewer 前置設計均要求 mock-only，最終差異複驗分別 Approve／PASS。沿用已核對實際 `gpt-6.1-sol`／`high` 的角色回合 `01a20632-5836-7822-8250-67819bb6f10a`、`01a20632-3bd3-74c0-b699-82a4e4cf6165`。
+- 新增 `cleanup_stage_protocol.py` 與 `test_cleanup_stage_protocol.py`；只由測試替身編排一次 start／stage／stop／reap／觀察退出／關閉資源。結果分開保存直接子回收、非空觀察集合退出及資源關閉；整組清理固定 unproven。普通例外不留原文，BaseException 清理後繼續傳出；沒有 OS／程序 adapter、CLI 或真實接線。
+- 測試先因模組尚不存在而 RED；實作後主代理 WSL 全部 cleanup 測試 **45 tests OK（0.024s）**，包含新增 9 個測試方法及多項 subtest。兩審查角色獨立跑新檔皆 **9 tests OK**；Architect 額外全 mock 中斷探針 **12 情境通過**。未啟動真實子程序或發信號。
+- [四窗口契約與待驗邊界](M2-02-STAGE-PROTOCOL.md)記錄環境、流程、官方 pidfd／Bubblewrap／cgroup 來源與限制。本機 cgroup 未獲可寫委派；Launcher 仍有舊數字 PID 終止路徑，控制 marker 也不是可信身分證據，因此真實四窗口維持阻擋。完整程序群組清理仍須獨立邊界與外部監督者。
+- 完整暫存差異檢查與 5 檔 Gitleaks 掃描通過；Hook 隨提交執行，結果與提交 SHA 以 Git 紀錄為準。下一個獨立小步為嚴格 marker parser 的純資料驗證，之後才設計真實容器邊界；Worker／正式 Migration 持續封閉。
+
 ## 2026-11-23 M2-02 獨立 epoch 驗證入口
 
 - 接續主人自主開發授權；先發現工作目錄已切回 `main`／`1a2175f`，核對無受追蹤差異、既有三個未追蹤檔無目標衝突後，切回含 `61ba73d` 的 `dev/m2-02-wip`。未覆蓋檔案或修改歷史。

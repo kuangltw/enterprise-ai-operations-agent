@@ -2,7 +2,7 @@
 
 更新：2026-11-23。此文件供新 Session 接續；**不是 M2-02 驗收或部署授權**。
 
-本次審查環境已接續，兩個獨立角色的執行紀錄均核對為 `gpt-6.1-sol`／`high`。grant 建立端隔離複驗完成；Parser 回收兩項 P2 已修正並通過限定獨立複驗，36 項全模擬測試通過。真實四窗口仍禁止啟動。詳見 [2026-11-23 審查報告](M2-02-REVIEW-20261123.md)；下方先前「模型／額度無法確認」為上一輪交接時狀態。
+本次審查環境已接續，兩個獨立角色的執行紀錄均核對為 `gpt-6.1-sol`／`high`。grant 建立端及獨立 epoch 隔離驗證完成；Parser 兩項 P2 已修正並通過限定複驗。後續新增四窗口模擬編排，全 cleanup 測試 45 項通過，兩角色獨立複驗通過。真實四窗口仍禁止啟動。詳見 [審查報告](M2-02-REVIEW-20261123.md)及[四窗口模擬契約](M2-02-STAGE-PROTOCOL.md)；下方先前「模型／額度無法確認」為上一輪交接時狀態。
 
 ## 現況與保護範圍
 
@@ -38,7 +38,7 @@
 
 - [x] **grant 偽造防護（建立端隔離原型限定）**：owner／角色閉包、ADMIN-only、NOLOGIN 活躍 backend、完整 grant 偽造、epoch 漂移及 INSERT 失敗整筆交易回滾負測為 44＋1 passed，Sol High Security Reviewer 限定範圍獨立複驗完成。另以新增固定入口 `python3 -B scripts/testing/run_index_grant_isolated.py --epoch` 重跑獨立 epoch 全集，26 passed；預設 grant 再跑仍為 44＋1 passed。此不涵蓋 grant 消費、MinIO 或正式 Migration 放行。
 - [ ] **grant 消費與授權**：可信 Broker 按 ADR 核對原發起者、不可重用授權世代、單租戶綁定、有效儲存鍵與租約；既有工作 fail closed，同鍵重播不刷新授權。補所有撤權／重授、授權取消與兩種提交順序測試。
-- [ ] **Parser 清理測試安全**：兩項 P2（pin 失敗時 fd 關閉失敗誤報完成、ECHILD 後重試 PID 回收）已補 7 項回歸並修正；主代理 WSL 36 tests OK，Sol High Architect 獨立複驗解除這兩項提交阻礙。`run_stage` 維持拒絕；尚未接入及驗證真實四窗口，故本項仍未勾選。不得對來源不明的 PID 發信號。
+- [ ] **Parser 清理測試安全**：兩項 P2 已補 7 項回歸並修正，後續新增 9 項四窗口模擬編排測試，主代理 WSL 合計 45 tests OK；Architect 與 Security Reviewer 通過模擬切片複驗。`run_stage` 維持拒絕，尚缺嚴格 marker parser、獨立容器／cgroup 邊界及外部監督下的真實四窗口，故仍未勾選。不得對來源不明的 PID 發信號。
 - [ ] **正式 Parser 隔離**：完成可信啟動器、固定且不含憑證的執行環境、網路／跨工作隔離、CPU／記憶體／程序／輸出／時間上限及強制終止後整組清理；不能把實驗結果視為部署證據。
 - [ ] **敏感文字**：驗證 PostgreSQL、Worker、Parser、代理及 APM 在成功、拒絕、逾時與結果不明時均不記錄文件內容；先前提交後例外是模擬，不是真實斷線或故障切換。
 - [ ] **端到端與回歸**：以合成 PDF 及隔離 PostgreSQL／MinIO 完成 Upload → Worker → Parser → Chunk；覆蓋多頁、損毀、空白、上限、撤權、世代、競態與復原，並跑上傳／同鍵重試／ACL／登入回歸。不得以合成 `verified=true` 當成 MinIO 驗證。
