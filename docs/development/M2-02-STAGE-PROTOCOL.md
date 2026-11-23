@@ -39,9 +39,23 @@ Architect 與 Security Reviewer 各自獨立執行新檔，皆為 **9 tests OK**
 
 - 每次實驗需獨立且不可逃出的 container／cgroup 邊界及外部生命週期監督者；先證明失敗與 supervisor 中止時仍有界回收，不能對掃描到的 PID 補發信號。
 - 控制 pipe 只由 supervisor 持讀端、直接 Launcher 持寫端；不得把控制 fd 傳給 bwrap／Parser。固定白名單環境、絕對 argv、私有臨時來源及固定 wheel 摘要。
-- marker 須有限長度、ASCII、嚴格順序、期限與 EOF 規則；只作測試時點提示，不證明程序身分、可信 READY 或隔離成功。嚴格 parser 尚未實作。
+- marker 須有限長度、ASCII、嚴格順序、期限與 EOF 規則；只作測試時點提示，不證明程序身分、可信 READY 或隔離成功。後續純資料 parser 已另行實作，尚未接入真實 fd 或此編排 callback，見下節。
 - 真實 adapter 不得引入數字 PID kill、killpg、另外的 poll／wait／communicate 或背景 reaper；任何 owner／fd 清理不確定均不得自動重試或假報成功。
 - 真實 adapter 完成後仍需獨立 Sol High 複驗才可考慮接線；Worker、正式 Migration、MinIO DELETE 與正式 Parser 不在本輪授權範圍。
+
+## 後續純資料 marker 契約
+
+模擬編排已保存於 `c498220`。後續新增 `cleanup_control_protocol.py` 與 `test_cleanup_control_protocol.py`；沒有 OS／fd／程序或時鐘 adapter，不改舊 `_read_control` 及 `run_stage`。
+
+`ControlMarkers(stage, deadline)` 只接受四個固定 stage；呼叫端以同一可信單調時鐘提供 `feed(data: bytes, now=...)` 及 `finish(now=...)`。協定必須精確為 `spawn:<PID>\nstage:<expected>\n` 兩行，PID 為 1～2147483647 的正整數、不得有前導零。PID 始終只是觀察提示，不證明身分或授與信號權限。
+
+每行最多 128、總計最多 256 bytes；先檢查剩餘長度才複製，不做隱式轉型或容錯解碼。只接受實際 bytes，拒絕錯序、重複、錯 stage、空白、CRLF、NUL、非 ASCII、額外資料及不完整 EOF。feed 不回傳 PID，只有成功 finish 回傳不可變 `ControlObservation`。
+
+deadline／now 須為有限且非負的 int／float，deadline 必須大於零；bool、非數字、NaN、無限大及轉換溢位皆拒絕。now 可相等但不可倒退，等於 deadline 即逾時；空 feed 也受限制。任何錯誤永久封閉該實例，完成後也不得重播；錯誤僅有固定 `ControlProtocolError` 訊息，不攜帶控制資料原文。
+
+測試先因模組尚不存在而 RED；實作後主代理在 WSL 執行同一 cleanup discovery，**56 tests OK（0.027s）**，其中新增 11 個 marker 測試方法與每個切點、逐 byte、多種負向輸入及時間邊界 subtest。這只證明資料格式契約，真實控制通道、來源可信度、期限執行與程序清理仍待驗。
+
+Sol High Security Reviewer 最後差異複驗 **PASS，無必要修正**；獨立執行新單檔 **11 tests OK（0.002s）**，另以 256 種尾隨 byte、1 MiB 輸入與超大 PID 共 **258 個負向探針通過**。這些額外探針未計入已保存測試方法數；確認新模組只有 dataclasses／math 匯入、只有測試引用，真實入口未改。
 
 ## 官方來源
 

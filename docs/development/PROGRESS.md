@@ -25,6 +25,15 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 M2-02 純資料控制 marker 解析
+
+- 四窗口模擬編排已提交 `c498220`，暫存掃描與 Hook 均通過、未 Push；接續純資料格式驗證，未接入真實控制通道或程序 adapter。
+- 新增 `cleanup_control_protocol.py`、`test_cleanup_control_protocol.py`；只接受有界的 canonical ASCII spawn／stage 兩行，提供增量 feed 與完整 finish，不接受額外資料、重播、錯序、無效 PID 或時鐘。PID 只作觀察提示，錯誤採固定訊息並永久封閉實例。
+- 初評與差異重評命中不可信輸入安全邊界強制審查，各加分項 0；Security Reviewer 前置及最後複驗 PASS，無必要修正。角色 `01a20632-3bd3-74c0-b699-82a4e4cf6165` 本輪實際 `gpt-6.1-sol`／`high` 已核對。
+- 測試先因模組尚不存在而 RED；主代理 WSL `python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p "test_cleanup*.py" -v` 為 **56 tests OK（0.027s）**，含新 11 個方法及多種切分／負向 subtest。Security Reviewer 獨立新單檔 **11 tests OK（0.002s）**，另 **258 個負向探針通過**；探針未計入保存測試方法數。
+- [模擬與控制協定文件](M2-02-STAGE-PROTOCOL.md)已同步。舊 `_read_control`、Launcher、Bootstrap 與 `run_stage` 未改；未讀寫真實 fd、啟動子程序或發信號。此處只證明格式，不證明 marker 來源、PID 身分、可信 READY 或整組清理。
+- 完整暫存差異檢查與 5 檔 Gitleaks 掃描通過；Hook 隨提交執行，結果與提交 SHA 以 Git 紀錄為準。最近官方五小時剩餘 19%、每週剩餘 57%；續作前重新查詢，≤15% 不啟動新任務。下一步為獨立實驗容器邊界及外部監督設計，不能直接接入真實四窗口。
+
 ## 2026-11-23 M2-02 四窗口模擬編排
 
 - epoch 驗證入口已以 `a8df3d2` 保存，暫存掃描與 Hook 通過、未 Push。接續先完成四窗口模擬編排，不直接移除真實入口的拒絕例外。
