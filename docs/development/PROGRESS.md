@@ -25,6 +25,15 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-23 自主續作停止：五小時剩餘 15%
+
+- 依主人「完成即接續直到額度警戒線」指示，本輪接續保存 `a8df3d2`（固定 epoch 驗證入口）、`c498220`（四窗口模擬編排）、`73eb79e`（純資料 marker parser）；各項暫存差異、Gitleaks 及實際提交 Hook 均通過，未 Push。
+- 最後官方查詢：五小時 used 85%／剩餘 **15%**，每週 used 44%／剩餘 56%。已停止新工作，不啟動新實作、審查或實驗，也未使用重設額度。
+- 最新主代理 WSL cleanup 回歸 **56 tests OK**；新增固定 epoch 模式 **26 passed**，預設 grant **44＋1 passed**。均為各自範圍的證據，未執行真實四窗口、正式 Parser／Worker、完整 E2E、真實斷線／故障切換、各層日誌或前端驗證。
+- 警戒線前已在進行的 Architect 僅回傳現有容器邊界設計，未再操作 Docker；主代理只做唯讀 Docker info（cgroup v2／cgroupfs、builtin seccomp／cgroupns）。[容器邊界與外部監督提案](M2-02-STAGE-PROTOCOL.md)已保存，仍待 Security Reviewer 獨立審查與任何實作／測試，不構成放行。
+- 下一步：額度恢復後先完成容器提案安全審查，再做純資料規格、inspect 核對與 ledger 的 mock 狀態轉換。不得直接啟動容器、移除 `run_stage` 封閉例外或放行正式 Migration。
+- 本輪原有未追蹤 `pdf_parser_container_test.py`、ZIP 快照及 `test_cleanup_identity.py` 原樣保留；最後停止文件提交 SHA 以 Git 紀錄為準。其餘本輪程式／測試成果均已提交到本機 WIP。
+
 ## 2026-11-23 M2-02 純資料控制 marker 解析
 
 - 四窗口模擬編排已提交 `c498220`，暫存掃描與 Hook 均通過、未 Push；接續純資料格式驗證，未接入真實控制通道或程序 adapter。

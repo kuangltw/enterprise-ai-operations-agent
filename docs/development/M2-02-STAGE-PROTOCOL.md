@@ -57,6 +57,25 @@ deadline／now 須為有限且非負的 int／float，deadline 必須大於零�
 
 Sol High Security Reviewer 最後差異複驗 **PASS，無必要修正**；獨立執行新單檔 **11 tests OK（0.002s）**，另以 256 種尾隨 byte、1 MiB 輸入與超大 PID 共 **258 個負向探針通過**。這些額外探針未計入已保存測試方法數；確認新模組只有 dataclasses／math 匯入、只有測試引用，真實入口未改。
 
+## 下輪提案：容器內實驗、容器外監督
+
+**狀態：Architect 前置設計提案；尚未實作、未執行 Docker 實驗，也未取得此提案的 Security Reviewer 獨立審查。** 整理此節時官方五小時額度已剩 15%，僅保存已完成設計與停止交接，不開始實作或新審查。
+
+主代理唯讀 Docker info：SecurityOptions 為 `seccomp,profile=builtin` 與 `cgroupns`、cgroup v2、driver cgroupfs。這不是正式部署隔離證據；未測 bwrap 在下列政策下的相容性。
+
+- 固定平台對應的本機 Docker context／endpoint、Engine ID 及完整映像 ID，禁止依可變 tag 自動取新映像。後續操作只使用本次 create 取得且核實的完整 Container ID，不回退名稱、短 ID 或掃描 PID。
+- 外部監督者先存受保護的建立意圖、實驗識別、固定目標與期限；create 後保存完整 ID，重新 inspect 核對政策，監督接管成功才允許 start。不得使用自動移除來抹除證據；create／start 回覆不明先對帳，不盲目重送。
+- 規劃非 root、無網路、唯讀 rootfs、cap-drop ALL、no-new-privileges、固定 CPU／記憶體／swap／PID 與 tmpfs 上限、環境白名單及無自動重啟。只掛最小合成輸入與固定程式的唯讀路徑，不掛 Docker socket、憑證、宿主根目錄或控制設定；不使用 privileged、add-capabilities、host PID／network。
+- 容器內信號仍只經既有 supervisor 對自己的直接 Launcher；外部監督只持完整容器 ID，不採用 marker 中的 PID。測試主程序被中止後，外部監督仍須獨立到期處理；主程序 finally 不能取代它。
+- daemon 失聯、監督中止、建立或啟動結果不明時，保留 ledger、完整 ID（若已知）、期限及最後確認狀態，標記 create_unknown／cleanup_unknown。正常移除也只能針對核實且已停止的本次容器，不 prune、不強制移除、不清除 volume。
+- 分開記錄直接子回收、觀察集合退出、容器停止、容器移除與 runtime 群組為空。最後一項沒有可信 runtime／cgroup 證據時仍未知，不能以容器退出碼或移除成功推定全部程序已回收。
+
+待驗矩陣：create 前失敗、create 已完成但 ID／回覆遺失、監督未接管、start 回覆遺失、marker 缺失／偽造／超量／逾時、四個處理窗口、測試主程序中止、監督者中止、daemon 失聯及停止／移除結果不明。每項須證明沒有猜測目標、盲目重試或未知誤報成功。
+
+未驗假設包含：上述最小權限是否允許 bwrap、固定映像是否有必要依賴，以及監督者獨立存續／重啟對帳。現有 Parser 映像不能直接當作具備 bwrap 的證據；不相容時拒絕，不能以提權或放寬政策補救。
+
+**下一個最小切片**：先完成本提案的安全審查，再以純資料與 mock 建立容器規格、inspect 核對及 ledger 狀態轉換，覆蓋完整 ID 與 create／start 結果不明。無 Docker adapter、不啟動容器；通過後才另行設計合成 sleep 的外部監督驗證，最後才考慮真實 bwrap 四窗口。
+
 ## 官方來源
 
 - [Linux pidfd_open(2)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)：未回收的直接子程序在特定 SIGCHLD／wait 前提下可固定身分；pidfd 可讀代表退出，不等同完成 wait 回收。
