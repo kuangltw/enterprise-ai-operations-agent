@@ -25,7 +25,17 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
-## 2026-11-23 本輪再次停止：五小時剩餘 15%
+## 2026-11-23 RepoDigest 重審與 Canary 映像清理完成
+
+- 主人要求執行下一步後，官方五小時剩餘恢復為 99%、每週剩 42%；由 `40536b2` 接續，三個原有未追蹤檔與 ignored 證據保留。
+- 本機 Docker 29.9.3／API 1.56／GitCommit `70efc0e`，DriverStatus 確認 containerd snapshotter。核對精確 commit 的 inspect／delete 來源，RepoDigest 可由本機 tag 與 target digest 合成，不代表必然 Push；詳見[完整來源及操作紀錄](M2-02-CANARY-IMAGE.md)。
+- 初評與最後範圍重評命中刪除／復原與隔離安全強制條件，加分項 0。Architect／Security Reviewer 各自完成來源查證與限定清理重審；只允許精確自有 repository@target manifest 的唯一集合，其餘拒絕條件不變，單次非 force／no-prune／完整 ID 操作。
+- 先前前置腳本額外假定 ArgsEscaped=False，實際為 True，故未操作（cleanup_attempts=0）；查核 Windows-specific 規格及本機 Config 定義後，兩角色再次同意只對該已知 Linux artifact 嚴格比 True，不變更通用 profile 或授權 runtime。
+- 最終重新掃描 **17 個容器**（含停止、Image／Config.Image／image mount），無引用、集合穩定；所有原始 hash／ID／nonce／配置／builder／Engine 與來源條件符合。只執行 **1 次** `image rm --no-prune <原完整 ID>`；後查映像、tag、RepoDigest 均明確不存在，固定來源映像 ID 未變，結果 **CLEANUP_CONFIRMED**。
+- 沒有重建、實驗容器 create／start／run、force、prune 或 volume 清除。ignored 目錄保留原始 unknown／前置拒絕及新 reconciliation-reviewed.json，沒有自動解鎖純資料 ledger，亦未宣稱跨重啟或無 TOCTOU 保證。
+- 本項只更新文件與本機證據，沒有程式／API／Schema 變更，因此未重跑未受影響的 77 項純資料套件；實際驗證為來源查核、歸屬／引用掃描、單次清理及後查。兩角色本輪實際執行紀錄已核對為 gpt-6.1-sol／high；完整暫存差異與工作檔一致、3 檔 Gitleaks 掃描通過，Hook 隨提交執行。不 Push，SHA 以 Git 紀錄為準。
+
+## 2026-11-23 本輪再次停止：五小時剩餘 15%（上一輪）
 
 - 官方最新 used 85%／五小時剩餘 **15%**，每週 used 58%／剩餘 42%。依主人持續至警戒線指示，停止新任務、審查與實驗，只完成當前成果保存；未使用重設額度。
 - 本輪已提交 `c7080b5` 固定容器觀察契約、`e5a6093` 記憶體 ledger，主代理全 cleanup **77 tests OK**，兩角色獨立複驗及各自提交 Hook 通過，未 Push。

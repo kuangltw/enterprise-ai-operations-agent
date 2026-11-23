@@ -1,6 +1,6 @@
 # M2-02 Canary 映像配置實驗與未完成清理
 
-日期：2026-11-23。狀態：**限定 build 成功、映像配置核對相符；整體 probe 為 UNCONFIRMED，清理未執行。** 不放行 container create／start／run、private user namespace、真實四窗口或正式 Parser。
+日期：2026-11-23。最新狀態：**已完成來源查證、兩角色重審及一次受控清理，測試映像／tag／RepoDigest 已確認不存在，來源映像保留。** 原始 probe 的 UNCONFIRMED 與兩次前置拒絕仍保留於下方歷史證據，不改寫為當時已通過。不放行 container create／start／run、private user namespace、真實四窗口或正式 Parser。
 
 ## 範圍與前置證據
 
@@ -51,3 +51,29 @@ private user namespace、raw API 1.56 adapter、持久化建立意圖、外部�
 - [Docker multi-stage build](https://docs.docker.com/build/building/multi-stage/)與[Dockerfile reference](https://docs.docker.com/reference/dockerfile/)：新 stage 與跨階段檔案複製、ENV／ONBUILD 等語意。
 - [Docker builder](https://docs.docker.com/build/builders/)：builder 與執行 driver 需另核對，不能只固定 Docker context。
 - [Docker image rm](https://docs.docker.com/reference/cli/docker/image/rm/)：非 force、no-prune 的有限清理；本次因前置條件不符並未執行。
+
+## 後續：精確版本查證與受控清理完成
+
+主人要求執行下一步後，官方額度恢復為五小時剩 99%、每週剩 42%。本機查得 GitCommit `70efc0e`，Driver 為 overlayfs、DriverStatus 為 `io.containerd.snapshotter.v1`；這是 containerd image store 的直接觀察。
+
+核對[本機對應版本 inspect 原始碼](https://raw.githubusercontent.com/moby/moby/70efc0e/daemon/containerd/image_inspect.go)：ID／Descriptor 使用 target digest，`collectRepoTagsAndDigests` 會從本機 tag 所屬 repository 與該 digest 合成 RepoDigest，並不要求曾 Push。故原先「RepoDigests 必須為空」不適合此後端。本次改為只接受**精確唯一的自有 repository@同一 target manifest digest**，沒有忽略欄位或允許其他別名。
+
+同版本[刪除實作](https://raw.githubusercontent.com/moby/moby/70efc0e/daemon/containerd/image_delete.go)與[官方 image rm 文件](https://docs.docker.com/reference/cli/docker/image/rm/)亦已由兩角色獨立核對。完整 ID 與前置 inspect 不是 daemon 端 target CAS；本次以可信控制工作階段、沒有其他程序改寫該專屬產物為前提，不宣稱已消除所有 TOCTOU。
+
+重審後所有舊條件仍保留，並增列：單一 OCI manifest、完整 ID＝iidfile＝Descriptor.digest、config digest 不作刪除目標；精確 tag／RepoDigest／nonce／配置／平台／來源及 Dockerfile hash；同本機 endpoint／Engine 指紋、實際完整 Engine ID 前後一致；既存本機 docker-driver builder，全部容器（含停止容器）及 image mount 引用排除。
+
+第一次重審前置腳本未執行刪除，記錄 `preflight_unconfirmed、cleanup_attempts=0`：主代理額外加入了未查證的 `ArgsEscaped is False` 假設，實際既知 artifact 為 bool True。查核[Docker image 規格](https://github.com/moby/docker-image-spec/blob/main/spec.md)及[本機版本 Config](https://raw.githubusercontent.com/moby/moby/70efc0e/api/types/container/config.go)後，兩角色僅對本次 Linux artifact 清理同意嚴格核對 True，不忽略該欄、不改通用 profile，也不授權執行映像。
+
+引用掃描原先因 Docker 省略 HostConfig.Mounts 而無法以直接 template 欄位讀取，改用安全的 `index` 投影取得缺欄位 null；只讀需要的 Image／Config.Image／Mounts／HostMounts，未輸出容器環境或名稱。最後兩次核對容器集合穩定，**17 個容器均無目標映像引用，image mount 項目為 0**。
+
+全部條件重新符合後，先保存新的對帳意圖，再執行唯一一次 `image rm --no-prune <原完整 ID>`，未 force、未加 platform、未改用 tag／digest 重試。回覆成功後唯讀確認完整 ID、tag、RepoDigest 均為明確不存在，且固定 Python 來源 Image ID 未變。
+
+```text
+result = CLEANUP_CONFIRMED
+cleanup_attempts = 1
+all_containers_checked = 17
+source_image_unchanged = True
+container_created = False
+```
+
+原始 intent.json 與 reconciliation.json 未被抹除；新證據存於同一 ignored 目錄的 `reconciliation-reviewed.json`。這是獨立重審後的受控對帳結果，不是把純資料 ledger 的 unknown 自動解鎖。BuildKit cache 未 prune，不宣稱所有建置資源均已清空；private userns、持久化、raw adapter、外部監督與 Parser 限制仍維持。
