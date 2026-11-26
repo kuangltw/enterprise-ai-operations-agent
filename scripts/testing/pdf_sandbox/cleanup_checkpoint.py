@@ -83,6 +83,9 @@ def _validate(checkpoint):
     snapshot = checkpoint.snapshot
     if type(snapshot) is not LedgerSnapshot or type(snapshot.spec) is not ExperimentSpec:
         _reject()
+    # 舊格式無法保存 activation 的取消、消費與期限證據，禁止有損編碼。
+    if snapshot.activation is not None:
+        _reject()
     spec = snapshot.spec
     valid_spec = True
     try:
@@ -92,7 +95,9 @@ def _validate(checkpoint):
         valid_spec = False
     if not valid_spec:
         _reject()
-    if (snapshot.start_authorized is not False or type(snapshot.state) is not str
+    if (any(getattr(snapshot, name) is not False for name in (
+            "start_authorized", "activate_authorized", "get_authorized", "pdf_authorized"))
+            or type(snapshot.state) is not str
             or type(snapshot.version) is not int or snapshot.version < 0
             or not _time(snapshot.expires_at) or snapshot.expires_at <= 0
             or not _time(snapshot.last_event_at)

@@ -1,6 +1,6 @@
 # M2-02 單筆實驗 ledger 純資料契約
 
-日期：2026-11-23。狀態：純記憶體模型已實作、測試，Architect／Security Reviewer 獨立複驗均通過。此切片沒有持久化、Docker、時鐘、程序、監督 ACK 或啟動授權。
+日期：2026-11-23；2026-11-26 新增 activation 純資料投影。兩者皆僅限記憶體模擬；沒有持久化、Docker、時鐘、程序、監督 ACK 或啟動授權。
 
 ## 目的與假設
 
@@ -25,6 +25,8 @@ python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p 'test_cleanup*
 
 `LedgerSnapshot` 為 frozen dataclass，欄位：spec、state、version、expires_at、last_event_at、container_id、reason_code；start_authorized 為 init=False 且永遠 False。reason_code 只能由實作固定字串產生，不保留 observation／例外／環境原文。
 
+2026-11-26 擴充的可選 `activation` 見下節；沒有設定時維持原 API 與期限判斷。`activate_authorized`、`get_authorized`、`pdf_authorized` 同樣固定為 False。
+
 ```python
 ledger = ExperimentLedger(spec, now=1, expires_at=10)
 ledger.begin_create(expected_version=0, now=2)  # 只登記模型中的未決狀態
@@ -34,6 +36,14 @@ assert ledger.snapshot().start_authorized is False
 ```
 
 方法為 `snapshot()`、`begin_create(*, expected_version, now)`、`record_create_reply(container_id, *, expected_version, now)`、`match_observation(observation, *, expected_version, now)`、`mark_result_unknown(*, expected_version, now)`，均只處理本機資料，後四者回傳目前 LedgerSnapshot。
+
+## 合成 activation 投影（2026-11-26）
+
+建構時可提供 frozen `ActivationContext`，包含合成 intent、租戶、工作、租約 token、generation、binding、permit、階段、五個授權世代、租約及許可期限與 challenge；這些只供相等性測試，不能證明真實授權。建立後不得改綁或延長期限，有效期限取實驗、租約與許可截止的最小值。
+
+啟用此投影時，須在 `intent` 先 `bind_activation`，再沿原建立／規格比對流程，依序 `record_ready`、`record_revalidation`、`consume_activation`。重驗的 deny／unknown 進入 blocked，`cancel_activation` 進入 cancelled；兩者均不接受晚到事件。所有方法依版本、狀態／phase、時間、輸入順序檢查；合法事件恰逢截止轉保守終態。未設定 activation 的舊 ledger 對新 API 固定拒絕，舊 API 保留原期限語意。
+
+舊 checkpoint 格式不能保存 activation 投影，編碼時明確拒絕；它也會拒絕被竄改的四個操作授權旗標。此切片沒有可信 READY、真實 activation gate、跨程序原子性、晚到程序回收或重啟恢復，不解除正式啟動窗口的 P1 阻擋。
 
 ## 狀態與順序
 

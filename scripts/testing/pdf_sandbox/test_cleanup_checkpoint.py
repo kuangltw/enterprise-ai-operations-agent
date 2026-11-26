@@ -27,6 +27,27 @@ class CheckpointTest(unittest.TestCase):
             decode_checkpoint(data)
         self.assertNotIn("synthetic-secret", str(caught.exception))
 
+    def test_activation_state_cannot_be_silently_dropped_by_legacy_checkpoint(self):
+        from cleanup_experiment_ledger import ActivationContext, ExperimentLedger
+
+        context = ActivationContext(
+            intent_id="a" * 32, tenant_id="1" * 32, job_id="2" * 32,
+            lease_token="3" * 32, generation="4" * 32, binding_id="5" * 32,
+            permit_id="6" * 32, stage="parse", auth_epochs=(1, 2, 3, 4, 5),
+            lease_deadline=9, permit_deadline=8, challenge_id="7" * 32,
+        )
+        ledger = ExperimentLedger(self.spec, now=1, expires_at=10, expected_activation=context)
+        with self.assertRaises(CheckpointError):
+            encode_checkpoint(ledger.snapshot(), self.clock)
+
+    def test_rejects_tampered_operation_authorization_flags(self):
+        for name in ("start_authorized", "activate_authorized", "get_authorized", "pdf_authorized"):
+            with self.subTest(name=name):
+                snapshot = self.snapshot()
+                object.__setattr__(snapshot, name, True)
+                with self.assertRaises(CheckpointError):
+                    encode_checkpoint(snapshot, self.clock)
+
     def test_all_states_roundtrip_and_conservative_restart(self):
         cases = (
             (self.snapshot(), "intent_blocked", "intent_requires_store_proof"),
