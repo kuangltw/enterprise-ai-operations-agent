@@ -25,6 +25,16 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-27 清理修正提交後的真實容器與隔離回歸驗證
+
+- 範圍：只執行既有測試，不修改程式、Migration 或測試；對象為已提交的 `21da1b3`（額度政策與進度文件）與 `38d7b0b`（Watchdog 清理期限、overflow 回收、續期許可傳遞）。未命中新的強制升級條件，加分 0；本環境（Antigravity CLI）無法核對 `gpt-6.1-sol / high` 執行事件，`38d7b0b` 的最終差異雙角色複驗仍以先前限定 PASS 為限，不視為整體放行。
+- 本環境無法讀取官方五小時額度，依 `AGENTS.md` 本輪最多兩項小任務後停止，等待人工確認。
+- 單元測試（WSL）：Launcher／Broker／Worker 三模組 **48 tests OK（skipped=2，SQLAlchemy 容器內測）**。
+- 真實容器隔離 E2E（本機 Docker 29.9.3，非沙箱）：`python3 -B scripts/testing/run_index_e2e_isolated.py` 經 `alembic upgrade head` 至 `0015_index_auth_consume` 後 **3 passed**（成功寫回與日誌脫敏、負向 PDF／跨租戶拒絕、在途撤權與硬截止強殺真實容器）。這是先前清理切片「尚未進行真實容器 E2E」的回歸證據，但仍未覆蓋 daemon 查詢／移除失敗、啟動中逾期或晚到 create 等故障注入窗口。
+- 隔離授權回歸：`--consume` **38 passed, 6 deselected** + **1 passed, 43 deselected**（排除未提交的 `fenced_cancel`）；預設 grant **44 passed, 1 deselected** + **1 passed, 44 deselected**；`--epoch` **26 passed**；`run_key_registry.py` **51 passed**（9 + 9 + 10 + 1 + 22）。
+- 未執行：`--fenced`（依賴固定拒絕的 `0016` 草稿，不得移除阻擋）、M1 Playwright 瀏覽器 E2E、Gemini Worker 隔離驗證。執行後按名稱檢查，本次 E2E 映像與容器無殘留；另見先前遺留的 `codex-m2-pdf-parser-test:latest` 映像，非本次產生，未刪除。
+- 啟動窗口 P1、`0016` 租約取消、Worker 與 Cleaner DELETE 仍未放行；未 Push。
+
 ## 2026-11-27 M2-02 合成 gate 複審修正（進行中）
 
 - 五小時額度初查剩餘 100%。先修復上輪合成 gate 審查的 READY 目標窗口可達性、HTTP handler 回收與 SCM_RIGHTS 檔案描述符處理；命中隔離安全／並行／復原強制升級，Migration／約束 0、跨至少三模組 0、重現／規格證據已知 0，合計 0 分。沿用 2026-11-26 已核對 Sol High Architect／Security Reviewer 執行事件的前置審查；修正後必須重跑並由兩角色獨立複驗。
