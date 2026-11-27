@@ -2,6 +2,18 @@
 
 此目錄只供單次合成資料實驗，**不是正式 Parser 服務，也不得接入 Worker**。目前以 WSL Ubuntu 的 `/usr`、`/lib`、`/lib64` 唯讀掛載形成實驗環境；這些宿主目錄並非固定、經驗證且不可變的 root filesystem。正式部署的檔案、權限與程序隔離仍未驗證。
 
+## 合成 HTTP 啟用閘門（2026-11-27）
+
+`synthetic_http_gate_child.py` 與 `test_synthetic_http_gate.py` 僅在 Linux／WSL 以合成身分、私有 `SOCK_SEQPACKET` 與受控 loopback HTTP 服務測試一次性閘門。child 的固定 READY 只證明到達測試窗口，**不是**身分認證或正式啟動授權。測試分別查核連線、接收位元組、固定 GET、直接子程序回收和測試服務停止；不接 MinIO SDK、Docker 或正式 Worker。
+
+在專案根目錄執行：
+
+```bash
+python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p test_synthetic_http_gate.py -q
+```
+
+主代理與測試角色於 WSL 各執行 **10 tests OK**；架構及安全角色限定複驗通過。合法 activation 已排入後 sender EOF 不代表撤銷；尚未驗證真正父程序死亡、`Popen()` 有界性、獨立 supervisor、晚到 Docker create、MinIO SDK 或正式資料隔離。不可依此解除啟動窗口 P1。
+
 ## 執行方式
 
 在 WSL Linux 環境，使用 Bubblewrap、libseccomp、x86-64 Python 3，先取得官方 `pypdf-7.1.0-py3-none-any.whl` 至臨時目錄並核對：
