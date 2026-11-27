@@ -1,5 +1,15 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-27 M2-02 啟動監督前置查核
+
+- 本輪初評：範圍為啟動監督、持久 intent 與資料釋出閘門；命中安全架構、並行與復原強制升級，跨模組 +2、規格尚待細化 +2，共 4 分。先進行 Architect 與 Security Reviewer 唯讀前置設計，實作及最終差異仍須依規範核對角色實際模型與推理強度後完成獨立複驗。
+- 前置建議：先處理 Linux 私有儲存的單寫入者、原子狀態及保守重啟分類，再分別實作存續 supervisor、惰性下載與 Parser 資料閘門。啟用後 supervisor 中斷時，Parser 容器尚缺經驗證的自主停止期限；持久化防回滾、可信 bootstrap、儲存路徑、時鐘域及秘密交付仍須在實作前確立。現有記憶體 ledger、checkpoint codec 與合成 gate 均不能作為已完成的持久監督證據。
+- 已從 Codex rollout 的 `turn_context` 核對 Architect（`01a21d77-dcda-7812-af86-274a2e05cbd8`）與 Security Reviewer（`01a21d77-eb7d-7fb0-8f73-f21218919fee`）的前置設計及複驗使用 `gpt-6.1-sol / high`。
+- 完成合成一次性 checkpoint 儲存切片，實作位於 `scripts/testing/pdf_sandbox/cleanup_checkpoint_store.py`。已開啟的可信 Linux 私有目錄用獨立檔案描述取得排他鎖，以固定名稱獨占建立 pending，再依序同步檔案、改名、同步目錄。殘留 pending 阻擋寫入及讀取，有效紀錄也只產生不含操作授權的重啟觀察。目錄同步失敗後仍可讀到紀錄時，僅表示觀察當下可讀。差異複評仍命中安全架構、並行與復原強制升級，範圍限合成儲存及測試。
+- 在 WSL Ubuntu 原生 `/tmp` 執行 `PYTHONPATH=scripts/testing/pdf_sandbox python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p 'test_cleanup_checkpoint*.py' -q`，共 26 項通過。案例含同程序／跨程序鎖、短寫／短讀、同步與改名失敗、殘留、非一般檔案、過寬權限、硬連結與有界解碼。
+- Architect 與 Security Reviewer 均同意限定保存合成一次性儲存切片。兩者以唯讀方式複驗，Linux 測試由主代理執行。
+- 下一切片仍須建立可信目錄初始化、部署儲存與防回滾策略，以及可跨 Broker 中斷的 supervisor。一次性紀錄未提供跨版本 CAS、正式路徑／ACL 查核或舊狀態防回滾。尚未接入 MinIO 或 Parser，未重跑容器整合測試。P1 與合併限制仍維持。
+
 > 狀態以實際測試與 Commit 為準，禁止未經驗證直接標示完成。
 
 | 階段 | 狀態 | 證據 |
