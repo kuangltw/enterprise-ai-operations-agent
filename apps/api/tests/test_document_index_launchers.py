@@ -12,11 +12,13 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import time
+import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 from src.document_index_broker import (
+    StageStartupExpired,
     BrokerLease,
     StagePermit,
     WorkerAuthorizationError,
@@ -397,12 +399,37 @@ class MinioFetchHandleTests(unittest.TestCase):
 
 
 class DockerParserHandleTests(unittest.TestCase):
+    def test_preflight_cannot_start_parser_on_or_after_deadline(self) -> None:
+        for sample in (10.0, 11.0, float("nan"), 8.0, True):
+            with self.subTest(sample=sample):
+                observed = iter((9.0, sample))
+                run_fn, calls = self._ok_run_fn()
+                with self.assertRaises(StageStartupExpired):
+                    DockerParserHandle(
+                        b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=10.0,
+                        clock=observed.__next__, docker_context="default", run_fn=run_fn,
+                        popen_fn=lambda *args, **kwargs: self.fail("已失效的時鐘不得啟動"),
+                    )
+                self.assertEqual(len(calls), 1)
+
+    def test_expiry_after_owner_file_sync_leaves_no_local_identity(self) -> None:
+        observed = iter((8.0, 9.0, 10.0))
+        run_fn, _ = self._ok_run_fn()
+        with tempfile.TemporaryDirectory() as root, patch.object(tempfile, "tempdir", root):
+            with self.assertRaises(StageStartupExpired):
+                DockerParserHandle(
+                    b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=10.0,
+                    clock=observed.__next__, docker_context="default", run_fn=run_fn,
+                    popen_fn=lambda *args, **kwargs: self.fail("已逾期不得啟動"),
+                )
+            self.assertEqual(list(Path(root).iterdir()), [])
+
     IMAGE = "pdf-parser@sha256:" + ("b" * 64)
 
     def test_existing_overflow_is_reaped_before_waiting_for_blocked_cli(self) -> None:
         run_fn, _ = self._ok_run_fn()
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True), run_fn=run_fn,
         )
         now = [100.0]
@@ -427,7 +454,7 @@ class DockerParserHandleTests(unittest.TestCase):
     def test_overflow_during_wait_is_reaped_at_next_wait_entry(self) -> None:
         run_fn, _ = self._ok_run_fn()
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True), run_fn=run_fn,
         )
         now = [100.0]
@@ -459,7 +486,7 @@ class DockerParserHandleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -487,7 +514,7 @@ class DockerParserHandleTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
                 handle = DockerParserHandle(
-                    b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+                    b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
                     popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
                     run_fn=run_fn,
                 )
@@ -515,7 +542,7 @@ class DockerParserHandleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -536,7 +563,7 @@ class DockerParserHandleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -568,7 +595,7 @@ class DockerParserHandleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True),
             run_fn=run_fn,
         )
@@ -597,7 +624,7 @@ class DockerParserHandleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -618,7 +645,7 @@ class DockerParserHandleTests(unittest.TestCase):
     def test_wait_with_exhausted_budget_does_not_start_daemon_queries(self) -> None:
         run_fn, calls = self._ok_run_fn()
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -635,7 +662,7 @@ class DockerParserHandleTests(unittest.TestCase):
     def test_wait_with_exhausted_budget_does_not_reap_overflow(self) -> None:
         run_fn, calls = self._ok_run_fn()
         handle = DockerParserHandle(
-            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=time.monotonic() + 60, docker_context="default",
             popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
             run_fn=run_fn,
         )
@@ -711,7 +738,7 @@ class DockerParserHandleTests(unittest.TestCase):
             launcher = create_docker_parser_launcher(
                 self.IMAGE, docker_context="default", popen_fn=_popen, run_fn=run_fn
             )
-            handle = launcher(large_pdf, 129.5)
+            handle = launcher(large_pdf, time.monotonic() + 60)
             rc = handle.wait(2.0)
             self.assertEqual(rc, 0)
             self.assertEqual(handle.read_result(), b'{"parser_version":"pypdf-7.1.0","pages":["p1"]}')
@@ -745,6 +772,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=_popen,
             run_fn=run_fn,
@@ -763,6 +791,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, stdout_bytes=b"{}", stderr_bytes=huge_stderr, returncode=0),
             run_fn=run_fn,
@@ -776,6 +805,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle_leaked = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, stdout_bytes=b"z" * (MAX_PARSER_STDOUT_BYTES + 64), returncode=0),
             run_fn=run_fn_leaked,
@@ -792,6 +822,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=cid),
             run_fn=run_fn,
@@ -806,6 +837,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle_fb = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=None),
             run_fn=run_fn_fallback,
@@ -819,6 +851,7 @@ class DockerParserHandleTests(unittest.TestCase):
         handle2 = DockerParserHandle(
             b"%PDF-1.4\nok",
             image=self.IMAGE,
+            hard_deadline=time.monotonic() + 60,
             docker_context="default",
             popen_fn=lambda cmd, **kw: _FakePipePopen(cmd, never_exit=True, cidfile_value=None),
             run_fn=run_fn_leaked,

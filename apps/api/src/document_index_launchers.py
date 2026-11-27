@@ -29,7 +29,7 @@ import time
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
-from src.document_index_broker import BrokerLease, StagePermit, validate_broker_lease
+from src.document_index_broker import BrokerLease, StagePermit, StageStartupExpired, validate_broker_lease
 from src.document_index_worker import MAX_PDF_BYTES, StorageConfig
 
 MAX_PARSER_STDOUT_BYTES = 12_000_000
@@ -334,9 +334,11 @@ class DockerParserHandle:
         pdf_bytes: bytes,
         *,
         image: str,
+        hard_deadline: float,
         docker_context: str | None = None,
         popen_fn: Callable[..., Any] = subprocess.Popen,
         run_fn: Callable[..., Any] = subprocess.run,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
             not isinstance(pdf_bytes, bytes)
@@ -344,9 +346,34 @@ class DockerParserHandle:
             or not pdf_bytes.startswith(b"%PDF-")
         ):
             raise ValueError("invalid PDF bytes for parser container")
+
+        if (
+            isinstance(hard_deadline, bool)
+            or not isinstance(hard_deadline, (int, float))
+            or not math.isfinite(hard_deadline)
+        ):
+            raise ValueError("invalid parser startup deadline")
+        last_now = -math.inf
+
+        def reject_expired_start() -> None:
+            nonlocal last_now
+            try:
+                now = clock()
+                if (
+                    type(now) in (int, float) and math.isfinite(now)
+                    and last_now <= now < hard_deadline
+                ):
+                    last_now = now
+                    return
+            except Exception:
+                pass
+            raise StageStartupExpired("parser startup deadline exceeded")
+
+        reject_expired_start()
         validated_image = validate_immutable_parser_image(image)
         ctx = docker_context if docker_context is not None else _default_docker_context()
         verify_local_docker_engine(ctx, run_fn=run_fn)
+        reject_expired_start()
 
         self._docker_context = ctx
         self._run_fn = run_fn
@@ -417,6 +444,13 @@ class DockerParserHandle:
         self._reap_succeeded = False
         self._pdf_ref: bytes | None = pdf_bytes
 
+        # 查核與身分檔同步都可能耗時。在還沒有送出建立請求時可安全拒絕。
+        try:
+            reject_expired_start()
+        except StageStartupExpired:
+            self._pdf_ref = None
+            self._tmp_dir.cleanup()
+            raise
         try:
             self._proc = popen_fn(
                 self._cmd,
@@ -749,19 +783,22 @@ def create_docker_parser_launcher(
     docker_context: str | None = None,
     popen_fn: Callable[..., Any] = subprocess.Popen,
     run_fn: Callable[..., Any] = subprocess.run,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Callable[[bytes, float], DockerParserHandle]:
-    """建立對接 `execute_supervised_index_job` 的無網路 Parser 容器啟動器。"""
+    """建立無網路 Parser 啟動器。clock 須與 Broker 的單調時鐘位於同一時鐘域。"""
     validated_image = validate_immutable_parser_image(image)
     ctx = docker_context if docker_context is not None else _default_docker_context()
     verify_local_docker_engine(ctx, run_fn=run_fn)
 
-    def _launch(pdf_bytes: bytes, _hard_deadline: float) -> DockerParserHandle:
+    def _launch(pdf_bytes: bytes, hard_deadline: float) -> DockerParserHandle:
         return DockerParserHandle(
             pdf_bytes,
             image=validated_image,
             docker_context=ctx,
             popen_fn=popen_fn,
             run_fn=run_fn,
+            hard_deadline=hard_deadline,
+            clock=clock,
         )
 
     return _launch

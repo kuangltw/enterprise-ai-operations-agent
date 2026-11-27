@@ -1,5 +1,16 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-27 M2-02 真實容器啟動截止驗收
+
+- 限定修正已通過。Broker 與 Parser 啟動器共用單調時鐘域；Parser 在入口、Docker 查核返回後與送出建立請求前核對原期限。確認尚未建立程序時，以完整租約嘗試取消。初評與差異複評均命中安全架構、並行與復原強制升級，跨 Broker／Launcher／驗收測試 +2。Architect 與 Security Reviewer 對此切片限定複驗通過。
+- 同一故障注入改驗零 Docker 啟動、零 PDF、租約工作為 `failed/watchdog_timeout`、零區塊及無 Parser 殘留。WSL 隔離 E2E **4 passed**，Windows Broker／Launcher／Worker 單元 **50 passed**。Windows 誤以 wildcard 收集 PostgreSQL 模組時缺少 pytest，以指定三個 unittest 模組重跑通過。
+- 本切片只封住 Docker 查核成功返回但期限已過的窗口；尚未處理 Popen 阻塞、晚到建立、MinIO 啟動資料閘門、獨立監督者存續及 daemon 失聯。整體 P1 與合併限制維持。既有四個未追蹤檔已移至 Git 忽略的 `test-results/local-m2-02-20261127/`，保留原相對路徑與 SHA-256 清單。
+
+- P1 影響 Parser 啟動至 Watchdog 接手的期間。退出條件為實際啟動查核跨過截止時，容器未收到 PDF、資料庫未寫入區塊，且隔離資源清理可確認。本輪僅用一次性 PostgreSQL、MinIO、無網路 Parser 與合成 PDF。依工作規範先由 Architect 與 Security Reviewer 唯讀確認故障注入範圍，未修改執行流程。
+- WSL 執行 `python3 -B scripts/testing/run_index_e2e_isolated.py`。首輪新案例受共用測試帳號已停權影響，未抵達目標窗口。調整案例順序，在全新隔離環境重跑，結果 **3 passed、1 failed**，exit 1。
+- 注入只延後真實 Docker context 查核的回覆至硬截止後，測試在 Launcher 返回前有界等待真實 Parser 回覆。容器輸出命中合成 PDF 標記，證明在此排程下截止後仍可讀入 PDF。Broker 隨後拋出 TimeoutError，該文件版本寫入 0 個區塊，既有隔離環境的 Parser 殘留查核通過。
+- 本輪重現結果只涵蓋 Parser 啟動查核跨截止。尚未驗證啟動中的 MinIO 存取、晚到 create 與 daemon 查詢／移除失敗。P1 未修復，驗收未通過，維持禁止合併。保留未提交的回歸測試供後續修正以同一窗口重驗。
+
 ## 2026-11-27 M2-02 啟動監督前置查核
 
 - 第二切片採用合成 PostgreSQL intent fence 作為單一狀態權威的原型。初評與差異複評皆命中交易、鎖定、並行及復原強制升級，測試 fixture 新增資料約束 +2，未修改正式 Migration 或公開契約。架構及資安前置設計與差異複驗均核對為 `gpt-6.1-sol / high`。

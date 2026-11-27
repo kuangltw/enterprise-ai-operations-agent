@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import time
 from uuid import UUID, uuid4
 
 from minio import Minio
@@ -501,6 +502,80 @@ def test_e2e_negative_pdfs_and_cross_tenant_minio_rejection(e2e_env) -> None:
         assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
 
 
+def test_e2e_parser_releases_no_pdf_if_startup_preflight_crosses_deadline(e2e_env) -> None:
+    """只使用合成 PDF，驗證實際容器未在等待啟動期間的截止後讀到內容。"""
+    marker = "synthetic-startup-deadline"
+    pdf = _make_pdf([marker])
+    job, version, _ = _upload_and_accept_pdf(e2e_env, pdf)
+    deadline = None
+    injected = False
+    parser_received_pdf = False
+    started = 0
+
+    def delayed_inspect(args, **kwargs):
+        nonlocal injected
+        result = subprocess.run(args, **kwargs)
+        if deadline is not None and args[3:5] == ["context", "inspect"]:
+            delay = max(0.0, deadline + 0.05 - time.monotonic())
+            assert delay <= 4.0, "測試只容許有界的啟動延遲"
+            time.sleep(delay)
+            assert time.monotonic() >= deadline
+            injected = True
+        return result
+
+    def track_start(args, **kwargs):
+        nonlocal started
+        started += 1
+        return subprocess.Popen(args, **kwargs)
+
+    base_parser = create_docker_parser_launcher(
+        e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"],
+        run_fn=delayed_inspect, popen_fn=track_start,
+    )
+
+    def launch(pdf_bytes, hard_deadline):
+        nonlocal deadline, parser_received_pdf
+        deadline = hard_deadline
+        handle = base_parser(pdf_bytes, hard_deadline)
+        try:
+            # 讓 Parser 在 launcher 返回前完成，以免 Watchdog 搶先清理而掩蓋釋出。
+            assert handle.wait(5.0) == 0, "逾期後啟動的合成 Parser 未完成"
+            parser_received_pdf = marker.encode("ascii") in handle.read_result()
+            return handle
+        except BaseException:
+            try:
+                assert handle.kill_and_reap(5.0), "合成 Parser 清理未確認"
+            finally:
+                handle.discard()
+            raise
+
+    with Session(e2e_env["b_engine"]) as broker, Session(e2e_env["w_engine"]) as writer:
+        with pytest.raises(TimeoutError):
+            execute_supervised_index_job(
+                broker_db_factory=lambda: SqlBrokerDatabase(broker),
+                writer_db_factory=lambda: SqlWriterDatabase(writer),
+                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                expected_tenant_id=e2e_env["tenant_a"],
+                job_id=job,
+                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                parse_launcher=launch,
+                permit_ttl_seconds=3,
+            )
+    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+    with e2e_env["admin"].begin() as db:
+        assert tuple(db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": job},
+        ).one()) == ("failed", "watchdog_timeout")
+        assert db.scalar(
+            text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
+            {"v": version},
+        ) == 0
+    assert injected, "未打到 Parser 建構期間的啟動檢查"
+    assert not parser_received_pdf, "截止後啟動的真實容器已解析合成 PDF"
+    assert started == 0, "啟動查核逾期後仍送出 Docker 建立請求"
+
+
 def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_env) -> None:
     """驗證在途 DB 撤權與 Watchdog 本地硬截止皆能強殺真實已啟動的無網路容器且零孤兒殘留。"""
     import time as _time
@@ -521,11 +596,17 @@ def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_e
     # 1. Watchdog 本地硬截止：提供充足 TTL 讓容器確實啟動並寫出 cidfile 後再推進時鐘觸發強殺
     job_timeout, ver_timeout, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
     mono_state = {"now": 100.0}
+    def clock():
+        return mono_state["now"]
+
+    timeout_parser = create_docker_parser_launcher(
+        e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"], clock=clock,
+    )
     timeout_trace: dict[str, object] = {"launched": 0, "cid": None, "kill_calls": []}
 
     def _timeout_parse_launcher(pdf_bytes: bytes, hard_deadline: float):
         timeout_trace["launched"] = int(timeout_trace["launched"]) + 1
-        handle = base_parser(pdf_bytes, hard_deadline)
+        handle = timeout_parser(pdf_bytes, hard_deadline)
         orig_wait = handle.wait
         orig_kill = handle.kill_and_reap
 
@@ -558,7 +639,7 @@ def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_e
                 permit_ttl_seconds=10,
                 safety_margin=0.5,
                 verify_interval=20.0,
-                clock=lambda: mono_state["now"],
+                clock=clock,
             )
     assert timeout_trace["launched"] == 1
     assert isinstance(timeout_trace["cid"], str) and len(timeout_trace["cid"]) == 64

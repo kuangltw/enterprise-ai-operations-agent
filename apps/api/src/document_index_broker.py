@@ -38,6 +38,10 @@ class WorkerCommitUnknownError(WorkerDatabaseError):
     """資料庫交易失敗或提交結果不明；須以無原文對帳確認，禁止重試 finish。"""
 
 
+class StageStartupExpired(TimeoutError):
+    """啟動器在建立子程序之前確認階段已逾期。"""
+
+
 class WorkerStageProcessError(RuntimeError):
     """受監督階段子程序／容器非零退出或執行失敗（不含未脫敏原文）。"""
 
@@ -650,7 +654,12 @@ def run_with_stage_watchdog(
         _best_effort_cancel(broker_db, lease, "watchdog_timeout")
         raise TimeoutError("stage permit deadline exceeded")
 
-    handle = launcher(hard_deadline)
+    try:
+        handle = launcher(hard_deadline)
+    except StageStartupExpired:
+        # 確認尚未建立子程序後，嘗試取消對應租約。
+        _best_effort_cancel(broker_db, lease, "watchdog_timeout")
+        raise
     next_verify = clock() + v_interval
     reap_attempted = False
     reap_ok = False
