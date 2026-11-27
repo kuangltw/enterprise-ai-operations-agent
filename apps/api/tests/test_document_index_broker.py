@@ -225,6 +225,137 @@ class BrokerAndWatchdogTests(unittest.TestCase):
             "expires_at": datetime(2026, 11, 23, 12, 2, 0, tzinfo=timezone.utc),
         }
 
+    def test_renewed_parse_permit_allows_finish_after_initial_deadline(self):
+        clock = _FakeClock(100.0)
+        db = _FakeBrokerDB(claim_row=self.claim_row)
+        lease = claim_broker_lease(db, self.tenant, self.job_id, clock=clock)
+        fetch_permit = issue_stage_permit(db, lease, "fetch", ttl_seconds=30, clock=clock)
+        permit = issue_stage_permit(db, lease, "parse", ttl_seconds=30, prev_permit=fetch_permit, clock=clock)
+        handle = _FakeHandle(exit_after=34, result=b"parsed", clock=clock, step_per_wait=1.0)
+        result = run_with_stage_watchdog(db, lease, permit, lambda _: handle, verify_interval=5.0, clock=clock)
+        self.assertGreater(clock(), permit.deadline_mono)
+        self.assertGreater(db.renew_calls, 0)
+        self.assertGreater(result.permit.deadline_mono, permit.deadline_mono)
+        self.assertLessEqual(result.permit.deadline_mono, lease.lease_deadline_mono)
+        writer = _FakeWriterDB()
+        chunks = [{"page_start": 1, "page_end": 1, "content": "合成內容", "parser_version": "p", "chunker_version": "c"}]
+        commit_chunks_with_reconcile(writer, lease, result.permit, chunks,
+                                     reconcile_db_factory=lambda: _FakeWriterDB(), clock=clock)
+        self.assertEqual(writer.finish_calls, 1)
+        clock.now = lease.lease_deadline_mono
+        expired_writer = _FakeWriterDB()
+        with self.assertRaises(TimeoutError):
+            commit_chunks_with_reconcile(expired_writer, lease, result.permit, chunks,
+                                         reconcile_db_factory=lambda: _FakeWriterDB(), clock=clock)
+        self.assertEqual(expired_writer.finish_calls, 0)
+
+    def test_stage_result_references_are_cleared_on_failure(self):
+        now = datetime(2026, 11, 23, 12, 0, 0, tzinfo=timezone.utc)
+        for mode in ("revoked", "bad_parse"):
+            clock = _FakeClock(100.0)
+            behavior = ([{"permit_id": uuid4(), "stage": "fetch", "issued_at": now,
+                          "expires_at": now + timedelta(seconds=20)},
+                         _FakeSqlError("revoked", sqlstate="42501")] if mode == "revoked" else None)
+            broker = _FakeBrokerDB(claim_row=self.claim_row, issue_behavior=behavior)
+            try:
+                execute_supervised_index_job(
+                    broker_db_factory=lambda: broker, writer_db_factory=_FakeWriterDB,
+                    reconcile_db_factory=_FakeWriterDB, expected_tenant_id=self.tenant,
+                    job_id=self.job_id, clock=clock,
+                    fetch_launcher=lambda *_: _FakeHandle(result=self.pdf, clock=clock),
+                    parse_launcher=lambda *_: _FakeHandle(
+                        result=json.dumps({"parser_version": "p", "pages": ["bad\u0000text"]}).encode(), clock=clock),
+                )
+                self.fail("synthetic failure expected")
+            except (WorkerAuthorizationError, WorkerInvalidPayloadError) as exc:
+                tb = exc.__traceback__
+                while tb and tb.tb_frame.f_code.co_name != "execute_supervised_index_job":
+                    tb = tb.tb_next
+                self.assertIsNotNone(tb)
+                values = tb.tb_frame.f_locals
+                self.assertIsNone(values.get("fetch_result"))
+                self.assertIsNone(values.get("parse_result"))
+
+    def test_watchdog_reaps_even_if_wait_reports_unknown_cleanup(self):
+        clock = _FakeClock(100.0)
+        db = _FakeBrokerDB(claim_row=self.claim_row)
+        lease = claim_broker_lease(db, self.tenant, self.job_id, clock=clock)
+        permit = issue_stage_permit(db, lease, "fetch", ttl_seconds=10, clock=clock)
+
+        class FailedCleanupHandle(_FakeHandle):
+            def wait(self, timeout):
+                raise RuntimeError("parser cleanup unconfirmed")
+
+            def poll(self):
+                raise AssertionError("poll cannot establish daemon cleanup")
+
+        for reap_succeeds in (True, False):
+            handle = FailedCleanupHandle(reap_succeeds=reap_succeeds)
+            with self.subTest(reap_succeeds=reap_succeeds):
+                with self.assertRaisesRegex(RuntimeError, "cleanup unconfirmed"):
+                    run_with_stage_watchdog(db, lease, permit, lambda _: handle, clock=clock)
+                self.assertTrue(handle.killed)
+                self.assertTrue(handle.discarded)
+
+    def test_watchdog_reports_unknown_when_reap_or_discard_raises(self):
+        clock = _FakeClock(100.0)
+        db = _FakeBrokerDB(claim_row=self.claim_row)
+        lease = claim_broker_lease(db, self.tenant, self.job_id, clock=clock)
+        permit = issue_stage_permit(db, lease, "fetch", ttl_seconds=10, clock=clock)
+
+        class BrokenCleanupHandle(_FakeHandle):
+            def __init__(self, broken):
+                super().__init__()
+                self.broken = broken
+
+            def wait(self, timeout):
+                raise ValueError("synthetic stage error")
+
+            def kill_and_reap(self, timeout):
+                self.killed = True
+                if self.broken == "reap":
+                    raise OSError("synthetic reap error")
+                return True
+
+            def discard(self):
+                self.discarded = True
+                if self.broken == "discard":
+                    raise OSError("synthetic discard error")
+
+        for broken in ("reap", "discard"):
+            handle = BrokenCleanupHandle(broken)
+            with self.subTest(broken=broken):
+                with self.assertRaisesRegex(RuntimeError, "supervised stage cleanup unconfirmed"):
+                    run_with_stage_watchdog(db, lease, permit, lambda _: handle, clock=clock)
+                self.assertTrue(handle.killed)
+                self.assertTrue(handle.discarded)
+
+    def test_watchdog_does_not_retry_reap_after_cleanup_failure(self):
+        clock = _FakeClock(100.0)
+        db = _FakeBrokerDB(claim_row=self.claim_row)
+        lease = claim_broker_lease(db, self.tenant, self.job_id, clock=clock)
+        permit = issue_stage_permit(db, lease, "fetch", ttl_seconds=10, clock=clock)
+
+        class UnreapableHandle(_FakeHandle):
+            def __init__(self):
+                super().__init__()
+                self.reap_calls = []
+
+            def wait(self, timeout):
+                clock.advance(30.0)
+                return None
+
+            def kill_and_reap(self, timeout):
+                self.reap_calls.append(timeout)
+                clock.advance(timeout)
+                return False
+
+        handle = UnreapableHandle()
+        with self.assertRaises(RuntimeError):
+            run_with_stage_watchdog(db, lease, permit, lambda _: handle, clock=clock, reap_timeout=1.0)
+        self.assertEqual(handle.reap_calls, [1.0])
+        self.assertTrue(handle.discarded)
+
     def test_interface_segregation_and_engine_drift_rejected(self):
         class Bind:
             hide_parameters = True
@@ -310,7 +441,7 @@ class BrokerAndWatchdogTests(unittest.TestCase):
             out = run_with_stage_watchdog(
                 db, lease, permit, lambda _: h_ok, verify_interval=1.0, renew_ttl_seconds=10, clock=clock
             )
-        self.assertEqual(out, b"pdf-data")
+        self.assertEqual(out.output, b"pdf-data")
         self.assertEqual(db.renew_calls, 1)
         self.assertTrue(h_ok.discarded)
 

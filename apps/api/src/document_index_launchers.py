@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import math
 import multiprocessing
 import os
@@ -353,7 +354,8 @@ class DockerParserHandle:
         if _CONTAINER_NAME_RE.fullmatch(self._container_name) is None:
             raise ValueError("invalid container name")
 
-        self._tmp_dir = tempfile.TemporaryDirectory(prefix="pdf-parser-cid-")
+        # 清理狀態未知時保留識別資訊，不能交由 GC 自動刪除。
+        self._tmp_dir = tempfile.TemporaryDirectory(prefix="pdf-parser-cid-", delete=False)
         try:
             os.chmod(self._tmp_dir.name, 0o700)
         except OSError:
@@ -362,6 +364,18 @@ class DockerParserHandle:
         if self._cid_path.exists():
             self._tmp_dir.cleanup()
             raise RuntimeError("cidfile path unexpectedly exists")
+
+        # 即使 Docker 尚未寫入 cidfile，仍能辨識應查核的容器與 daemon。
+        owner_path = Path(self._tmp_dir.name) / "owner.json"
+        try:
+            fd = os.open(owner_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as owner:
+                json.dump({"schema_version": 1, "container_name": self._container_name, "docker_context": ctx}, owner)
+                owner.flush()
+                os.fsync(owner.fileno())
+        except Exception:
+            self._tmp_dir.cleanup()
+            raise RuntimeError("parser identity preparation failed") from None
 
         self._cmd = [
             "docker",
@@ -399,6 +413,8 @@ class DockerParserHandle:
         self._discarded = False
         self._cleaned_daemon = False
         self._overflow_reaped = False
+        self._reap_attempted = False
+        self._reap_succeeded = False
         self._pdf_ref: bytes | None = pdf_bytes
 
         try:
@@ -412,7 +428,7 @@ class DockerParserHandle:
             )
         except Exception:
             self._pdf_ref = None
-            self._tmp_dir.cleanup()
+            # 啟動結果不明時保留識別檔，避免失去後續查核依據。
             raise
 
         self._stdin_thread = threading.Thread(
@@ -495,7 +511,14 @@ class DockerParserHandle:
             pass
         return None
 
-    def _remaining_containers(self, cid: str | None) -> list[str]:
+    @staticmethod
+    def _remaining_budget(deadline: float, cap: float) -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("parser cleanup deadline exceeded")
+        return min(cap, remaining)
+
+    def _remaining_containers(self, cid: str | None, deadline: float) -> list[str]:
         found: list[str] = []
         filters = [f"name=^/{self._container_name}$"]
         if cid is not None:
@@ -506,7 +529,7 @@ class DockerParserHandle:
                 ["docker", "--context", self._docker_context, "ps", "-aq", "--filter", f_expr],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=self._remaining_budget(deadline, 5.0),
                 check=True,
                 env=env,
             )
@@ -516,25 +539,29 @@ class DockerParserHandle:
                     found.append(val)
         return found
 
-    def _ensure_post_exit_clean(self) -> None:
+    def _ensure_post_exit_clean(self, deadline: float) -> None:
         if self._cleaned_daemon:
             return
-        self._cleaned_daemon = True
         cid = self._read_cid()
         env = _sanitized_docker_env()
         try:
-            if self._remaining_containers(cid):
+            if self._remaining_containers(cid, deadline):
                 target = cid if cid is not None else self._container_name
-                self._run_fn(
+                result = self._run_fn(
                     ["docker", "--context", self._docker_context, "rm", "-f", target],
                     capture_output=True,
                     text=True,
-                    timeout=5,
-                    check=False,
+                    timeout=self._remaining_budget(deadline, 5.0),
+                    check=True,
                     env=env,
                 )
+                if result.returncode != 0:
+                    raise RuntimeError("parser cleanup unconfirmed")
+            if self._remaining_containers(cid, deadline):
+                raise RuntimeError("parser cleanup unconfirmed")
         except Exception:
-            pass
+            raise RuntimeError("parser cleanup unconfirmed") from None
+        self._cleaned_daemon = True
 
     @property
     def failure_reason(self) -> str | None:
@@ -546,24 +573,34 @@ class DockerParserHandle:
             return "invalid_pdf"
         return None
 
-    def _reap_overflow_or_fail_closed(self) -> None:
+    def _reap_overflow_or_fail_closed(self, deadline: float) -> bool:
         if not self._overflow_reaped:
-            if not self.kill_and_reap(2.0):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if not self.kill_and_reap(min(2.0, remaining)):
                 raise RuntimeError("parser output overflow container failed to terminate")
             self._overflow_reaped = True
+        return True
 
     def poll(self) -> int | None:
+        if not self._cleaned_daemon and not self._discarded:
+            return None
+        return self._proc.poll() if not self._discarded else 1
+
+    def _poll_until(self, deadline: float) -> int | None:
         if self._discarded:
             return 1
         if self._overflow.is_set():
-            self._reap_overflow_or_fail_closed()
-            return 1
+            return 1 if self._reap_overflow_or_fail_closed(deadline) else None
         rc = self._proc.poll()
         if rc is None:
             return None
-        if self._stdout_thread.is_alive() or self._stderr_thread.is_alive():
+        if any(th.is_alive() for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread)):
             return None
-        self._ensure_post_exit_clean()
+        if not self._cleaned_daemon and time.monotonic() >= deadline:
+            return None
+        self._ensure_post_exit_clean(deadline)
         return rc
 
     def wait(self, timeout: float) -> int | None:
@@ -572,25 +609,31 @@ class DockerParserHandle:
         if self._discarded:
             return 1
         deadline = time.monotonic() + timeout
+        # 超限後先回收；若先等待卡住的 CLI，可能每次都耗盡回收預算。
+        if self._overflow.is_set():
+            return 1 if self._reap_overflow_or_fail_closed(deadline) else None
         rc = self._proc.poll()
         if rc is None:
             try:
                 rc = self._proc.wait(timeout=max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 if self._overflow.is_set():
-                    self._reap_overflow_or_fail_closed()
-                    return 1
+                    return 1 if self._reap_overflow_or_fail_closed(deadline) else None
                 return None
         for th in (self._stdout_thread, self._stderr_thread, self._stdin_thread):
             rem = deadline - time.monotonic()
             if th.is_alive() and rem > 0:
                 th.join(timeout=rem)
-        return self.poll()
+        return self._poll_until(deadline)
 
     def kill_and_reap(self, timeout: float) -> bool:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("invalid reap timeout")
+        if self._reap_attempted:
+            return self._reap_succeeded
+        self._reap_attempted = True
         self._stop_event.set()
+        deadline = time.monotonic() + timeout
         cid = self._read_cid()
         target = cid if cid is not None else self._container_name
         env = _sanitized_docker_env()
@@ -607,7 +650,7 @@ class DockerParserHandle:
                     args,
                     capture_output=True,
                     text=True,
-                    timeout=min(timeout, 5.0),
+                    timeout=self._remaining_budget(deadline, 5.0),
                     check=False,
                     env=env,
                 )
@@ -620,64 +663,80 @@ class DockerParserHandle:
             except OSError:
                 pass
         try:
-            self._proc.wait(timeout=timeout)
+            self._proc.wait(timeout=self._remaining_budget(deadline, timeout))
         except Exception:
             docker_ok = False
 
-        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
-            if pipe is not None:
+        for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                th.join(timeout=min(remaining, 2.0))
+
+        for pipe, th in zip(
+            (self._proc.stdin, self._proc.stdout, self._proc.stderr),
+            (self._stdin_thread, self._stdout_thread, self._stderr_thread),
+        ):
+            if pipe is not None and not th.is_alive():
                 try:
                     pipe.close()
                 except OSError:
                     pass
-        for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
-            th.join(timeout=min(timeout, 2.0))
 
         try:
-            if self._remaining_containers(cid):
+            if self._remaining_containers(cid, deadline):
                 return False
         except Exception:
             return False
 
-        self._cleaned_daemon = True
-        return (
+        success = (
             docker_ok
             and self._proc.poll() is not None
+            and not self._stdin_thread.is_alive()
             and not self._stdout_thread.is_alive()
             and not self._stderr_thread.is_alive()
         )
+        self._cleaned_daemon = success
+        self._reap_succeeded = success
+        return success
 
     def read_result(self) -> bytes:
         if self._discarded:
             raise ValueError("parser handle already discarded")
         if self._overflow.is_set():
             raise ValueError("parser output limit exceeded")
-        if self._proc.poll() != 0 or self._stdout_thread.is_alive():
+        if self._proc.poll() != 0 or any(
+            th.is_alive() for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread)
+        ):
             raise ValueError("parser container did not succeed")
+        if not self._cleaned_daemon:
+            raise RuntimeError("parser cleanup unconfirmed")
         with self._buf_lock:
             return bytes(self._stdout_buf)
 
     def discard(self) -> None:
         if self._discarded:
+            if not self._cleaned_daemon:
+                raise RuntimeError("parser cleanup unconfirmed")
             return
         self._discarded = True
         self._stop_event.set()
         self._pdf_ref = None
-        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
-            if pipe is not None:
+        for pipe, th in zip(
+            (self._proc.stdin, self._proc.stdout, self._proc.stderr),
+            (self._stdin_thread, self._stdout_thread, self._stderr_thread),
+        ):
+            if pipe is not None and not th.is_alive():
                 try:
                     pipe.close()
                 except OSError:
                     pass
-        for th in (self._stdin_thread, self._stdout_thread, self._stderr_thread):
-            if th.is_alive():
-                th.join(timeout=1.0)
         with self._buf_lock:
             _zero_buffer(self._stdout_buf)
             self._stdout_buf.clear()
             _zero_buffer(self._stderr_buf)
             self._stderr_buf.clear()
-        self._ensure_post_exit_clean()
+        if not self._cleaned_daemon:
+            raise RuntimeError("parser cleanup unconfirmed")
         try:
             self._tmp_dir.cleanup()
         except OSError:

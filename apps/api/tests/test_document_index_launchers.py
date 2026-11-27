@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import gc
 import io
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -395,6 +398,257 @@ class MinioFetchHandleTests(unittest.TestCase):
 class DockerParserHandleTests(unittest.TestCase):
     IMAGE = "pdf-parser@sha256:" + ("b" * 64)
 
+    def test_existing_overflow_is_reaped_before_waiting_for_blocked_cli(self) -> None:
+        run_fn, _ = self._ok_run_fn()
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True), run_fn=run_fn,
+        )
+        now = [100.0]
+        calls = []
+
+        def blocked_wait(timeout):
+            now[0] += timeout
+            raise subprocess.TimeoutExpired("synthetic", timeout)
+
+        try:
+            handle._overflow.set()
+            with patch("src.document_index_launchers.time.monotonic", side_effect=lambda: now[0]), \
+                 patch.object(handle._proc, "poll", return_value=None), \
+                 patch.object(handle._proc, "wait", side_effect=blocked_wait), \
+                 patch.object(handle, "kill_and_reap", side_effect=lambda timeout: calls.append(timeout) or True):
+                self.assertEqual(handle.wait(1.0), 1)
+                self.assertEqual(calls, [1.0])
+                self.assertEqual(now[0], 100.0)
+        finally:
+            handle._tmp_dir.cleanup()  # 純模擬，不含 Docker 容器。
+
+    def test_overflow_during_wait_is_reaped_at_next_wait_entry(self) -> None:
+        run_fn, _ = self._ok_run_fn()
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True), run_fn=run_fn,
+        )
+        now = [100.0]
+        calls = []
+
+        def blocked_wait(timeout):
+            handle._overflow.set()
+            now[0] += timeout
+            raise subprocess.TimeoutExpired("synthetic", timeout)
+
+        try:
+            with patch("src.document_index_launchers.time.monotonic", side_effect=lambda: now[0]), \
+                 patch.object(handle._proc, "poll", return_value=None), \
+                 patch.object(handle._proc, "wait", side_effect=blocked_wait), \
+                 patch.object(handle, "kill_and_reap", side_effect=lambda timeout: calls.append(timeout) or True):
+                self.assertIsNone(handle.wait(1.0))
+                self.assertEqual(handle.wait(1.0), 1)
+                self.assertEqual(calls, [1.0])
+                self.assertEqual(now[0], 101.0)
+        finally:
+            handle._tmp_dir.cleanup()  # 純模擬，不含 Docker 容器。
+
+    def test_success_is_rejected_when_daemon_cleanup_is_unknown(self) -> None:
+        def run_fn(cmd, **kwargs):
+            if "context" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            if "ps" in cmd:
+                raise OSError("synthetic daemon failure")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        with self.assertRaises(RuntimeError):
+            handle.wait(2.0)
+        with self.assertRaises((RuntimeError, ValueError)):
+            handle.read_result()
+        handle._tmp_dir.cleanup()  # 僅為不啟動真實容器的模擬測試清理。
+
+    def test_cleanup_checks_remove_result_and_verifies_no_remaining_container(self) -> None:
+        for scenario in ("remove_fails", "still_present", "removed"):
+            with self.subTest(scenario=scenario):
+                state = {"removed": False, "ps_calls": 0}
+
+                def run_fn(cmd, **kwargs):
+                    if "context" in cmd:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+                    if "ps" in cmd:
+                        state["ps_calls"] += 1
+                        present = not state["removed"] or scenario == "still_present"
+                        return subprocess.CompletedProcess(cmd, 0, stdout=("a" * 64 + "\n") if present else "", stderr="")
+                    if "rm" in cmd:
+                        state["removed"] = True
+                        return subprocess.CompletedProcess(cmd, 1 if scenario == "remove_fails" else 0, stdout="", stderr="")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+                handle = DockerParserHandle(
+                    b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+                    popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+                    run_fn=run_fn,
+                )
+                try:
+                    if scenario == "removed":
+                        self.assertEqual(handle.wait(2.0), 0)
+                        self.assertGreaterEqual(state["ps_calls"], 2)
+                        self.assertTrue(handle.read_result())
+                        handle.discard()
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            handle.wait(2.0)
+                        with self.assertRaises((RuntimeError, ValueError)):
+                            handle.read_result()
+                        self.assertFalse(handle._cleaned_daemon)
+                finally:
+                    handle._tmp_dir.cleanup()  # 無真實 Docker 容器，僅清除此測試目錄。
+
+    def test_discard_retries_unknown_cleanup_and_never_silently_succeeds(self) -> None:
+        def run_fn(cmd, **kwargs):
+            if "context" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            if "ps" in cmd:
+                raise OSError("synthetic daemon failure")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        try:
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    handle.discard()
+                self.assertFalse(handle._cleaned_daemon)
+        finally:
+            handle._tmp_dir.cleanup()
+
+    def test_unknown_cleanup_retains_owner_identity_through_garbage_collection(self) -> None:
+        def run_fn(cmd, **kwargs):
+            if "context" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            if "ps" in cmd:
+                raise OSError("synthetic daemon failure")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        directory = Path(handle._tmp_dir.name)
+        expected_name = handle._container_name
+        try:
+            with self.assertRaises(RuntimeError):
+                handle.wait(2.0)
+            for thread in (handle._stdin_thread, handle._stdout_thread, handle._stderr_thread):
+                thread.join(timeout=2.0)
+            del handle
+            gc.collect()
+            identity = json.loads((directory / "owner.json").read_text(encoding="utf-8"))
+            self.assertEqual(identity, {
+                "schema_version": 1, "container_name": expected_name, "docker_context": "default"
+            })
+        finally:
+            shutil.rmtree(directory)  # 僅清除本測試的模擬臨時目錄，未啟動真實容器。
+
+    def test_reap_uses_one_deadline_and_discard_does_not_restart_docker_cleanup(self) -> None:
+        state = {"now": 100.0, "commands": []}
+
+        def run_fn(cmd, **kwargs):
+            if "context" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            state["commands"].append((list(cmd), kwargs["timeout"]))
+            if "kill" in cmd:
+                state["now"] += 2.0
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, never_exit=True),
+            run_fn=run_fn,
+        )
+        try:
+            with patch("src.document_index_launchers.time.monotonic", side_effect=lambda: state["now"]):
+                self.assertFalse(handle.kill_and_reap(1.0))
+                self.assertEqual(len(state["commands"]), 1)
+                self.assertIn("kill", state["commands"][0][0])
+                self.assertLessEqual(state["commands"][0][1], 1.0)
+                with self.assertRaises(RuntimeError):
+                    handle.discard()
+                self.assertEqual(len(state["commands"]), 1)
+        finally:
+            handle._tmp_dir.cleanup()  # 無真實 Docker 容器。
+
+    def test_post_exit_cleanup_stops_docker_operations_after_deadline(self) -> None:
+        state = {"now": 100.0, "commands": []}
+
+        def run_fn(cmd, **kwargs):
+            if "context" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="unix:///var/run/docker.sock\n", stderr="")
+            state["commands"].append(list(cmd))
+            if "ps" in cmd:
+                state["now"] += 6.0
+                return subprocess.CompletedProcess(cmd, 0, stdout="a" * 64 + "\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        try:
+            for thread in (handle._stdin_thread, handle._stdout_thread, handle._stderr_thread):
+                thread.join(timeout=2.0)
+            with patch("src.document_index_launchers.time.monotonic", side_effect=lambda: state["now"]):
+                with self.assertRaises(RuntimeError):
+                    handle.wait(5.0)
+                self.assertEqual(len(state["commands"]), 1)
+                self.assertIn("ps", state["commands"][0])
+                with self.assertRaises(RuntimeError):
+                    handle.discard()
+                self.assertEqual(len(state["commands"]), 1)
+        finally:
+            handle._tmp_dir.cleanup()
+
+    def test_wait_with_exhausted_budget_does_not_start_daemon_queries(self) -> None:
+        run_fn, calls = self._ok_run_fn()
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        try:
+            for thread in (handle._stdin_thread, handle._stdout_thread, handle._stderr_thread):
+                thread.join(timeout=2.0)
+            calls.clear()
+            with patch("src.document_index_launchers.time.monotonic", return_value=100.0):
+                self.assertIsNone(handle.wait(0.0))
+            self.assertFalse(any("ps" in cmd or "rm" in cmd for cmd in calls))
+        finally:
+            handle._tmp_dir.cleanup()
+
+    def test_wait_with_exhausted_budget_does_not_reap_overflow(self) -> None:
+        run_fn, calls = self._ok_run_fn()
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, docker_context="default",
+            popen_fn=lambda cmd, **kwargs: _FakePipePopen(cmd, exit_before_stdout_done=True),
+            run_fn=run_fn,
+        )
+        try:
+            for thread in (handle._stdin_thread, handle._stdout_thread, handle._stderr_thread):
+                thread.join(timeout=2.0)
+            handle._overflow.set()
+            calls.clear()
+            with patch("src.document_index_launchers.time.monotonic", return_value=100.0):
+                self.assertIsNone(handle.wait(0.0))
+            self.assertFalse(any("kill" in cmd or "rm" in cmd or "ps" in cmd for cmd in calls))
+        finally:
+            handle._tmp_dir.cleanup()  # 僅有測試替身，未啟動真正的 Docker 容器。
+
     def _ok_run_fn(self, remaining_ids: list[str] | None = None):
         calls: list[list[str]] = []
 
@@ -477,6 +731,7 @@ class DockerParserHandleTests(unittest.TestCase):
             self.assertNotIn(forbidden_env, captured_popen["env"])
         self.assertEqual(bytes(captured_popen["proc"].stdin_received), large_pdf)
         self.assertFalse(os.path.exists(cid_path))
+        self.assertFalse(Path(cid_path).parent.exists())
         self.assertTrue(any("context" in c and "inspect" in c for c in calls))
 
     def test_stdout_overflow_triggers_limit_and_kill_and_reap(self) -> None:
@@ -526,7 +781,9 @@ class DockerParserHandleTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             handle_leaked.wait(2.0)
-        handle_leaked.discard()
+        with self.assertRaises(RuntimeError):
+            handle_leaked.discard()
+        handle_leaked._tmp_dir.cleanup()  # 測試使用假 Docker，沒有真實容器。
 
     def test_kill_and_reap_uses_cidfile_and_fails_closed_if_container_remains(self) -> None:
         cid = "c" * 64
@@ -566,7 +823,9 @@ class DockerParserHandleTests(unittest.TestCase):
             run_fn=run_fn_leaked,
         )
         self.assertFalse(handle2.kill_and_reap(1.0))
-        handle2.discard()
+        with self.assertRaises(RuntimeError):
+            handle2.discard()
+        handle2._tmp_dir.cleanup()  # 測試使用假 Docker，沒有真實容器。
 
     def test_invalid_pdf_exit_converges_via_execute_supervised_index_job(self) -> None:
         run_fn, _ = self._ok_run_fn()

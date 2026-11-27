@@ -7,7 +7,7 @@ document_index_worker.run_job() 必須持續維持停用（UnsafeWorkerConfigura
 """
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -87,6 +87,14 @@ class StagePermit:
     expires_at: datetime
     issued_started_mono: float
     deadline_mono: float
+
+
+@dataclass(frozen=True)
+class StageResult:
+    """階段輸出與最後一次交易確認的許可期限，仍不得超過工作租約。"""
+
+    output: bytes
+    permit: StagePermit
 
 
 class SupervisedTaskHandle(Protocol):
@@ -593,7 +601,7 @@ def run_with_stage_watchdog(
     reap_timeout: float = 5.0,
     safety_margin: float = 0.5,
     clock: Callable[[], float] = time.monotonic,
-) -> bytes:
+) -> StageResult:
     """以單調時鐘硬截止與有界週期重驗監督受控子程序，任何違規立即強殺回收並丟棄輸出。"""
     v_interval = _validate_positive_finite(verify_interval, "verify_interval", maximum=30.0)
     r_timeout = _validate_positive_finite(reap_timeout, "reap_timeout", maximum=30.0)
@@ -616,11 +624,21 @@ def run_with_stage_watchdog(
 
     handle = launcher(hard_deadline)
     next_verify = clock() + v_interval
+    reap_attempted = False
+    reap_ok = False
+
+    def reap_once() -> bool:
+        nonlocal reap_attempted, reap_ok
+        if not reap_attempted:
+            reap_attempted = True
+            reap_ok = bool(handle.kill_and_reap(r_timeout))
+        return reap_ok
+
     try:
         while True:
             now = clock()
             if now >= hard_deadline:
-                if not handle.kill_and_reap(r_timeout):
+                if not reap_once():
                     raise RuntimeError("supervised child failed to terminate")
                 handle.discard()
                 _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
@@ -633,13 +651,13 @@ def run_with_stage_watchdog(
                         broker_db, lease, permit, renew_ttl_seconds, remaining_budget
                     )
                 except WorkerAuthorizationError:
-                    if not handle.kill_and_reap(r_timeout):
+                    if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
                     _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
                     raise
                 except Exception:
-                    if not handle.kill_and_reap(r_timeout):
+                    if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
                     _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
@@ -651,8 +669,9 @@ def run_with_stage_watchdog(
                     lease.lease_deadline_mono,
                     permit.issued_started_mono + ttl_from_issue - margin,
                 )
+                permit = replace(permit, expires_at=new_exp, deadline_mono=hard_deadline)
                 if clock() >= hard_deadline:
-                    if not handle.kill_and_reap(r_timeout):
+                    if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
                     _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
@@ -660,7 +679,7 @@ def run_with_stage_watchdog(
                 next_verify = clock() + v_interval
                 continue
 
-            wait_slice = min(next_verify - now, hard_deadline - now, 0.25)
+            wait_slice = min(next_verify - now, hard_deadline - now, 5.0)
             exit_code = handle.wait(max(0.0, wait_slice))
             if exit_code is not None:
                 if clock() >= hard_deadline:
@@ -684,13 +703,20 @@ def run_with_stage_watchdog(
                     )
                 output = bytes(handle.read_result())
                 handle.discard()
-                return output
+                return StageResult(output=output, permit=permit)
     except BaseException:
+        cleanup_ok = False
         try:
-            if handle.poll() is None:
-                handle.kill_and_reap(r_timeout)
+            cleanup_ok = reap_once()
+        except BaseException:
+            cleanup_ok = False
         finally:
-            handle.discard()
+            try:
+                handle.discard()
+            except BaseException:
+                cleanup_ok = False
+        if not cleanup_ok:
+            raise RuntimeError("supervised stage cleanup unconfirmed") from None
         raise
 
 
@@ -843,6 +869,8 @@ def execute_supervised_index_job(
 
     pdf_bytes = b""
     parser_raw = b""
+    fetch_result = None
+    parse_result = None
     pages: list[str] = []
     chunk_objs: tuple[Any, ...] = ()
     chunks: list[dict[str, Any]] = []
@@ -856,7 +884,7 @@ def execute_supervised_index_job(
             _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
             raise
 
-        pdf_bytes = run_with_stage_watchdog(
+        fetch_result = run_with_stage_watchdog(
             broker_db,
             lease,
             fetch_permit,
@@ -867,6 +895,9 @@ def execute_supervised_index_job(
             safety_margin=safety_margin,
             clock=clock,
         )
+        pdf_bytes = fetch_result.output
+        fetch_permit = fetch_result.permit
+        fetch_result = None
         pdf_invalid = False
         try:
             pdf_bytes = validate_pdf(lease, pdf_bytes)
@@ -888,7 +919,7 @@ def execute_supervised_index_job(
         # Parser 僅接收經驗證之原始 PDF bytes，絕不接收任何租約、token、DB 或 MinIO 憑證。
         parser_fail_reason: str | None = None
         try:
-            parser_raw = run_with_stage_watchdog(
+            parse_result = run_with_stage_watchdog(
                 broker_db,
                 lease,
                 parse_permit,
@@ -899,6 +930,9 @@ def execute_supervised_index_job(
                 safety_margin=safety_margin,
                 clock=clock,
             )
+            parser_raw = parse_result.output
+            parse_permit = parse_result.permit
+            parse_result = None
         except WorkerStageProcessError as exc:
             if exc.failure_reason in ("invalid_pdf", "no_text", "limit"):
                 parser_fail_reason = exc.failure_reason
@@ -946,6 +980,8 @@ def execute_supervised_index_job(
             safety_margin=safety_margin,
         )
     finally:
+        fetch_result = None
+        parse_result = None
         pdf_bytes = b""
         parser_raw = b""
         pages = []
