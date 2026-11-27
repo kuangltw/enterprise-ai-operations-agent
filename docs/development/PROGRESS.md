@@ -31,6 +31,11 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 使用者明確確認解除「無法確認五小時額度時最多兩項小任務就停止」的限制，僅本次對話有效；仍在速率限制、安全風險或三次修復失敗時停止。
 - M1 瀏覽器 E2E（本機 Docker Compose + Playwright）：安裝 `chromium-headless-shell` 後執行 `python3 -B scripts/testing/run_m1_e2e.py` → **5 passed (4.0s)**，無殘留容器；同步更新 [M2-02-HANDOFF.md](M2-02-HANDOFF.md) 對齊目前實作與審查狀態。
 - Claude Opus 5.5 子代理因第三方額度耗盡（`RESOURCE_EXHAUSTED 429`）無法啟動，依使用者指示改用 Gemini `pro` 唯讀替代子代理（`agy-architect`、`agy-security-reviewer`）接續 `0016` 租約取消前置設計（結果標記待 Sol High 最終覆核，不解除 Worker／Cleaner DELETE／`0016` 正式套用限制）。
+- **切片一（完整 `0016` 草稿補強與隔離實測，未正式化）**：
+  - 依雙角色前置設計拍板：舊 `cancel_job` 採方案 A（撤銷 `agent_index_broker` 執行權，輪替後等租約逾期由 `claim()` 回收）；允許尚未被重領的過期租約由原持有者以 `cancel_lease` 收斂；已停用 `NOLOGIN` 歷史服務登入須先 `REVOKE`；`0016` 禁用 `offline_mode`。
+  - 補強 [0016_index_cancel_lease.sql.draft](drafts/m2-02/0016_index_cancel_lease.sql.draft)（保留固定阻擋與 `DEFAULT_ACL_COMPONENT_BEGIN/END`）及 [0016_index_cancel_lease.py.draft](drafts/m2-02/0016_index_cancel_lease.py.draft)，涵蓋遞移角色閉包、禁止轉授、核心 `NOLOGIN` 禁互授、全物件 ACL／RLS／Trigger／約束／15 函式指紋白名單、鎖前 `NULL`/`sc.binding_id` 短路與不可變 `accepted` 核對。
+  - 實測：`run_index_default_acl_component_isolated.py` **6 passed (0.30s)**；`run_index_grant_isolated.py --fenced` 第一輪隔離測試 **26 passed, 39 deselected (5.50s)**，第二輪於獨立庫走通 `0015 -> ! upgrade head --sql -> upgrade head (0016) -> upgrade head (冪等) -> ! downgrade -1`。
+  - `agy-architect` 與 `agy-security-reviewer`（`pro` 唯讀替代審查）均給予切片一限定 **PASS**（待 Sol High 最終覆核；尚餘 `0016` 多 grantor P3 註記於正式化前順手補齊；未正式放行 `0016`）。
 - 單元測試（WSL）：Launcher／Broker／Worker 三模組 **48 tests OK（skipped=2，SQLAlchemy 容器內測）**。
 - 真實容器隔離 E2E（本機 Docker 29.9.3，非沙箱）：`python3 -B scripts/testing/run_index_e2e_isolated.py` 經 `alembic upgrade head` 至 `0015_index_auth_consume` 後 **3 passed**（成功寫回與日誌脫敏、負向 PDF／跨租戶拒絕、在途撤權與硬截止強殺真實容器）。這是先前清理切片「尚未進行真實容器 E2E」的回歸證據，但仍未覆蓋 daemon 查詢／移除失敗、啟動中逾期或晚到 create 等故障注入窗口。
 - 隔離授權回歸：`--consume` **38 passed, 6 deselected** + **1 passed, 43 deselected**（排除未提交的 `fenced_cancel`）；預設 grant **44 passed, 1 deselected** + **1 passed, 44 deselected**；`--epoch` **26 passed**；`run_key_registry.py` **51 passed**（9 + 9 + 10 + 1 + 22）。

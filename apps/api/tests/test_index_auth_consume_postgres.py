@@ -7,7 +7,7 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import uuid4
 
 import psycopg
@@ -284,6 +284,629 @@ def env_ctx(admin):
     runtime.dispose()
     broker.dispose()
     writer.dispose()
+
+
+def _fenced_cancel_sql():
+    path = Path("migrations/versions/0016_index_cancel_lease.sql")
+    if not path.exists():
+        pytest.fail("0016 尚為隔離草稿，須先在經核准的暫存測試副本提供 SQL")
+    migration = path.read_text(encoding="utf-8")
+    if "0016 草稿尚未驗證，禁止套用" in migration:
+        pytest.fail("0016 仍含草稿固定拒絕，不能以此驗證個別前置條件")
+    return migration
+
+
+@pytest.mark.parametrize("schema_default", [False, True])
+def test_fenced_cancel_preflight_rejects_extra_default_execute_and_rolls_back(admin, schema_default):
+    """建立者的全域及 schema 預設授權漂移都必須拒絕，失敗不得殘留新函式。"""
+    migration = _fenced_cancel_sql()
+    role = "fenced_acl_probe_" + secrets.token_hex(6)
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            db.exec_driver_sql(f"CREATE ROLE {role} NOLOGIN")
+            schema_clause = " IN SCHEMA index_worker" if schema_default else ""
+            db.exec_driver_sql(
+                f"ALTER DEFAULT PRIVILEGES{schema_clause} GRANT EXECUTE ON FUNCTIONS TO {role}"
+            )
+            old_acl = db.scalar(text(
+                "SELECT proacl::text FROM pg_proc WHERE oid = 'index_worker.cancel_job(uuid,text)'::regprocedure"
+            ))
+            nested = db.begin_nested()
+            try:
+                with pytest.raises(psycopg.Error):
+                    db.connection.driver_connection.execute(migration)
+            finally:
+                nested.rollback()
+            assert db.scalar(text("SELECT to_regprocedure('index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)')")) is None
+            assert db.scalar(text(
+                "SELECT proacl::text FROM pg_proc WHERE oid = 'index_worker.cancel_job(uuid,text)'::regprocedure"
+            )) == old_acl
+        finally:
+            tx.rollback()
+
+
+@pytest.mark.parametrize("drift_kind", [
+    "schema_create",
+    "public_create_user",
+    "table_rls",
+    "extra_func",
+    "lock_source_secdef",
+    "scope_tampered",
+    "disabled_protect_stage_permit",
+    "bad_login_admin",
+    "stale_nologin_member",
+    "registered_nologin_unrevoked",
+    "grant_registered_broker_to_other",
+    "grant_registered_broker_via_nologin",
+    "broker_also_runtime",
+    "cross_core_nologin",
+    "lock_timeout",
+])
+def test_fenced_cancel_preflight_rejects_drift_and_rolls_back(admin, drift_kind):
+    """物件 ACL、RLS、函式、雙向角色閉包與鎖等待異常時皆須回滾，不殘留 cancel_lease。"""
+    migration = _fenced_cancel_sql()
+    probe = "fenced_drift_" + secrets.token_hex(6)
+    if drift_kind == "lock_timeout":
+        admin.dispose()
+        with admin.connect() as blocker:
+            btx = blocker.begin()
+            try:
+                blocker.exec_driver_sql("SELECT pg_advisory_xact_lock_shared(1201201)")
+                with admin.connect() as runner:
+                    rtx = runner.begin()
+                    try:
+                        with pytest.raises(psycopg.Error) as exc:
+                            runner.connection.driver_connection.execute(migration)
+                        assert getattr(exc.value, "sqlstate", None) == "55P03"
+                    finally:
+                        rtx.rollback()
+            finally:
+                btx.rollback()
+        admin.dispose()
+        return
+
+    admin.dispose()
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            if drift_kind == "schema_create":
+                db.exec_driver_sql("GRANT CREATE ON SCHEMA index_worker TO agent_index_owner")
+            elif drift_kind == "public_create_user":
+                pw = secrets.token_hex(16)
+                db.exec_driver_sql(f"CREATE ROLE {probe} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(f"GRANT CREATE ON SCHEMA public TO {probe}")
+            elif drift_kind == "table_rls":
+                db.exec_driver_sql("ALTER TABLE public.document_index_jobs ENABLE ROW LEVEL SECURITY")
+            elif drift_kind == "extra_func":
+                db.exec_driver_sql(
+                    f"CREATE FUNCTION index_worker.{probe}() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+                )
+            elif drift_kind == "lock_source_secdef":
+                db.exec_driver_sql("ALTER FUNCTION index_worker.lock_source(uuid, uuid) SECURITY DEFINER")
+            elif drift_kind == "scope_tampered":
+                db.exec_driver_sql(
+                    "CREATE OR REPLACE FUNCTION index_worker.scope(expected_purpose text) "
+                    "RETURNS TABLE(tenant_id uuid, binding_id uuid) LANGUAGE plpgsql SECURITY DEFINER "
+                    "SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN; END $$"
+                )
+            elif drift_kind == "disabled_protect_stage_permit":
+                db.exec_driver_sql("ALTER TABLE index_worker.stage_permits DISABLE TRIGGER protect_stage_permit_row")
+            elif drift_kind == "bad_login_admin":
+                pw = secrets.token_hex(16)
+                db.exec_driver_sql(f"CREATE ROLE {probe} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(
+                    f"GRANT agent_index_broker TO {probe} WITH INHERIT TRUE, SET FALSE, ADMIN TRUE"
+                )
+            elif drift_kind == "stale_nologin_member":
+                db.exec_driver_sql(f"CREATE ROLE {probe} NOLOGIN")
+                db.exec_driver_sql(f"GRANT agent_index_broker TO {probe}")
+            elif drift_kind == "registered_nologin_unrevoked":
+                t_id = uuid4()
+                pw = secrets.token_hex(16)
+                db.execute(text("INSERT INTO public.tenants(id, name) VALUES (:id, :n)"),
+                           {"id": t_id, "n": "tn-" + secrets.token_hex(4)})
+                db.exec_driver_sql(f"CREATE ROLE {probe} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(f"GRANT agent_index_broker TO {probe} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+                db.execute(
+                    text(
+                        "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                        "SELECT rolname, oid, :t, 'index_broker' FROM pg_roles WHERE rolname = :l"
+                    ),
+                    {"t": t_id, "l": probe},
+                )
+                db.exec_driver_sql(f"ALTER ROLE {probe} NOLOGIN")
+            elif drift_kind in ("grant_registered_broker_to_other", "grant_registered_broker_via_nologin"):
+                t_id = uuid4()
+                pw = secrets.token_hex(16)
+                rogue = "rogue_" + secrets.token_hex(6)
+                db.execute(text("INSERT INTO public.tenants(id, name) VALUES (:id, :n)"),
+                           {"id": t_id, "n": "tg-" + secrets.token_hex(4)})
+                db.exec_driver_sql(f"CREATE ROLE {probe} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(f"GRANT agent_index_broker TO {probe} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+                db.execute(
+                    text(
+                        "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                        "SELECT rolname, oid, :t, 'index_broker' FROM pg_roles WHERE rolname = :l"
+                    ),
+                    {"t": t_id, "l": probe},
+                )
+                db.exec_driver_sql(f"CREATE ROLE {rogue} LOGIN PASSWORD '{pw}'")
+                if drift_kind == "grant_registered_broker_via_nologin":
+                    bridge = "bridge_" + secrets.token_hex(6)
+                    db.exec_driver_sql(f"CREATE ROLE {bridge} NOLOGIN")
+                    db.exec_driver_sql(f"GRANT {probe} TO {bridge}")
+                    db.exec_driver_sql(f"GRANT {bridge} TO {rogue}")
+                else:
+                    db.exec_driver_sql(f"GRANT {probe} TO {rogue}")
+            elif drift_kind == "broker_also_runtime":
+                t_id = uuid4()
+                pw = secrets.token_hex(16)
+                db.execute(text("INSERT INTO public.tenants(id, name) VALUES (:id, :n)"),
+                           {"id": t_id, "n": "tbr-" + secrets.token_hex(4)})
+                db.exec_driver_sql(f"CREATE ROLE {probe} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(f"GRANT agent_index_broker TO {probe} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+                db.exec_driver_sql(f"GRANT agent_runtime TO {probe}")
+                db.execute(
+                    text(
+                        "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                        "SELECT rolname, oid, :t, 'index_broker' FROM pg_roles WHERE rolname = :l"
+                    ),
+                    {"t": t_id, "l": probe},
+                )
+            elif drift_kind == "cross_core_nologin":
+                db.exec_driver_sql("GRANT agent_index_owner TO agent_index_runtime")
+                db.exec_driver_sql("GRANT agent_auth_epoch_owner TO agent_index_owner")
+
+            old_acl = db.scalar(text(
+                "SELECT proacl::text FROM pg_proc WHERE oid = 'index_worker.cancel_job(uuid,text)'::regprocedure"
+            ))
+            nested = db.begin_nested()
+            try:
+                with pytest.raises(psycopg.Error):
+                    db.connection.driver_connection.execute(migration)
+            finally:
+                nested.rollback()
+            assert db.scalar(text("SELECT to_regprocedure('index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)')")) is None
+            assert db.scalar(text(
+                "SELECT proacl::text FROM pg_proc WHERE oid = 'index_worker.cancel_job(uuid,text)'::regprocedure"
+            )) == old_acl
+        finally:
+            tx.rollback()
+
+
+def test_fenced_cancel_allows_preexisting_valid_service_logins(admin):
+    """升級前已存在合法登記服務登入、broker_bindings、agent_runtime 與已 REVOKE NOLOGIN 歷史登入時，0016 須成功升級。"""
+    admin.dispose()
+    migration = _fenced_cancel_sql()
+    t_id = uuid4()
+    b_login = "valid_brk_" + secrets.token_hex(6)
+    w_login = "valid_wrt_" + secrets.token_hex(6)
+    rt_login = "valid_rt_" + secrets.token_hex(6)
+    hist_login = "hist_revoked_" + secrets.token_hex(6)
+    pw = secrets.token_hex(16)
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            db.execute(text("INSERT INTO public.tenants(id, name) VALUES (:id, :n)"),
+                       {"id": t_id, "n": "t-" + secrets.token_hex(4)})
+            for login, role, purpose in (
+                (b_login, "agent_index_broker", "index_broker"),
+                (w_login, "agent_index_writer", "index_writer"),
+            ):
+                db.exec_driver_sql(f"CREATE ROLE {login} LOGIN PASSWORD '{pw}'")
+                db.exec_driver_sql(
+                    f"GRANT {role} TO {login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE"
+                )
+                db.execute(
+                    text(
+                        "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                        "SELECT rolname, oid, :t, :p FROM pg_roles WHERE rolname = :l"
+                    ),
+                    {"t": t_id, "p": purpose, "l": login},
+                )
+                db.execute(
+                    text(
+                        "INSERT INTO index_worker.broker_bindings(login_name, login_oid, tenant_id, purpose) "
+                        "SELECT login_name, login_oid, tenant_id, purpose FROM index_worker.broker_login_identities WHERE login_name = :l"
+                    ),
+                    {"l": login},
+                )
+            db.exec_driver_sql(f"CREATE ROLE {rt_login} LOGIN PASSWORD '{pw}' IN ROLE agent_runtime")
+            db.exec_driver_sql(f"CREATE ROLE {hist_login} NOLOGIN")
+            db.execute(
+                text(
+                    "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                    "SELECT rolname, oid, :t, 'index_broker' FROM pg_roles WHERE rolname = :l"
+                ),
+                {"t": t_id, "l": hist_login},
+            )
+            db.connection.driver_connection.execute(migration)
+            assert db.scalar(text("SELECT to_regprocedure('index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)')")) is not None
+        finally:
+            tx.rollback()
+
+
+@pytest.fixture(scope="module")
+def fenced_cancel_migration(admin):
+    """只在獨立 fenced 測試資料庫套用 0016；舊版測試保留其 0015 契約。"""
+    admin.dispose()
+    migration = _fenced_cancel_sql()
+    with admin.begin() as db:
+        db.connection.driver_connection.execute(migration)
+
+
+@pytest.fixture
+def fenced_cancel_ctx(fenced_cancel_migration, env_ctx):
+    return env_ctx
+
+
+def test_fenced_cancel_stale_owner_cannot_cancel_new_lease(fenced_cancel_ctx):
+    ctx = fenced_cancel_ctx
+    job = ctx["job"]["job_id"]
+    with ctx["broker"].begin() as db:
+        old = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+    with ctx["admin"].begin() as db:
+        db.execute(text("UPDATE public.document_index_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = :j"), {"j": job})
+    with ctx["broker"].begin() as db:
+        current = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+        permit = db.execute(text("SELECT * FROM index_worker.issue_stage_permit(:j,:t,:g,'fetch',20,NULL)"),
+            {"j": job, "t": current["token"], "g": current["generation"]}).mappings().one()
+        cancel = text("SELECT index_worker.cancel_lease(:j,:t,:g,:b,'watchdog_timeout')")
+        for wrong in (old, {**current, "token": uuid4()}, {**current, "generation": uuid4()},
+                      {**current, "binding_id": uuid4()}):
+            assert db.scalar(cancel, {"j": job, "t": wrong["token"], "g": wrong["generation"], "b": wrong["binding_id"]}) is False
+    with ctx["admin"].begin() as db:
+        row = db.execute(text("SELECT status, lease_token, lease_generation, lease_binding_id FROM public.document_index_jobs WHERE id=:j"), {"j": job}).mappings().one()
+        assert (row["status"], row["lease_token"], row["lease_generation"], row["lease_binding_id"]) == ("processing", current["token"], current["generation"], current["binding_id"])
+        assert db.scalar(text("SELECT state FROM index_worker.stage_permits WHERE permit_id=:p"), {"p": permit["permit_id"]}) == "active"
+    with ctx["broker"].begin() as db:
+        args = {"j": job, "t": current["token"], "g": current["generation"], "b": current["binding_id"]}
+        assert db.scalar(cancel, args) is True
+        assert db.scalar(cancel, args) is False
+    with ctx["admin"].begin() as db:
+        assert db.scalar(text("SELECT state FROM index_worker.stage_permits WHERE permit_id=:p"), {"p": permit["permit_id"]}) == "revoked"
+        assert not db.scalar(text("SELECT has_function_privilege('agent_index_broker', 'index_worker.cancel_job(uuid,text)', 'EXECUTE')"))
+        assert db.scalar(text("SELECT has_function_privilege('agent_index_broker', 'index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)', 'EXECUTE')"))
+
+
+@pytest.mark.parametrize("new_claim_commits", [True, False])
+def test_fenced_cancel_waits_for_new_claim_and_preserves_its_lease(fenced_cancel_ctx, new_claim_commits):
+    """新 claim 持鎖時舊 cancel 必須等待；提交後不得取消新租約，回滾則原租約可收斂。"""
+    ctx = fenced_cancel_ctx
+    admin, broker = ctx["admin"], ctx["broker"]
+    job = ctx["job"]["job_id"]
+    with broker.begin() as db:
+        old = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+    with admin.begin() as db:
+        db.execute(
+            text("UPDATE public.document_index_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = :j"),
+            {"j": job},
+        )
+
+    args = {"j": job, "t": old["token"], "g": old["generation"], "b": old["binding_id"]}
+    cancel_sql = text("SELECT index_worker.cancel_lease(:j,:t,:g,:b,'watchdog_timeout')")
+    started = Event()
+    waiting_pid = []
+
+    def cancel_old():
+        with broker.begin() as db:
+            waiting_pid.append(db.scalar(text("SELECT pg_backend_pid()")))
+            started.set()
+            return db.scalar(cancel_sql, args)
+
+    with broker.connect() as holder:
+        tx = holder.begin()
+        try:
+            holder_pid = holder.scalar(text("SELECT pg_backend_pid()"))
+            current = holder.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+            permit = holder.execute(
+                text("SELECT * FROM index_worker.issue_stage_permit(:j,:t,:g,'fetch',20,NULL)"),
+                {"j": job, "t": current["token"], "g": current["generation"]},
+            ).mappings().one()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(cancel_old)
+                observed = False
+                try:
+                    assert started.wait(1.0), "取消端未取得自己的 PostgreSQL backend"
+                    deadline = time.monotonic() + 1.0
+                    while time.monotonic() < deadline:
+                        with admin.connect() as obs:
+                            blockers = obs.scalar(text("SELECT pg_blocking_pids(:pid)"), {"pid": waiting_pid[0]})
+                        if holder_pid in blockers:
+                            observed = True
+                            break
+                        time.sleep(0.02)
+                finally:
+                    if new_claim_commits:
+                        tx.commit()
+                    else:
+                        tx.rollback()
+                assert observed, "未觀察到舊取消實際等待新 claim 的 backend"
+                assert future.result(timeout=5) is (not new_claim_commits)
+        finally:
+            if tx.is_active:
+                tx.rollback()
+
+    with admin.begin() as db:
+        row = db.execute(
+            text("SELECT status, lease_token, lease_generation, lease_binding_id, lease_expires_at "
+                 "FROM public.document_index_jobs WHERE id = :j"), {"j": job},
+        ).mappings().one()
+        permit_state = db.scalar(
+            text("SELECT state FROM index_worker.stage_permits WHERE permit_id = :p"),
+            {"p": permit["permit_id"]},
+        )
+        if new_claim_commits:
+            assert (row["status"], row["lease_token"], row["lease_generation"], row["lease_binding_id"]) == (
+                "processing", current["token"], current["generation"], current["binding_id"]
+            )
+            assert row["lease_expires_at"] == current["expires_at"]
+            assert permit_state == "active"
+        else:
+            assert (row["status"], row["lease_token"], row["lease_generation"], row["lease_binding_id"]) == (
+                "failed", None, None, None
+            )
+            assert permit_state is None
+
+
+def test_fenced_cancel_cross_tenant_invalid_reason_role_and_non_processing(fenced_cancel_ctx):
+    """驗證跨租戶隔離、reason 白名單、角色權限拒斥與非 processing 狀態回 False。"""
+    ctx = fenced_cancel_ctx
+    admin, broker, writer, runtime = ctx["admin"], ctx["broker"], ctx["writer"], ctx["runtime"]
+    job = ctx["job"]["job_id"]
+
+    # 建立租戶 B 之合法 broker 登入
+    tb_id = uuid4()
+    b2_login = "brk_b_" + secrets.token_hex(6)
+    pw = secrets.token_hex(16)
+    with admin.begin() as db:
+        db.execute(text("INSERT INTO public.tenants(id, name, status) VALUES (:id, :n, 'active')"),
+                   {"id": tb_id, "n": "tb-" + secrets.token_hex(4)})
+        db.exec_driver_sql(f"CREATE ROLE {b2_login} LOGIN PASSWORD '{pw}'")
+        db.exec_driver_sql(f"GRANT agent_index_broker TO {b2_login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+        db.execute(
+            text(
+                "INSERT INTO index_worker.broker_login_identities(login_name, login_oid, tenant_id, purpose) "
+                "SELECT rolname, oid, :t, 'index_broker' FROM pg_roles WHERE rolname = :l"
+            ),
+            {"t": tb_id, "l": b2_login},
+        )
+        db.execute(
+            text(
+                "INSERT INTO index_worker.broker_bindings(login_name, login_oid, tenant_id, purpose) "
+                "SELECT login_name, login_oid, tenant_id, purpose FROM index_worker.broker_login_identities WHERE login_name = :l"
+            ),
+            {"l": b2_login},
+        )
+    broker_b = create_engine(admin.url.set(username=b2_login, password=pw))
+    try:
+        # pending 狀態下不得取消
+        with broker.begin() as db:
+            assert db.scalar(
+                text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                {"j": job, "t": uuid4(), "g": uuid4(), "b": ctx["b_id"]},
+            ) is False
+
+        with broker.begin() as db:
+            lease = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+
+        # 非法 reason -> 22023；writer/runtime 呼叫 cancel_lease -> 42501；broker 呼叫 cancel_job -> 42501
+        with broker.connect() as db:
+            for bad_reason in (None, "invalid_reason"):
+                with pytest.raises(DBAPIError) as exc:
+                    db.execute(
+                        text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, :r)"),
+                        {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"], "r": bad_reason},
+                    )
+                assert exc.value.orig.sqlstate == "22023"
+                db.rollback()
+            with pytest.raises(DBAPIError) as exc:
+                db.execute(text("SELECT index_worker.cancel_job(:j, 'cancelled')"), {"j": job})
+            assert exc.value.orig.sqlstate == "42501"
+            db.rollback()
+
+        for eng in (writer, runtime):
+            with eng.connect() as db:
+                with pytest.raises(DBAPIError) as exc:
+                    db.execute(
+                        text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                        {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"]},
+                    )
+                assert exc.value.orig.sqlstate == "42501"
+                db.rollback()
+
+        # 租戶 B 即使拿著租戶 A 真實租約參數仍必須回 False
+        with broker_b.begin() as db:
+            assert db.scalar(
+                text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"]},
+            ) is False
+
+        with broker.begin() as db:
+            assert db.scalar(
+                text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"]},
+            ) is True
+    finally:
+        broker_b.dispose()
+
+
+@pytest.mark.parametrize("cancel_commits", [True, False])
+def test_fenced_cancel_blocks_new_claim_until_commit_or_rollback(fenced_cancel_ctx, cancel_commits):
+    """對稱鎖序：舊 cancel_lease 持鎖未提交時新 claim 必阻塞；提交後回空，回滾後可重領。"""
+    ctx = fenced_cancel_ctx
+    admin, broker = ctx["admin"], ctx["broker"]
+    job = ctx["job"]["job_id"]
+    with broker.begin() as db:
+        old = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+    with admin.begin() as db:
+        db.execute(
+            text("UPDATE public.document_index_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = :j"),
+            {"j": job},
+        )
+
+    started = Event()
+    waiting_pid = []
+
+    def try_claim():
+        with broker.begin() as db:
+            waiting_pid.append(db.scalar(text("SELECT pg_backend_pid()")))
+            started.set()
+            return db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().all()
+
+    with broker.connect() as holder:
+        tx = holder.begin()
+        try:
+            holder_pid = holder.scalar(text("SELECT pg_backend_pid()"))
+            assert holder.scalar(
+                text("SELECT index_worker.cancel_lease(:j,:t,:g,:b,'watchdog_timeout')"),
+                {"j": job, "t": old["token"], "g": old["generation"], "b": old["binding_id"]},
+            ) is True
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(try_claim)
+                observed = False
+                try:
+                    assert started.wait(1.0)
+                    deadline = time.monotonic() + 1.0
+                    while time.monotonic() < deadline:
+                        with admin.connect() as obs:
+                            blockers = obs.scalar(text("SELECT pg_blocking_pids(:pid)"), {"pid": waiting_pid[0]})
+                        if holder_pid in blockers:
+                            observed = True
+                            break
+                        time.sleep(0.02)
+                finally:
+                    if cancel_commits:
+                        tx.commit()
+                    else:
+                        tx.rollback()
+                assert observed
+                rows = future.result(timeout=5)
+                if cancel_commits:
+                    assert rows == []
+                else:
+                    assert len(rows) == 1
+        finally:
+            if tx.is_active:
+                tx.rollback()
+
+
+def test_fenced_cancel_rotation_prevents_new_binding_cancelling_old_until_expiry(fenced_cancel_ctx):
+    """方案 A：綁定輪替後，新綁定不可強殺舊綁定工作；待租約自然逾期後可由新綁定 claim 接手。"""
+    ctx = fenced_cancel_ctx
+    admin, broker = ctx["admin"], ctx["broker"]
+    job = ctx["job"]["job_id"]
+    with broker.begin() as db:
+        old = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+
+    with admin.begin() as db:
+        db.execute(text("UPDATE index_worker.broker_bindings SET state = 'retired' WHERE binding_id = :b"),
+                   {"b": ctx["b_id"]})
+        new_b_id = db.scalar(
+            text(
+                "INSERT INTO index_worker.broker_bindings(login_name, login_oid, tenant_id, purpose) "
+                "SELECT login_name, login_oid, tenant_id, purpose FROM index_worker.broker_login_identities "
+                "WHERE login_name = :login RETURNING binding_id"
+            ),
+            {"login": ctx["b_login"]},
+        )
+
+    with broker.begin() as db:
+        for b_arg in (old["binding_id"], new_b_id):
+            assert db.scalar(
+                text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                {"j": job, "t": old["token"], "g": old["generation"], "b": b_arg},
+            ) is False
+        assert db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().all() == []
+
+    with admin.begin() as db:
+        db.execute(
+            text("UPDATE public.document_index_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = :j"),
+            {"j": job},
+        )
+    with broker.begin() as db:
+        reclaimed = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+        assert reclaimed["binding_id"] == new_b_id
+        assert reclaimed["token"] != old["token"]
+
+
+def test_fenced_cancel_runtime_lock_timeout_and_completed_or_ungranted_0012_job(fenced_cancel_ctx):
+    """驗證執行期鎖逾時 (55P03)、completed 工作及無 grant 0012 舊工作皆安全拒斥或回 False。"""
+    ctx = fenced_cancel_ctx
+    admin, broker, writer = ctx["admin"], ctx["broker"], ctx["writer"]
+    job = ctx["job"]["job_id"]
+    chunks = [{"page_start": 1, "page_end": 1, "content": "synthetic", "parser_version": "p1", "chunker_version": "c1"}]
+
+    with broker.begin() as db:
+        lease = db.execute(text("SELECT * FROM index_worker.claim(:j)"), {"j": job}).mappings().one()
+        p_fetch = db.execute(
+            text("SELECT * FROM index_worker.issue_stage_permit(:j, :t, :g, 'fetch', 20, NULL)"),
+            {"j": job, "t": lease["token"], "g": lease["generation"]},
+        ).mappings().one()
+        p_parse = db.execute(
+            text("SELECT * FROM index_worker.issue_stage_permit(:j, :t, :g, 'parse', 20, :prev)"),
+            {"j": job, "t": lease["token"], "g": lease["generation"], "prev": p_fetch["permit_id"]},
+        ).mappings().one()
+
+    # 1) 執行期撞 lock_timeout -> 55P03
+    with admin.connect() as holder:
+        htx = holder.begin()
+        try:
+            holder.execute(text("SELECT id FROM public.document_index_jobs WHERE id = :j FOR UPDATE"), {"j": job})
+            with broker.connect() as db:
+                btx = db.begin()
+                try:
+                    with pytest.raises(DBAPIError) as exc:
+                        db.execute(
+                            text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+                            {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"]},
+                        )
+                    assert exc.value.orig.sqlstate == "55P03"
+                finally:
+                    btx.rollback()
+        finally:
+            htx.rollback()
+
+    # 2) completed 工作不可取消
+    with writer.begin() as db:
+        db.execute(
+            text("SELECT index_worker.finish(:j, :t, :g, :pid, CAST(:c AS jsonb))"),
+            {"j": job, "t": lease["token"], "g": lease["generation"], "pid": p_parse["permit_id"], "c": json.dumps(chunks)},
+        )
+    with broker.begin() as db:
+        assert db.scalar(
+            text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+            {"j": job, "t": lease["token"], "g": lease["generation"], "b": lease["binding_id"]},
+        ) is False
+
+    # 3) 無 grant 之 0012 舊工作不可由 cancel_lease 取消（僅 claim 不 finish，確保無 accepted grant）
+    old_job_id, old_tok, old_gen = uuid4(), uuid4(), uuid4()
+    with ctx["runtime"].begin() as db:
+        ungranted = db.execute(
+            text(
+                "SELECT * FROM upload_recovery.claim(:tenant, :user, :session, :request, "
+                "'synthetic-legacy', :digest, 12, NULL)"
+            ),
+            {**ctx["p"], "request": uuid4(), "digest": "c" * 64},
+        ).mappings().one()
+    with admin.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO public.document_index_jobs("
+                "id, tenant_id, document_version_id, status, lease_token, lease_generation, lease_expires_at, lease_binding_id) "
+                "VALUES (:jid, :t, :vid, 'processing', :tok, :gen, clock_timestamp() + interval '1 minute', :bid)"
+            ),
+            {"jid": old_job_id, "t": ctx["p"]["tenant"], "vid": ungranted["version_id"],
+             "tok": old_tok, "gen": old_gen, "bid": ctx["b_id"]},
+        )
+    with broker.begin() as db:
+        assert db.scalar(
+            text("SELECT index_worker.cancel_lease(:j, :t, :g, :b, 'cancelled')"),
+            {"j": old_job_id, "t": old_tok, "g": old_gen, "b": ctx["b_id"]},
+        ) is False
+
+
 
 
 def test_role_isolation_admin_only_set_role_nologin_and_replica_blocked(env_ctx):
