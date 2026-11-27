@@ -2,7 +2,7 @@
 
 本腳本在宿主端驗證本機 Docker Daemon、從 `apps/api/pdf_parser.Dockerfile` 建置並鎖定不可變 `sha256:` 映像、
 啟動一次性綁定 `127.0.0.1` 之隔離 PostgreSQL（強制 `log_parameter_max_length=0` / `terse`）與 MinIO 容器，
-執行 `alembic upgrade head`（升至 `0015_index_auth_consume`）與 `pytest apps/api/tests/test_index_e2e_isolated.py`，
+執行 `alembic upgrade head`（升至 `0016_index_cancel_lease`）與 `pytest apps/api/tests/test_index_e2e_isolated.py`，
 最後確保所有臨時容器、映像 tag 與暫存目錄完全清除（不操作正式資料庫與 MinIO）。
 """
 

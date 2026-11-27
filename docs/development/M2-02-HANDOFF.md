@@ -4,9 +4,9 @@
 
 **目前交接點（2026-11-27，HEAD 以 Git 紀錄為準）：** 2026-11-24 `gpt-6.1-sol / high` 雙角色對 `1a2175f...b3ba00d` 的審查為 **REQUEST CHANGES**，取代下方 2026-11-23 以 `agy` `pro` 替代審查勾選的放行判斷；下方清單中「正式 Parser 隔離」「端到端與回歸」的勾選只代表當時測試範圍，不代表上述缺口已解除（差異與原因見[審查比較紀錄](M2-02-REVIEW-COMPARISON-20261124.md)）。
 
-- **已處理並提交**：Parser 清理未知拒絕、Watchdog 單一期限與單次回收、overflow 入口優先回收、續期後以 `StageResult` 傳遞更新期限（`38d7b0b`）；純資料啟動 ledger／checkpoint（`6b5789c`）、啟動監督設計（`a640202`）、合成 MinIO gate（`fa3e693`）、`0016` default ACL 元件測試（`8b9214d`）。`38d7b0b` 後已重跑真實容器 E2E 3 passed 與隔離授權回歸，詳見 [PROGRESS.md](PROGRESS.md)。
-- **仍未完成（皆命中強制升級，須可核對的 Sol High Architect／Security Reviewer 前置設計與複驗）**：完整 `0016` 租約取消（物件 ACL、角色閉包、鎖等待競態、正式 Alembic 升級與漂移回滾）及 Broker 取消接線；真實啟動窗口 P1 監督；daemon 查詢／移除失敗、啟動中逾期、晚到 create 的故障注入測試。
-- **刻意未提交**：`0016_index_cancel_lease.py.draft`、依賴它的 `--fenced` 測試變更（`test_index_auth_consume_postgres.py`、`run_index_grant_isolated.py`）、`scripts/gemini_worker.py`、兩個 pytest 會自動收集的原始測試檔與本機 ZIP 快照。
+- **已完成並提交（2026-11-27）**：Parser 清理未知拒絕、Watchdog 單一期限與單次回收、overflow 入口優先回收、續期後以 `StageResult` 傳遞更新期限（`38d7b0b`）；純資料啟動 ledger／checkpoint（`6b5789c`）、啟動監督設計（`a640202`）、合成 MinIO gate（`fa3e693`）；`0016_index_cancel_lease`（切片一草稿與隔離實測 `e6b9c6c` → 切片二 Broker `cancel_lease` 接線 `50dd5ba` → 切片三正式化 `0016` Migration 與 Postgres 整合測試 `f24bd89` → 切片四 `0016 head` 真實容器 E2E 3 passed 與全回歸）。上述 `0016` 四個切片皆已完成 `agy-architect` 與 `agy-security-reviewer`（`Model: pro` 唯讀替代審查）限定複驗 **PASS**（待 `gpt-6.1-sol / high` 最終覆核）。
+- **仍未完成（皆命中強制升級，須可核對的 Sol High Architect／Security Reviewer 前置設計與複驗）**：真實啟動窗口 P1 監督；daemon 查詢／移除失敗、啟動中逾期、晚到 create 的故障注入測試。
+- **刻意未提交**：`scripts/gemini_worker.py`、兩個 pytest 會自動收集的原始測試檔與本機 ZIP 快照（`0016_index_cancel_lease.*.draft` 保留於 `drafts/` 供元件測試參考，已由正式 `apps/api/migrations/versions/0016_index_cancel_lease.*` 取代）。
 - Worker、Cleaner `DELETE`、正式套用 `0016` 持續封鎖；未 Push。
 
 **最新交接點（Python 可信 Broker / Writer / Watchdog 執行層完成）：** 接續 `96a2001`，新增 [document_index_broker.py](../../apps/api/src/document_index_broker.py) 與 [test_document_index_broker.py](../../apps/api/tests/test_document_index_broker.py)，並擴充 [test_index_auth_consume_postgres.py](../../apps/api/tests/test_index_auth_consume_postgres.py) 真實雙登入整合測試。實作雙資料庫角色分離（`SqlBrokerDatabase`／`SqlWriterDatabase`）、單調時鐘去偏與背景有界重驗 Watchdog、NUL 位元組拒斥、`from None` 例外清洗及無原文 `reconcile_completion` 對帳（獨立新連線）。本機單元測試 **22 tests（20 OK, 2 skipped）**、隔離 PostgreSQL `--consume` **38＋1 passed**，雙角色 `pro` 唯讀複驗皆 **PASS**，已通過 Gitleaks／Hook 提交至本機 `dev/m2-02-wip`（不 Push）。`document_index_worker.run_job()` 持續維持停用、`0013` 維持草稿；真實無網路 Parser 容器邊界、PostgreSQL 伺服器端 `terse` stderr 日誌與 MinIO 端到端待後續切片完成。

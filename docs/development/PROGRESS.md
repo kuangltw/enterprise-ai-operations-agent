@@ -47,6 +47,14 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
   - 同步更新 [test_document_index_broker.py](../../apps/api/tests/test_document_index_broker.py) 與 [test_document_index_launchers.py](../../apps/api/tests/test_document_index_launchers.py) 並補測介面隔離、漂移不吞噬與逾時 Session 隔離；三模組單元測試 **Ran 48 tests - OK (skipped=2)**。
   - `agy-architect` 與 `agy-security-reviewer`（`pro` 唯讀替代審查）均給予切片二限定 **PASS**（待 Sol High 最終覆核；真實 DB 與 E2E 串接待切片三正式化 `0016` 後驗證）。
 
+- **切片三（正式化 `0016_index_cancel_lease` Migration 與 Postgres 整合測試，`f24bd89`）**：
+  - 正式新增 [0016_index_cancel_lease.py](../../apps/api/migrations/versions/0016_index_cancel_lease.py) 與 [0016_index_cancel_lease.sql](../../apps/api/migrations/versions/0016_index_cancel_lease.sql)（補齊 PG16 多 grantor 防護），並對齊 [test_index_auth_consume_postgres.py](../../apps/api/tests/test_index_auth_consume_postgres.py)（含新增真實 Postgres 下舊 Watchdog 呼叫 `SqlBrokerDatabase.cancel_lease` 不影響新持有者完成 `finish()`）與 [run_index_grant_isolated.py](../../scripts/testing/run_index_grant_isolated.py)。
+  - 實測：`run_index_default_acl_component_isolated.py` **6 passed (0.23s)**；`--fenced` **29 passed, 37 deselected (10.45s)** + 真實 `alembic upgrade 0015 -> ! --sql -> 0016 -> 冪等 -> ! downgrade -1`；`--consume` **36+1 passed**；預設 grant **44+1 passed**；`--epoch` **26 passed**。`agy-architect` 與 `agy-security-reviewer`（`pro` 唯讀替代審查）均給予切片三限定 **PASS**（待 Sol High 最終覆核）。
+- **切片四（`0016 head` 真實容器 E2E、全回歸與文件同步）**：
+  - 更新 [test_index_e2e_isolated.py](../../apps/api/tests/test_index_e2e_isolated.py)（斷言 `0016_index_cancel_lease`、`cancel_job` 對 `agent_index_broker` 遭拒、`cancel_lease` 可用）與 [run_index_e2e_isolated.py](../../scripts/testing/run_index_e2e_isolated.py)，同步更新 [ADR-M2-02-INDEX-AUTHORIZATION.md](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)、[SCHEMA.md](../database/SCHEMA.md) 與 [M2-02-HANDOFF.md](M2-02-HANDOFF.md)。
+  - 實測：`python3 -B scripts/testing/run_index_e2e_isolated.py` → **3 passed in 4.58s**（`0001 -> 0016` 升級、MinIO 唯讀抓取、`--network=none` 容器、`terse` 日誌脫敏與真實容器超時／撤權強殺經 `cancel_lease` 收斂）；`run_key_registry.py` **51 passed**（9+9+10+1+22）；`0016 head` M1/M2-01 回歸 **38 passed, 25 skipped, 1 deselected**。
+  - 仍未解除項目：真實啟動監督窗口（P1）、daemon 查詢／移除失敗與啟動中逾期／晚到 create 故障注入測試、`run_job()` 持續停用、Cleaner `DELETE` 持續封鎖；合併／部署前仍待 `gpt-6.1-sol / high` 最終覆核；未 Push。
+
 ## 2026-11-27 M2-02 合成 gate 複審修正（進行中）
 
 - 五小時額度初查剩餘 100%。先修復上輪合成 gate 審查的 READY 目標窗口可達性、HTTP handler 回收與 SCM_RIGHTS 檔案描述符處理；命中隔離安全／並行／復原強制升級，Migration／約束 0、跨至少三模組 0、重現／規格證據已知 0，合計 0 分。沿用 2026-11-26 已核對 Sol High Architect／Security Reviewer 執行事件的前置審查；修正後必須重跑並由兩角色獨立複驗。

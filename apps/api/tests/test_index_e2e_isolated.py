@@ -92,10 +92,12 @@ def _sanitized_docker_env() -> dict[str, str]:
 
 def _verify_head_migrations(admin_engine) -> None:
     with admin_engine.begin() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0015_index_auth_consume"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0016_index_cancel_lease"
         assert db.scalar(text("SELECT to_regnamespace('index_auth_epoch')")) is not None
         assert db.scalar(text("SELECT to_regnamespace('index_auth_grant')")) is not None
         assert db.scalar(text("SELECT to_regnamespace('index_worker')")) is not None
+        assert not db.scalar(text("SELECT has_function_privilege('agent_index_broker', 'index_worker.cancel_job(uuid,text)', 'EXECUTE')"))
+        assert db.scalar(text("SELECT has_function_privilege('agent_index_broker', 'index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)', 'EXECUTE')"))
 
 
 def _assert_zero_parser_containers(docker_ctx: str) -> None:
