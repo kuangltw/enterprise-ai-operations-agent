@@ -299,10 +299,13 @@ def verify_local_docker_engine(
     docker_context: str,
     *,
     run_fn: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    timeout: float = 10.0,
 ) -> str:
     """驗證指定本機 Docker context 端點，防止透過 DOCKER_HOST 劫持至遠端 daemon。"""
     if not isinstance(docker_context, str) or docker_context not in _ALLOWED_DOCKER_CONTEXTS:
         raise ValueError("unsupported docker context")
+    if type(timeout) not in (int, float) or not 0 < timeout <= 10.0:
+        raise ValueError("invalid Docker context timeout")
     res = run_fn(
         [
             "docker",
@@ -317,7 +320,7 @@ def verify_local_docker_engine(
         check=True,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=timeout,
         env=_sanitized_docker_env(),
     )
     endpoint = res.stdout.strip()
@@ -372,7 +375,16 @@ class DockerParserHandle:
         reject_expired_start()
         validated_image = validate_immutable_parser_image(image)
         ctx = docker_context if docker_context is not None else _default_docker_context()
-        verify_local_docker_engine(ctx, run_fn=run_fn)
+        preflight_timed_out = False
+        try:
+            verify_local_docker_engine(
+                ctx, run_fn=run_fn, timeout=min(10.0, hard_deadline - last_now),
+            )
+        except subprocess.TimeoutExpired:
+            # 這裡只有唯讀查核，尚未建立任何 Parser 資源。
+            preflight_timed_out = True
+        if preflight_timed_out:
+            raise StageStartupExpired("parser startup deadline exceeded")
         reject_expired_start()
 
         self._docker_context = ctx

@@ -502,7 +502,8 @@ def test_e2e_negative_pdfs_and_cross_tenant_minio_rejection(e2e_env) -> None:
         assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
 
 
-def test_e2e_parser_releases_no_pdf_if_startup_preflight_crosses_deadline(e2e_env) -> None:
+@pytest.mark.parametrize("context_times_out", [False, True], ids=["late-response", "context-timeout"])
+def test_e2e_parser_releases_no_pdf_if_startup_preflight_times_out(e2e_env, context_times_out) -> None:
     """只使用合成 PDF，驗證實際容器未在等待啟動期間的截止後讀到內容。"""
     marker = "synthetic-startup-deadline"
     pdf = _make_pdf([marker])
@@ -516,6 +517,9 @@ def test_e2e_parser_releases_no_pdf_if_startup_preflight_crosses_deadline(e2e_en
         nonlocal injected
         result = subprocess.run(args, **kwargs)
         if deadline is not None and args[3:5] == ["context", "inspect"]:
+            if context_times_out:
+                injected = True
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
             delay = max(0.0, deadline + 0.05 - time.monotonic())
             assert delay <= 4.0, "測試只容許有界的啟動延遲"
             time.sleep(delay)

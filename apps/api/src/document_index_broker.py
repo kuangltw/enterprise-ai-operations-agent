@@ -39,7 +39,7 @@ class WorkerCommitUnknownError(WorkerDatabaseError):
 
 
 class StageStartupExpired(TimeoutError):
-    """啟動器在建立子程序之前確認階段已逾期。"""
+    """尚未建立子程序時，因查核逾時或階段期限失效而拒絕啟動。"""
 
 
 class WorkerStageProcessError(RuntimeError):

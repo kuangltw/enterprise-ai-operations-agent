@@ -2,6 +2,9 @@
 
 ## 2026-11-27 M2-02 真實容器啟動截止驗收
 
+- 後續切片：唯讀 Docker context 查核以原階段剩餘預算為上限，最多 10 秒。查核的 `TimeoutExpired` 在建立身分檔及 Popen 前轉為固定拒絕，Broker 嘗試取消對應租約。初評及差異複評命中安全架構與復原，未改公開介面或 Migration。Architect 與 Security Reviewer 限定複驗通過。
+- Windows Launcher／Broker 單元測試 **35 passed**。WSL 隔離 E2E **5 passed**，分別驗證 Docker 查核跨截止才成功回覆及成功查核後注入 `TimeoutExpired`，均零容器啟動、零區塊且租約收斂。本輪未令實際 daemon 卡住，也未涵蓋 `Popen` 本身阻塞。
+
 - 限定修正已通過。Broker 與 Parser 啟動器共用單調時鐘域；Parser 在入口、Docker 查核返回後與送出建立請求前核對原期限。確認尚未建立程序時，以完整租約嘗試取消。初評與差異複評均命中安全架構、並行與復原強制升級，跨 Broker／Launcher／驗收測試 +2。Architect 與 Security Reviewer 對此切片限定複驗通過。
 - 同一故障注入改驗零 Docker 啟動、零 PDF、租約工作為 `failed/watchdog_timeout`、零區塊及無 Parser 殘留。WSL 隔離 E2E **4 passed**，Windows Broker／Launcher／Worker 單元 **50 passed**。Windows 誤以 wildcard 收集 PostgreSQL 模組時缺少 pytest，以指定三個 unittest 模組重跑通過。
 - 本切片只封住 Docker 查核成功返回但期限已過的窗口；尚未處理 Popen 阻塞、晚到建立、MinIO 啟動資料閘門、獨立監督者存續及 daemon 失聯。整體 P1 與合併限制維持。既有四個未追蹤檔已移至 Git 忽略的 `test-results/local-m2-02-20261127/`，保留原相對路徑與 SHA-256 清單。

@@ -399,6 +399,25 @@ class MinioFetchHandleTests(unittest.TestCase):
 
 
 class DockerParserHandleTests(unittest.TestCase):
+    def test_readonly_docker_check_uses_stage_budget_and_timeout_cannot_start(self) -> None:
+        timeouts = []
+
+        def timed_out(args, **kwargs):
+            timeouts.append(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+        with tempfile.TemporaryDirectory() as root, patch.object(tempfile, "tempdir", root):
+            for deadline in (10.0, 100.0):
+                with self.assertRaises(StageStartupExpired) as caught:
+                    DockerParserHandle(
+                        b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=deadline,
+                        clock=lambda: 8.5, docker_context="default", run_fn=timed_out,
+                        popen_fn=lambda *args, **kwargs: self.fail("查核逾時不得啟動"),
+                    )
+                self.assertIsNone(caught.exception.__context__)
+            self.assertEqual(timeouts, [1.5, 10.0])
+            self.assertEqual(list(Path(root).iterdir()), [])
+
     def test_preflight_cannot_start_parser_on_or_after_deadline(self) -> None:
         for sample in (10.0, 11.0, float("nan"), 8.0, True):
             with self.subTest(sample=sample):
