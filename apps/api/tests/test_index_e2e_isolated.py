@@ -502,9 +502,9 @@ def test_e2e_negative_pdfs_and_cross_tenant_minio_rejection(e2e_env) -> None:
         assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
 
 
-@pytest.mark.parametrize("context_times_out", [False, True], ids=["late-response", "context-timeout"])
-def test_e2e_parser_releases_no_pdf_if_startup_preflight_times_out(e2e_env, context_times_out) -> None:
-    """只使用合成 PDF，驗證實際容器未在等待啟動期間的截止後讀到內容。"""
+@pytest.mark.parametrize("fault", ["late-response", "context-timeout", "late-popen"])
+def test_e2e_parser_releases_no_pdf_if_startup_times_out(e2e_env, fault) -> None:
+    """對實際 Parser 啟動流程注入逾時，檢查無 PDF 寫入與租約結果。"""
     marker = "synthetic-startup-deadline"
     pdf = _make_pdf([marker])
     job, version, _ = _upload_and_accept_pdf(e2e_env, pdf)
@@ -512,25 +512,76 @@ def test_e2e_parser_releases_no_pdf_if_startup_preflight_times_out(e2e_env, cont
     injected = False
     parser_received_pdf = False
     started = 0
+    written = 0
+    created_cid = None
+    start_observation_failed = False
+
+    def cross_deadline():
+        nonlocal injected
+        assert deadline is not None
+        delay = max(0.0, deadline + 0.05 - time.monotonic())
+        assert delay <= 4.0, "測試只容許有界的啟動延遲"
+        time.sleep(delay)
+        assert time.monotonic() >= deadline
+        injected = True
 
     def delayed_inspect(args, **kwargs):
         nonlocal injected
         result = subprocess.run(args, **kwargs)
         if deadline is not None and args[3:5] == ["context", "inspect"]:
-            if context_times_out:
+            if fault == "context-timeout":
                 injected = True
                 raise subprocess.TimeoutExpired(args, kwargs["timeout"])
-            delay = max(0.0, deadline + 0.05 - time.monotonic())
-            assert delay <= 4.0, "測試只容許有界的啟動延遲"
-            time.sleep(delay)
-            assert time.monotonic() >= deadline
-            injected = True
+            if fault == "late-response":
+                cross_deadline()
         return result
 
+    class MeasuredInput:
+        def __init__(self, pipe):
+            self.pipe = pipe
+
+        def write(self, data):
+            nonlocal written
+            count = self.pipe.write(data)
+            written += count
+            return count
+
+        def __getattr__(self, name):
+            return getattr(self.pipe, name)
+
     def track_start(args, **kwargs):
-        nonlocal started
+        nonlocal started, created_cid, start_observation_failed
+        if fault == "late-popen":
+            assert deadline is not None and time.monotonic() < deadline
         started += 1
-        return subprocess.Popen(args, **kwargs)
+        proc = subprocess.Popen(args, **kwargs)
+        try:
+            assert proc.stdin is not None
+            proc.stdin = MeasuredInput(proc.stdin)
+            if fault == "late-popen":
+                cidfile = Path(args[args.index("--cidfile") + 1])
+                while time.monotonic() < deadline:
+                    try:
+                        candidate = cidfile.read_text(encoding="ascii").strip()
+                    except FileNotFoundError:
+                        candidate = ""
+                    if len(candidate) == 64 and all(ch in "0123456789abcdef" for ch in candidate):
+                        state = subprocess.run(
+                            ["docker", "--context", e2e_env["docker_ctx"], "inspect",
+                             "--format", "{{.Id}} {{.State.Running}}", candidate],
+                            capture_output=True, text=True, check=True, timeout=2,
+                        )
+                        if state.stdout.strip() != f"{candidate} true":
+                            time.sleep(0.01)
+                            continue
+                        created_cid = candidate
+                        break
+                    time.sleep(0.01)
+                cross_deadline()
+        except Exception:
+            # 記下診斷失敗，仍歸還 Popen 以取得完整 handle 及精確清理能力。
+            start_observation_failed = True
+        return proc
 
     base_parser = create_docker_parser_launcher(
         e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"],
@@ -542,9 +593,12 @@ def test_e2e_parser_releases_no_pdf_if_startup_preflight_times_out(e2e_env, cont
         deadline = hard_deadline
         handle = base_parser(pdf_bytes, hard_deadline)
         try:
+            assert not start_observation_failed, "無法觀察本次 Parser 啟動"
             # 讓 Parser 在 launcher 返回前完成，以免 Watchdog 搶先清理而掩蓋釋出。
-            assert handle.wait(5.0) == 0, "逾期後啟動的合成 Parser 未完成"
-            parser_received_pdf = marker.encode("ascii") in handle.read_result()
+            result = handle.wait(5.0)
+            assert result is not None, "逾期後啟動的合成 Parser 未退出"
+            if result == 0:
+                parser_received_pdf = marker.encode("ascii") in handle.read_result()
             return handle
         except BaseException:
             try:
@@ -575,9 +629,18 @@ def test_e2e_parser_releases_no_pdf_if_startup_preflight_times_out(e2e_env, cont
             text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
             {"v": version},
         ) == 0
-    assert injected, "未打到 Parser 建構期間的啟動檢查"
+    assert injected, "未打到 Parser 的目標啟動窗口"
     assert not parser_received_pdf, "截止後啟動的真實容器已解析合成 PDF"
-    assert started == 0, "啟動查核逾期後仍送出 Docker 建立請求"
+    assert written == 0, "截止後仍向 Docker 輸入管線寫入 PDF"
+    assert started == int(fault == "late-popen"), "Docker 送出了非預期的建立請求"
+    if fault == "late-popen":
+        assert created_cid is not None, "Docker 在截止前沒有產生實際容器識別"
+        remaining = subprocess.run(
+            ["docker", "--context", e2e_env["docker_ctx"], "ps", "-aq", "--no-trunc",
+             "--filter", f"id={created_cid}"],
+            capture_output=True, text=True, check=True, timeout=3,
+        )
+        assert remaining.stdout.strip() == "", "本次完整容器 ID 仍存在"
 
 
 def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_env) -> None:

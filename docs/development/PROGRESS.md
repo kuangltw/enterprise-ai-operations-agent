@@ -2,6 +2,10 @@
 
 ## 2026-11-27 M2-02 真實容器啟動截止驗收
 
+- 第三切片在 stdin 首次寫入前以原時間及同一時鐘再檢查有效性。拒絕時關閉空白 stdin、保留原始 handle 給 Watchdog 回收，即使程序回傳 0 也拒絕輸出。初評與差異複評命中安全架構、並行及復原強制升級，限定於輸入執行緒與隔離回歸。架構及資安限定複驗通過。
+- Windows Launcher／Broker 單元 **36 passed**。最終 WSL 隔離 E2E **6 passed**，其中真實 Popen 在期限內送出，測試以完整 CID 及 Docker inspect 確認容器運行，注入延遲至期限後才回傳。主機端 stdin 成功寫入 0 位元組，工作收斂為逾時、資料庫 0 區塊，精確 CID 後查不存在。較早一輪此修正的晚回傳案例已通過，但既有在途撤權／逾時測試報清理未確認，最終重跑通過，原因尚未獨立確認。
+- 獨立存續監督、Popen 永不回傳、晚到 create、MinIO 授權放行及 daemon 失聯仍未完成。官方五小時剩餘 13%，依規範完成本切片提交後停止新工作，維持 M2-02 整體 P1 與合併限制。
+
 - 後續切片：唯讀 Docker context 查核以原階段剩餘預算為上限，最多 10 秒。查核的 `TimeoutExpired` 在建立身分檔及 Popen 前轉為固定拒絕，Broker 嘗試取消對應租約。初評及差異複評命中安全架構與復原，未改公開介面或 Migration。Architect 與 Security Reviewer 限定複驗通過。
 - Windows Launcher／Broker 單元測試 **35 passed**。WSL 隔離 E2E **5 passed**，分別驗證 Docker 查核跨截止才成功回覆及成功查核後注入 `TimeoutExpired`，均零容器啟動、零區塊且租約收斂。本輪未令實際 daemon 卡住，也未涵蓋 `Popen` 本身阻塞。
 

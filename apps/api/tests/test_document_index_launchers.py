@@ -399,6 +399,29 @@ class MinioFetchHandleTests(unittest.TestCase):
 
 
 class DockerParserHandleTests(unittest.TestCase):
+    def test_feeder_rejects_output_even_if_expired_parser_returns_success(self) -> None:
+        observed = iter((7.0, 8.0, 9.0, 10.0))
+        run_fn, _ = self._ok_run_fn()
+        processes = []
+
+        def popen(args, **kwargs):
+            proc = _FakePipePopen(args, stdout_bytes=b'{"pages":["synthetic"]}')
+            processes.append(proc)
+            return proc
+
+        handle = DockerParserHandle(
+            b"%PDF-1.4\nok", image=self.IMAGE, hard_deadline=10.0,
+            clock=observed.__next__, docker_context="default", popen_fn=popen, run_fn=run_fn,
+        )
+        try:
+            self.assertEqual(handle.wait(2.0), 1)
+            self.assertEqual(processes[0].stdin_received, b"")
+            self.assertEqual(handle.failure_reason, "transient")
+            with self.assertRaisesRegex(ValueError, "startup input rejected"):
+                handle.read_result()
+        finally:
+            handle.discard()
+
     def test_readonly_docker_check_uses_stage_budget_and_timeout_cannot_start(self) -> None:
         timeouts = []
 

@@ -445,6 +445,7 @@ class DockerParserHandle:
         ]
 
         self._stop_event = threading.Event()
+        self._startup_input_rejected = threading.Event()
         self._overflow = threading.Event()
         self._buf_lock = threading.Lock()
         self._stdout_buf = bytearray()
@@ -478,7 +479,7 @@ class DockerParserHandle:
             raise
 
         self._stdin_thread = threading.Thread(
-            target=self._feed_stdin, name="pdf-parser-stdin", daemon=True
+            target=self._feed_stdin, args=(reject_expired_start,), name="pdf-parser-stdin", daemon=True
         )
         self._stdout_thread = threading.Thread(
             target=self._read_stream,
@@ -496,12 +497,18 @@ class DockerParserHandle:
         self._stdout_thread.start()
         self._stderr_thread.start()
 
-    def _feed_stdin(self) -> None:
+    def _feed_stdin(self, check_startup_deadline: Callable[[], None]) -> None:
         stdin = self._proc.stdin
         data = self._pdf_ref
         self._pdf_ref = None
         try:
             if stdin is None or data is None:
+                return
+            # Popen 或執行緒排程可能已跨截止。關閉空白 stdin，保留 handle 供 Watchdog 回收。
+            try:
+                check_startup_deadline()
+            except StageStartupExpired:
+                self._startup_input_rejected.set()
                 return
             view = memoryview(data)
             offset = 0
@@ -611,6 +618,8 @@ class DockerParserHandle:
 
     @property
     def failure_reason(self) -> str | None:
+        if self._startup_input_rejected.is_set():
+            return "transient"
         if self._overflow.is_set():
             return "limit"
         with self._buf_lock:
@@ -647,7 +656,7 @@ class DockerParserHandle:
         if not self._cleaned_daemon and time.monotonic() >= deadline:
             return None
         self._ensure_post_exit_clean(deadline)
-        return rc
+        return 1 if self._startup_input_rejected.is_set() else rc
 
     def wait(self, timeout: float) -> int | None:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
@@ -748,6 +757,8 @@ class DockerParserHandle:
     def read_result(self) -> bytes:
         if self._discarded:
             raise ValueError("parser handle already discarded")
+        if self._startup_input_rejected.is_set():
+            raise ValueError("parser startup input rejected")
         if self._overflow.is_set():
             raise ValueError("parser output limit exceeded")
         if self._proc.poll() != 0 or any(
