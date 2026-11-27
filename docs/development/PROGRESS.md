@@ -2,6 +2,10 @@
 
 ## 2026-11-27 M2-02 啟動監督前置查核
 
+- 第二切片採用合成 PostgreSQL intent fence 作為單一狀態權威的原型。初評與差異複評皆命中交易、鎖定、並行及復原強制升級，測試 fixture 新增資料約束 +2，未修改正式 Migration 或公開契約。架構及資安前置設計與差異複驗均核對為 `gpt-6.1-sol / high`。
+- `python -B scripts/testing/run_synthetic_supervisor_fence.py` 在 Docker 29.9.3 一次性 PostgreSQL 取得 7 passed。實測兩種 begin／restart 順序及同版本 begin，均核對實際 blocker PID、commit／rollback 與最終狀態。另開連線觀察結果的案例只模擬呼叫者未取得回覆，未注入實際連線中斷。
+- 合成 fixture 只有一個固定 scope，舊 epoch、舊版本與不同 intent 無法增寫，unknown 無復活入口。此原型未進 Alembic，沒有下載、解析或啟動授權。PostgreSQL 使用 tmpfs，測試不證明實體重啟耐久或快照防回滾。正式方案下一段須建立可信 bootstrap 與備份還原後的隔離及對帳契約，再接獨立 supervisor 與惰性資料閘門。
+
 - 本輪初評：範圍為啟動監督、持久 intent 與資料釋出閘門；命中安全架構、並行與復原強制升級，跨模組 +2、規格尚待細化 +2，共 4 分。先進行 Architect 與 Security Reviewer 唯讀前置設計，實作及最終差異仍須依規範核對角色實際模型與推理強度後完成獨立複驗。
 - 前置建議：先處理 Linux 私有儲存的單寫入者、原子狀態及保守重啟分類，再分別實作存續 supervisor、惰性下載與 Parser 資料閘門。啟用後 supervisor 中斷時，Parser 容器尚缺經驗證的自主停止期限；持久化防回滾、可信 bootstrap、儲存路徑、時鐘域及秘密交付仍須在實作前確立。現有記憶體 ledger、checkpoint codec 與合成 gate 均不能作為已完成的持久監督證據。
 - 已從 Codex rollout 的 `turn_context` 核對 Architect（`01a21d77-dcda-7812-af86-274a2e05cbd8`）與 Security Reviewer（`01a21d77-eb7d-7fb0-8f73-f21218919fee`）的前置設計及複驗使用 `gpt-6.1-sol / high`。
