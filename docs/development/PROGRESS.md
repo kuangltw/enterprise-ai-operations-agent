@@ -25,11 +25,72 @@
 
 RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT-500.md)保留。
 
+## 2026-11-27 M2-02 合成 gate 複審修正（進行中）
+
+- 五小時額度初查剩餘 100%。先修復上輪合成 gate 審查的 READY 目標窗口可達性、HTTP handler 回收與 SCM_RIGHTS 檔案描述符處理；命中隔離安全／並行／復原強制升級，Migration／約束 0、跨至少三模組 0、重現／規格證據已知 0，合計 0 分。沿用 2026-11-26 已核對 Sol High Architect／Security Reviewer 執行事件的前置審查；修正後必須重跑並由兩角色獨立複驗。
+- 測試只限 WSL 合成資料與 loopback，不接正式 MinIO／Parser、不使用真實憑證。原 8 項 PASS 不足以證明先前缺失的 READY 可達性或 handler 清理；實驗仍在未追蹤檔案，正式啟動 P1、`0016` 與 Worker 放行皆未解除。
+- 取得合成 READY 與 SCM_RIGHTS FD 殘留的有效 RED 後，修正 child 並將測試 server 改為同步、有界回收；新增已排入 activation 後 EOF 不代表撤權等測試。主代理與 tester 分別在 WSL **10 tests OK**；Architect 與 Security Reviewer 對原缺口的限定複驗 PASS（兩角色 WSL 受限，未自行取得 Linux 實測）。3 個實驗／測試／說明檔經暫存差異、Gitleaks 及 Hook 後提交 `fa3e693`；未 Push。READY 只證明測試可達性，健康 harness、直接 child 的結果不能證明 OS 父死亡、trusted supervisor、MinIO SDK、晚到 Docker create 或正式 P1 已解除。
+- 下一小任務僅針對 `0016` default ACL 判斷設計獨立隔離元件測試，保留草稿固定拒絕、不使用正式資料庫；命中授權、交易及 migration 強制升級，Migration／約束 +2、跨至少三模組 0、規格／環境待明 +2，初評 4 分。已指派先前執行事件可核對為 `gpt-6.1-sol / high` 的兩角色進行前置設計；取得結果前不執行該草稿或移除阻擋。
+- 前置設計及 runner／測試複審後，外層強殺 timeout 已移除以免略過內層清理，並驗證 revision 唯一。主代理在一次性本機 Docker PostgreSQL 實際以 Alembic 升級至 `0015_index_auth_consume`，只執行固定標記與 SHA-256 核對的 default ACL predicate：**6 passed**，涵蓋全域／schema 陽性、其他 owner／schema／table 陰性及獨立新連線回滾。未執行整份 `0016`，草稿 guard 原樣保留且不在正式 versions。按本輪精確名稱查詢容器、網路與映像標籤均無殘留；不代表 Docker 所有未知建立或其他資源的清理已證明。
+- 完整 SQL 草稿、元件 runner 與測試三檔經兩角色限定審查同意僅作「禁止套用草稿＋元件測試」保存；暫存版逐檔 LF SHA-256 與 Architect 受審差異一致，Gitleaks 及 Hook 通過後提交 `8b9214d`，未 Push。不含 `0016` Python 草稿及其他既有變更，亦不放行完整 `0016`。
+- 本輪最後官方五小時額度剩餘 **13%**，依 `AGENTS.md` 停止啟動新工作。保留現有未提交變更與 Python 草稿；完整 `0016` migration、Broker 租約取消接線與真實啟動監督仍未完成。不得啟用 Worker、Cleaner DELETE、正式套用 `0016` 或宣稱 M2-02 可放行；未 Push。
+- Git 紀錄中另出現本輪主代理未建立的 `1ee6468`（保存 Gemini Worker 設定與分派限制），位於 `fa3e693` 之前；來源未核實，保留現況、不修改歷史。後續接手應先確認實際 HEAD／Status 與該提交內容。
+
+## 2026-11-26 啟動契約純資料切片（未放行真實啟動）
+
+- 接續 11-25 額度限制中斷的未提交差異。五小時額度初查剩餘 100%；既有 Architect／Security Reviewer 的前置設計命中安全架構、並行與復原強制條件，加分 0。兩位本輪獨立複審的啟動事件確認為 `gpt-6.1-sol / high`。
+- 擴充既有純記憶體 ledger 的合成 activation 投影與一次性狀態檢查；不提供 Docker／MinIO 操作能力，所有實際操作授權為 False。舊 checkpoint 對 activation 與遭竄改的操作旗標拒絕編碼。詳見 [ledger 契約](M2-02-LEDGER-CONTRACT.md)。
+- 雙角色初審指出舊 checkpoint 漏驗新旗標，以及 activation 未啟用或錯序時期限檢查可能先改變狀態；均先取得 RED 再修正，Architect 與 Security Reviewer 限定複驗 PASS。新增表格測試涵蓋可達狀態、版本優先與截止邊界。
+- 主代理 Windows 三模組 **48 tests OK**；ledger／checkpoint 初步 **37 tests OK**，修正後 WSL 七組合成清理測試 **88 tests OK**（輸出 `probe not executed`，未執行真實儲存探針）。Windows 擴大測試曾因缺少 Linux `resource`／`fcntl` 產生 2 個匯入錯誤；WSL 第一次因未設定 `PYTHONPATH` 產生 2 個匯入錯誤，補上後成功。Docker／MinIO 真實端到端與新 `0016` 測試未執行。
+- 此切片不證明真實 activation gate、啟動期間的晚到 create／Popen、外部 supervisor、持久化或整組容器清理；啟動窗口 P1、租約取消 fence 與正式環境放行仍未完成。
+- 純資料 ledger／checkpoint、對應測試與契約共 5 檔，經暫存差異檢查、Gitleaks 及提交 Hook 通過後提交 `6b5789c`；未 Push。其他既有程式、測試、規範與交接變更未包含於此提交。
+- 下一小任務為真實 Parser／MinIO 啟動窗口的前置設計，命中安全架構、並行與復原強制升級；Migration／約束 0、跨至少三模組待實作確認 0、規格／隔離機制未明 +2，設計範圍 2 分。沿用已確認 `gpt-6.1-sol / high` 的 Architect 與 Security Reviewer 分別設計並複審，修正啟用後機密通道、在途 create、supervisor 中斷與 unknown 結案語意後限定 PASS。提案見 [啟動監督設計](M2-02-STARTUP-SUPERVISION.md)，僅設計、不解除 P1；文件經暫存掃描與 Hook 後提交 `a640202`，未 Push。
+- 後續候選為獨立合成 MinIO gate 實驗的前置設計：不接正式 launcher、不使用真實憑證或資料；命中隔離安全、並行與復原強制條件，Migration／約束 0、跨模組 0、規格／執行邊界未明 +2，合計 2 分。Architect／Security Reviewer 已指派唯讀前置設計；取得結果前不啟動子程序或本機服務。
+- 雙角色前置設計已完成：Linux／WSL 的合成 child 使用私有 `SOCK_SEQPACKET` 與同時鐘域絕對期限；activation 前不取得本機 HTTP fixture port，合法 activation 後只對固定 loopback 路徑送一次合成 GET。封包截斷／ancillary／錯身分／期限／EOF 一律拒絕；由獨立測試父程序查請求計數及 child reap。只證明健康測試父程序下的合成情境，不證明正式 MinIO SDK、外部 supervisor、晚到 Docker create 或跨時鐘域安全，不解除啟動 P1。tester 先取得缺 helper 的 RED，實作與其餘負向測試進行中。
+- 本機 WSL 對合成 gate 測試 **8 tests OK**；初步架構複審指出負向測試尚未證明 child 已到達 gate 窗口，且 HTTP handler 收尾仍需強化，不能把此結果視為切片驗收。安全複審另指出不得把 EOF 當成能撤銷已入列 activation，以及收到的 SCM_RIGHTS 應明確關閉的資源管理問題。實驗 source／tests 仍為未追蹤草稿，未提交；真實 P1 未解除。
+- 雙角色最終限定複審：Architect 為 REQUEST CHANGES，須增加只證明測試可達性的合成 READY、驗完整固定請求並確實回收 handler；Security Reviewer 指出須明確關閉收到的 SCM_RIGHTS FD，並分別驗證 handler／socket 的有界回收。EOF 測試不是父程序死亡證據，已入列 activation 也不因 sender 關閉就必然撤銷。額度恢復後先補負向測試與修正，再交兩角色重驗；本輪未進一步執行或修改該實驗。
+- 五小時額度最後查詢剩餘 **11%**，依停止政策不啟動新工作；先前已啟動的限定複審與交接完成後停止。未 Push、未啟用 Worker 或 Cleaner DELETE；既有未提交工作均保留。
+
+## 2026-11-25 租約取消草稿續作（進行中）
+
+- 初評範圍為 `0016` 租約取消草稿與隔離 PostgreSQL 測試，命中授權、交易／鎖、並行及復原強制升級；Migration／約束 +2、影響至少三模組 +2、既有故障已有靜態證據 0，合計 4 分。沿用 2026-11-24 已核對實際 `gpt-6.1-sol / high` 啟動事件的 Architect 與 Security Reviewer 前置設計；完成後須依完整差異再評分並由兩角色獨立複審。
+- 五小時額度初查剩餘 99%；每週不作停止門檻。Gemini 工作樹隔離、AGY 設定繼承與逾時後程序停止仍未完成驗證，依 `AGENTS.md` 不分派專案開發；先由專案 implementer／tester 分別處理草稿與隔離測試。草稿仍不得進入正式 Alembic 路徑，亦不得用於正式資料庫。
+- 獨立切片：續期後寫回仍使用舊期限，命中授權、並行與復原強制條件；Migration／約束 0、跨至少三模組 0、已重現故障 0，總分 0。沿用已核對 Sol High Architect／Security Reviewer 啟動事件的前置設計，新增 `StageResult` 傳遞交易確認的更新期限，保持 lease 總期限上限。先取得缺少新回傳契約的 RED，再以合成資料測跨原期限與總期限拒絕；完整測試和兩角色差異複驗仍待完成。
+- Architect 針對期限傳遞限定複驗 PASS；Security Reviewer 以合成資料重現新增 `StageResult` 在例外 frame 保留原文參照的 P2，取得 RED 後修正結果物件清除，主代理三模組 **48 tests OK**，安全角色對此 P2 與期限傳遞限定重驗 **PASS**。此測試不證明第三方監控不會擷取其他 frame 或執行中資料。
+- `0016` 草稿增加鎖前 timeout、函式 default ACL 與函式 ACL 白名單；因 schema／資料物件、約束／trigger 及現有合法服務登入角色閉包尚不完整，草稿入口刻意固定拒絕執行，不得移除阻擋或套用。安全角色指出此拒絕只對會中止交易或停止出錯的執行器有效，不保證 `psql` 預設逐語句執行會停下，禁止手動套用整份草稿。測試新增循序及有 blocker PID 的並行與 default ACL 漂移草稿，僅 AST 靜態解析，未收集或執行；固定拒絕仍存在時不得把任意失敗解讀為漂移檢查成功。
+- 雙角色複核同意草稿只能隔離保存；並指出測試可能因固定阻擋而假通過。測試 helper 現在偵測草稿固定阻擋並明確失敗；仍需隔離的乾淨 `0015` baseline 及能識別 default ACL 專屬拒絕的證據，不能把其他 preflight 失敗視為成功。新增測試檔 AST 解析 OK，資料庫測試仍未執行。
+- 啟動窗口安全前置設計：Architect 與 Security Reviewer 建議先擴充既有純記憶體 ledger，模擬 prepare／身分核對／授權與 activation eligibility；命中安全架構、並行及復原強制條件，加分 0，合計 0 分。兩角色實際啟動事件均為 `gpt-6.1-sol / high`。此切片不接真實 launcher、不得傳 PDF 或執行 GET，實際啟動授權固定 false；late create、supervisor、持久化及整組清理仍未證明，完成後不得解除 P1。
+
+## 2026-11-24 額度停止政策修正
+
+- 依主人要求，將 `AGENTS.md` 與 [自主開發循環](AUTONOMOUS_LOOP.md)的停止門檻明確改為只看官方五小時視窗：剩餘 ≤15% 停止啟動新工作；每週剩餘額度不作為停止門檻。速率限制、額外付費及無法確認五小時額度時的停止條件維持不變。
+- 下方歷史停止紀錄保留當時採用的規範與實際決策，不代表目前每週門檻仍適用。
+- 本輪依新規範續作：五小時視窗剩餘 99%。清理 overflow starvation 命中並行與隔離安全強制升級；Migration／約束 0 分、跨模組 0 分、已重現故障 0 分，總分 0，仍須 Architect 與 Security Reviewer 前置設計及修正後複驗。兩角色實際啟動事件確認為 `gpt-6.1-sol / high`。
+- 先建立「超限後 CLI 阻塞」回歸並取得 RED，再在 `wait()` 入口優先檢查 overflow；補充等待途中發生 overflow 且下輪應優先回收的模擬案例。Windows Python 三模組 **46 tests OK**；Architect 與 Security Reviewer 均對 starvation 修正限定複驗 **PASS**。真實容器驗證、啟動窗口、租約取消及續期寫回仍待完成，尚不能放行。
+- `0016` 草稿前置設計複核結果為 REQUEST CHANGES：取消核心的鎖序與租約身分比對方向可行，但正式化前須補建立者 default ACL、函式完整 ACL、schema／表／欄與 trigger／約束、既有合法服務登入的雙向角色閉包，以及 advisory lock 前的有界 timeout；另須實測真正 Alembic 升級、漂移回滾與可辨識 blocker 的並行競態。維護窗口必須在資料庫外阻止新連線與權限變動。舊 `cancel_job` 契約測試與 Broker 呼叫也須同步調整；草稿仍保持隔離。
+
+## 2026-11-24 M2-02 最終審查與清理修正（進行中）
+
+- 基準 `1a2175f` 至 `b3ba00d`。Architect 與 Security Reviewer 的子代理啟動事件均顯示 `gpt-6.1-sol / high`；結論為 REQUEST CHANGES。原 `agy` `pro` 審查 PASS 不等於本輪放行。
+- 發現舊租約取消可影響新租約、Parser 清理未知可能被當成功、啟動窗口未受硬截止監督、續期後寫回仍採舊期限；清理與續期問題經純模擬重現，舊租約取消及啟動窗口為靜態分析。Worker 與 Cleaner DELETE 持續停用。
+- 初評命中安全架構、交易、並行及復原強制條件；擬變更 Migration／約束 +2，跨模組 +2，共 4 分。Architect 與 Security Reviewer 已完成前置設計，清理切片正在修正及獨立複審；全部問題均尚未驗收。
+- 清理回歸先取得 RED：daemon 查詢失敗時原實作未拒絕。初步修訂後，安全複審指出清理重入、臨時目錄自動刪除及總截止缺口；後續新增識別檔、清理預算與模擬測試，主代理重跑 Windows Python 三模組 **41 tests OK**。Sol High 安全角色限定清理差異複審未見新增 P1／P2 成功繞過，結論為限定通過且仍需真實容器驗證；啟動窗口與其他阻擋未解除。尚未進行真實容器 E2E，不能依本次測試放行。
+- 原始實作紀錄：Broker／Watchdog `4ea29e0`、Parser 啟動器 `a7de3ed`；文件記載當時採 `agy` `pro` 雙角色唯讀審查，未能僅依文件確認各段程式的實際作者。
+- 租約取消 `0016` 僅保存在 [drafts/m2-02](drafts/m2-02/) 且副檔名為 `.draft`，不會被 Alembic 自動載入。隔離 PostgreSQL 在暫時提供 SQL 初稿時，fenced 專項 **1 passed、39 deselected**；這不是 Alembic `upgrade head` 測試，完整角色閉包、物件 ACL、漂移及鎖等待競態仍未完成。`--fenced` 測試目前需要在隔離複本提供 SQL，不可對正式資料庫執行。
+- `agy` 與本次審查差異、可確認的測試缺口、未知的漏判原因及下次負向測試要求，見 [審查比較紀錄](M2-02-REVIEW-COMPARISON-20261124.md)。
+- 最新 Architect 限定複審另指出：`wait()` 正常退出時的 daemon 清理仍另開固定預算，未受原階段硬截止約束；既有失敗分支與外層例外處理也可能重複回收，造成總回收時間超過單次 `reap_timeout`。這些監督期限缺口仍待修正；安全角色對清理結果拒絕機制的限定通過不代表整條 Watchdog 硬截止通過。
+- Architect 後續建議以 `wait` 的絕對期限貫穿清理查詢、使正常等待不超過下次授權重驗或階段截止，並避免同一 handle 重複領取回收預算；詳見下一項的實作與複審狀態。
+- 後續新增兩項期限回歸，先取得 **2 項 RED**；再修改等待期限傳遞與 Watchdog 回收嘗試，主代理重跑三模組 **43 tests OK**。最新差異仍待 Architect 與 Security Reviewer 獨立複審；不表示啟動窗口、租約取消或續期問題已解除。
+- 雙角色複審指出 overflow 分支仍可能在等待期限已耗盡後自行取得兩秒回收預算；補上 `wait(0)` 的 RED 後，已修改為使用剩餘期限，並加入 handle 單次回收狀態。主代理重跑三模組 **44 tests OK**；最新差異待兩角色限定重驗及真實容器驗證，清理切片仍不得視為完成。
+- 最後限定重驗：Architect 對 overflow 期限與單次回收差異 PASS；Security Reviewer 以純記憶體模擬發現新阻擋：overflow 已觸發、CLI 持續阻塞時，`wait()` 可能先耗盡每次預算而一直不回收，直到階段硬截止。尚未修正；需在 wait 入口先檢查 overflow，補跨兩次 wait 的回歸並交雙角色重驗。
+- 官方 Codex 額度最後查詢五小時剩餘 24%、每週剩餘 15%；依停止政策不啟動新工作。此次程式、測試、草稿與文件均未提交，既有使用者變更保留；Worker 與 Cleaner DELETE 不放行。
+- `0016` 草稿的安全複審仍為 REQUEST CHANGES：新函式預設 ACL／完整 ACL 白名單、schema 與資料物件 owner／權限、保護 trigger、角色閉包及鎖等待競態等仍須驗證；單一隔離測試通過不能放行。
+
 ## 2026-11-23 Gemini Worker 最小整合
 
 - 新增 `gemini-worker` 角色與 `scripts/gemini_worker.py`。Windows Codex 使用既有 Ubuntu WSL2 的 AGY 1.5.15，呼叫模型限 Gemini 4 Hydrogen，預設 Medium。Bridge 只接受乾淨的獨立 detached 工作樹，並回傳基準、差異及 AGY 的測試自述，由主代理審查及複驗。
 - 本機已驗證 Hydrogen Headless JSON、Windows 與 WSL 路徑往返、受管理工作樹的新檔差異、五種錯誤格式及合成 Python 編輯與測試。主代理獨立重跑合成測試通過（1 項及 3 項）；一次 WSL 工作區外合成寫入遭拒。
-- 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。本輪未提交。
+- 初評及差異重評命中安全架構強制升級，規格／環境不確定加 2 分。獨立安全角色結果為有條件通過，僅適用合成驗證。實際工作樹共享 Git 資料與原 checkout 的隔離、AGY 設定繼承及逾時後程序停止仍待驗證，依 AGENTS.md 保持自動分派停用。逾時一律標記程序狀態未知並禁止整合。原整合輪未提交。2026-11-27 已將角色設定與分派限制提交於 `1ee6468`，TOML 解析、暫存差異檢查及 Gitleaks Hook 通過。Bridge 仍待隔離驗證並留在工作區。
 
 ## 2026-11-23 M2-02 啟動器、隔離 E2E 與正式 Migration（`0013`–`0015`）完成
 

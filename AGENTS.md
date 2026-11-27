@@ -36,7 +36,7 @@
 - 使用 Codex Desktop 時，必須遵守 [AUTONOMOUS_LOOP.md](docs/development/AUTONOMOUS_LOOP.md)，並以 [PROGRESS.md](docs/development/PROGRESS.md) 記錄每輪任務。
 - M1 階段限制已依[驗收決策](docs/testing/ACCEPTANCE.md)解除；M2 依 [PROGRESS.md](docs/development/PROGRESS.md) 的工作清單逐項進行，不得一次實作完整 RAG，也不得自行進入 M3。
 - 每項小任務依序執行：檢查規格與初評風險 → 完成必要的 Sol 前置設計或審查 → 實作 → 測試 → 依 Git Diff 重評風險並執行 Code Review（程式碼審查）→ Secret Scan（機密掃描）→ 中文 Commit → 更新進度。
-- 額度若能可靠取得官方剩餘數值，任一適用額度 ≤15% 時停止新工作；**無法確認額度時最多完成兩項小任務就停止，要求人工確認**，不得自行估算。
+- 額度若能可靠取得官方剩餘數值，以五小時視窗為停止判斷依據：剩餘 ≤15% 時停止新工作；每週剩餘額度不作為停止門檻。收到速率限制或需額外付費時仍須停止。**無法確認五小時額度時最多完成兩項小任務就停止，要求人工確認**，不得自行估算。
 - 禁止自動 `git push`、Force Push、`git reset --hard`、`git clean`、`docker compose down -v`、修改 Git 歷史或部署到正式環境。
 - Commit 前必須檢查 Staged Diff（暫存區差異）與 Gitleaks 掃描結果，缺少掃描工具時禁止提交。不得使用 `--no-verify` 或其他方式繞過 Hook。
 - 禁止提交 `.env`、API Key、Token、JWT Secret、私密金鑰、真實連線密碼、Cookie、真實企業資料、個資及敏感 Log。若疑似洩漏，停止作業、不要輸出值，通知使用者評估撤銷或輪替。
