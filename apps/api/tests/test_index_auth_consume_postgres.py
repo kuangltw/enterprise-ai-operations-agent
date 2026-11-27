@@ -1916,8 +1916,9 @@ def test_real_python_broker_and_writer_adapters_complete_supervised_job(env_ctx)
         w_engine.dispose()
 
 
-def test_real_watchdog_terminates_on_db_revocation_and_reconciles_disconnect(env_ctx):
+def test_fenced_cancel_real_watchdog_terminates_on_db_revocation_and_reconciles_disconnect(fenced_cancel_ctx):
     """整合測試：子程序執行期間提交撤權，Watchdog 重驗觸發 42501 終止子程序並收斂；另測 finish 斷線獨立新連線無原文對帳。"""
+    env_ctx = fenced_cancel_ctx
     from sqlalchemy.orm import Session
     from src.document_index_broker import (
         SqlBrokerDatabase,
@@ -2008,8 +2009,9 @@ def test_real_watchdog_terminates_on_db_revocation_and_reconciles_disconnect(env
         w_engine.dispose()
 
 
-def test_real_sqlalchemy_info_logging_and_db_errors_redact_secret_marker(env_ctx):
+def test_fenced_cancel_real_sqlalchemy_info_logging_and_db_errors_redact_secret_marker(fenced_cancel_ctx):
     """整合測試：驗證 SQLAlchemy INFO 日誌與 DB 例外（成功、42501、22023、55P03、對帳）皆不含合成原文。"""
+    env_ctx = fenced_cancel_ctx
     import io
     import logging
     import traceback
@@ -2089,5 +2091,91 @@ def test_real_sqlalchemy_info_logging_and_db_errors_redact_secret_marker(env_ctx
         w_engine.dispose()
         logger.removeHandler(handler)
         logger.setLevel(prev_level)
+
+
+def test_fenced_cancel_python_broker_watchdog_stale_lease_does_not_affect_new_owner(fenced_cancel_ctx):
+    """真實 Postgres + Python SqlBrokerDatabase：舊 Watchdog 逾時呼叫 cancel_lease 時新持有者已接手，新租約完好並完成寫回。"""
+    from sqlalchemy.orm import Session
+    from src.document_index_broker import (
+        SqlBrokerDatabase,
+        SqlWriterDatabase,
+        WorkerAuthorizationError,
+        claim_broker_lease,
+        commit_chunks_with_reconcile,
+        compute_completion_hash,
+        issue_stage_permit,
+        run_with_stage_watchdog,
+    )
+    from src.document_index_worker import create_index_engine
+
+    admin = fenced_cancel_ctx["admin"]
+    p = fenced_cancel_ctx["p"]
+    job_id = fenced_cancel_ctx["job"]["job_id"]
+    b_pw, w_pw = secrets.token_hex(24), secrets.token_hex(24)
+    with admin.begin() as db:
+        db.exec_driver_sql(f"ALTER ROLE {fenced_cancel_ctx['b_login']} PASSWORD '{b_pw}'")
+        db.exec_driver_sql(f"ALTER ROLE {fenced_cancel_ctx['w_login']} PASSWORD '{w_pw}'")
+
+    b_engine = create_index_engine(admin.url.set(username=fenced_cancel_ctx["b_login"], password=b_pw))
+    w_engine = create_index_engine(admin.url.set(username=fenced_cancel_ctx["w_login"], password=w_pw))
+    try:
+        with Session(b_engine) as old_sess:
+            old_broker_db = SqlBrokerDatabase(old_sess)
+            old_lease = claim_broker_lease(old_broker_db, p["tenant"], job_id)
+            old_permit = issue_stage_permit(old_broker_db, old_lease, "fetch", ttl_seconds=2)
+
+            # 模擬舊租約逾期，新持有者於另一 Session 搶佔並取得 parse permit
+            with admin.begin() as adb:
+                adb.execute(
+                    text("UPDATE public.document_index_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = :j"),
+                    {"j": job_id},
+                )
+            with Session(b_engine) as new_sess:
+                new_broker_db = SqlBrokerDatabase(new_sess)
+                new_lease = claim_broker_lease(new_broker_db, p["tenant"], job_id)
+                new_fp = issue_stage_permit(new_broker_db, new_lease, "fetch", ttl_seconds=20)
+                new_pp = issue_stage_permit(new_broker_db, new_lease, "parse", prev_permit=new_fp, ttl_seconds=20)
+
+                class _ExpiredOldHandle:
+                    def __init__(self) -> None:
+                        self.killed = False
+                        self.discarded = False
+                    def poll(self): return None
+                    def wait(self, timeout):
+                        time.sleep(0.05)
+                        return None
+                    def kill_and_reap(self, timeout):
+                        self.killed = True
+                        return True
+                    def read_result(self): return b""
+                    def discard(self): self.discarded = True
+
+                h_old = _ExpiredOldHandle()
+                # 舊 Watchdog 續發收到 42501 並觸發 _best_effort_cancel -> 真實 DB cancel_lease 回 False，絕不影響新持有者
+                with pytest.raises(WorkerAuthorizationError):
+                    run_with_stage_watchdog(
+                        old_broker_db,
+                        old_lease,
+                        old_permit,
+                        lambda _: h_old,
+                        verify_interval=0.5,
+                        safety_margin=0.1,
+                    )
+                assert h_old.killed and h_old.discarded
+
+                chunks = [{"page_start": 1, "page_end": 1, "content": "synthetic new owner", "parser_version": "p1", "chunker_version": "c1"}]
+                with Session(w_engine) as w_sess:
+                    written_hash = commit_chunks_with_reconcile(
+                        SqlWriterDatabase(w_sess),
+                        new_lease,
+                        new_pp,
+                        chunks,
+                        reconcile_db_factory=lambda: SqlWriterDatabase(Session(w_engine)),
+                        broker_db=new_broker_db,
+                    )
+                assert written_hash == compute_completion_hash(chunks)
+    finally:
+        b_engine.dispose()
+        w_engine.dispose()
 
 

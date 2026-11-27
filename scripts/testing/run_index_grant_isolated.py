@@ -52,21 +52,6 @@ def main():
             shutil.copytree(root / "apps" / "api" / name, api / name,
                             ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc"))
 
-        if options.fenced:
-            drafts = root / "docs" / "development" / "drafts" / "m2-02"
-            versions = api / "migrations" / "versions"
-            sql_text = (drafts / "0016_index_cancel_lease.sql.draft").read_text(encoding="utf-8")
-            guard = "DO $$ BEGIN\n  RAISE EXCEPTION '0016 草稿尚未驗證，禁止套用';\nEND $$;"
-            if guard not in sql_text:
-                raise RuntimeError("0016 草稿缺少預期固定阻擋標記")
-            (versions / "0016_index_cancel_lease.sql").write_text(
-                sql_text.replace(guard, "-- fenced temp copy", 1), encoding="utf-8"
-            )
-            shutil.copyfile(
-                drafts / "0016_index_cancel_lease.py.draft",
-                versions / "0016_index_cancel_lease.py",
-            )
-
         # 每次新 process 都會建立獨立 daemon 資源與資料庫；不輸出產生的憑證。
         if options.fenced:
             commands = [
