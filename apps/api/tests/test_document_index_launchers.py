@@ -219,8 +219,9 @@ class _StubBrokerDB:
             raise WorkerAuthorizationError("revoked")
         return datetime.now(timezone.utc) + timedelta(seconds=ttl)
 
-    def cancel_job(self, job_id, reason):
-        self.cancelled.append((job_id, reason))
+    def cancel_lease(self, job_id, token, gen, binding_id, reason="cancelled"):
+        self.cancelled.append((job_id, token, gen, binding_id, reason))
+        return True
 
     def fail(self, job_id, token, gen, reason):
         self.failed.append((job_id, token, gen, reason))

@@ -261,14 +261,28 @@ class SqlBrokerDatabase:
             {"job": job_id, "token": token, "gen": generation, "reason": reason},
         )
 
-    def cancel_job(self, job_id: UUID, reason: str = "cancelled") -> bool:
+    def cancel_lease(
+        self,
+        job_id: UUID,
+        token: UUID,
+        generation: UUID,
+        binding_id: UUID,
+        reason: str = "cancelled",
+    ) -> bool:
+        """以完整租約身分（job_id, token, generation, binding_id）收斂所屬工作，不影響新持有者。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
         return bool(
             self.session.execute(
-                text("SELECT index_worker.cancel_job(:job, :reason)"),
-                {"job": job_id, "reason": reason},
+                text("SELECT index_worker.cancel_lease(:job, :token, :gen, :binding, :reason)"),
+                {
+                    "job": job_id,
+                    "token": token,
+                    "gen": generation,
+                    "binding": binding_id,
+                    "reason": reason,
+                },
             ).scalar()
         )
 
@@ -546,9 +560,23 @@ def issue_stage_permit(
     )
 
 
-def _best_effort_cancel(db: Any, job_id: UUID, reason: str) -> None:
+def _best_effort_cancel(db: Any, lease: BrokerLease, reason: str) -> None:
+    """以完整租約身分嘗試收斂工作；引擎脫敏設定漂移（UnsafeWorkerConfiguration）絕不吞噬。"""
+    if not isinstance(lease, BrokerLease):
+        raise ValueError("BrokerLease required for cancel_lease")
     try:
-        _run_tx(db, lambda: db.cancel_job(job_id, reason))
+        _run_tx(
+            db,
+            lambda: db.cancel_lease(
+                lease.job_id,
+                lease.token,
+                lease.generation,
+                lease.binding_id,
+                reason,
+            ),
+        )
+    except UnsafeWorkerConfiguration:
+        raise
     except Exception:
         pass
 
@@ -619,7 +647,7 @@ def run_with_stage_watchdog(
 
     hard_deadline = min(permit.deadline_mono, lease.lease_deadline_mono)
     if clock() >= hard_deadline:
-        _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+        _best_effort_cancel(broker_db, lease, "watchdog_timeout")
         raise TimeoutError("stage permit deadline exceeded")
 
     handle = launcher(hard_deadline)
@@ -641,7 +669,7 @@ def run_with_stage_watchdog(
                 if not reap_once():
                     raise RuntimeError("supervised child failed to terminate")
                 handle.discard()
-                _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+                _best_effort_cancel(broker_db, lease, "watchdog_timeout")
                 raise TimeoutError("stage permit deadline exceeded")
 
             if now >= next_verify:
@@ -654,13 +682,19 @@ def run_with_stage_watchdog(
                     if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
-                    _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
+                    _best_effort_cancel(broker_db, lease, "authorization_revoked")
+                    raise
+                except TimeoutError:
+                    # _renew_bounded 逾時後背景執行緒可能仍佔用同一 broker_db Session，絕不併發呼叫取消。
+                    if not reap_once():
+                        raise RuntimeError("supervised child failed to terminate")
+                    handle.discard()
                     raise
                 except Exception:
                     if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
-                    _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+                    _best_effort_cancel(broker_db, lease, "watchdog_timeout")
                     raise
 
                 # 以原 issued_started_mono 為基準計算新硬截止，絕不盲目疊加本地時鐘。
@@ -674,7 +708,7 @@ def run_with_stage_watchdog(
                     if not reap_once():
                         raise RuntimeError("supervised child failed to terminate")
                     handle.discard()
-                    _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+                    _best_effort_cancel(broker_db, lease, "watchdog_timeout")
                     raise TimeoutError("stage permit deadline exceeded")
                 next_verify = clock() + v_interval
                 continue
@@ -684,7 +718,7 @@ def run_with_stage_watchdog(
             if exit_code is not None:
                 if clock() >= hard_deadline:
                     handle.discard()
-                    _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+                    _best_effort_cancel(broker_db, lease, "watchdog_timeout")
                     raise TimeoutError("stage permit deadline exceeded")
                 if exit_code != 0:
                     raw_reason = getattr(handle, "failure_reason", None)
@@ -752,7 +786,7 @@ def commit_chunks_with_reconcile(
     expected_hash = compute_completion_hash(chunks)
     if clock() >= min(parse_permit.deadline_mono, lease.lease_deadline_mono) - margin:
         if broker_db is not None:
-            _best_effort_cancel(broker_db, lease.job_id, "watchdog_timeout")
+            _best_effort_cancel(broker_db, lease, "watchdog_timeout")
         raise TimeoutError("insufficient remaining permit time for finish")
 
     needs_reconcile = False
@@ -772,7 +806,7 @@ def commit_chunks_with_reconcile(
         return expected_hash
     except WorkerAuthorizationError:
         if broker_db is not None:
-            _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
+            _best_effort_cancel(broker_db, lease, "authorization_revoked")
         raise
     except WorkerInvalidPayloadError:
         raise
@@ -881,7 +915,7 @@ def execute_supervised_index_job(
                 clock=clock, safety_margin=safety_margin,
             )
         except WorkerAuthorizationError:
-            _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
+            _best_effort_cancel(broker_db, lease, "authorization_revoked")
             raise
 
         fetch_result = run_with_stage_watchdog(
@@ -913,7 +947,7 @@ def execute_supervised_index_job(
                 prev_permit=fetch_permit, clock=clock, safety_margin=safety_margin,
             )
         except WorkerAuthorizationError:
-            _best_effort_cancel(broker_db, lease.job_id, "authorization_revoked")
+            _best_effort_cancel(broker_db, lease, "authorization_revoked")
             raise
 
         # Parser 僅接收經驗證之原始 PDF bytes，絕不接收任何租約、token、DB 或 MinIO 憑證。

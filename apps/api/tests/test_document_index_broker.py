@@ -145,8 +145,8 @@ class _FakeBrokerDB:
     def fail(self, job_id, token, generation, reason):
         self.failed.append((job_id, token, generation, reason))
 
-    def cancel_job(self, job_id, reason="cancelled"):
-        self.cancelled.append((job_id, reason))
+    def cancel_lease(self, job_id, token, generation, binding_id, reason="cancelled"):
+        self.cancelled.append((job_id, token, generation, binding_id, reason))
         return True
 
     def reconcile_completion(self, job_id, token, generation, expected_hash):
@@ -376,13 +376,17 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         broker = SqlBrokerDatabase(Session())
         writer = SqlWriterDatabase(Session())
         self.assertFalse(hasattr(broker, "finish"))
+        self.assertFalse(hasattr(broker, "cancel_job"))
         self.assertFalse(hasattr(writer, "claim"))
         self.assertFalse(hasattr(writer, "issue_stage_permit"))
         self.assertFalse(hasattr(writer, "cancel_job"))
+        self.assertFalse(hasattr(writer, "cancel_lease"))
 
         broker.session.bind.hide_parameters = False
         with self.assertRaises(UnsafeWorkerConfiguration):
             broker.issue_stage_permit(self.job_id, self.token, self.gen, "fetch")
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            broker.cancel_lease(self.job_id, self.token, self.gen, self.binding_id, "cancelled")
         writer.session.bind.echo = True
         with self.assertRaises(UnsafeWorkerConfiguration):
             writer.finish(self.job_id, self.token, self.gen, uuid4(), [])
@@ -445,7 +449,7 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         self.assertEqual(db.renew_calls, 1)
         self.assertTrue(h_ok.discarded)
 
-        # 2. 續發收到 42501 撤權 -> 強殺、丟棄、cancel_job("authorization_revoked")
+        # 2. 續發收到 42501 撤權 -> 強殺、丟棄、cancel_lease("authorization_revoked")
         clock2 = _FakeClock(200.0)
         db2 = _FakeBrokerDB(
             claim_row=self.claim_row,
@@ -459,9 +463,12 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         self.assertTrue(h_rev.killed and h_rev.reaped and h_rev.discarded)
         self.assertIsNone(exc.exception.__context__)
         self.assertNotIn("SYNTHETIC-SECRET", "".join(traceback.format_exception(exc.exception)))
-        self.assertEqual(db2.cancelled, [(self.job_id, "authorization_revoked")])
+        self.assertEqual(
+            db2.cancelled,
+            [(self.job_id, self.token, self.gen, self.binding_id, "authorization_revoked")],
+        )
 
-        # 3. renew_stage_permit 阻塞超過 hard_deadline -> 背景執行緒逾時，絕不阻塞主迴圈且強殺子程序
+        # 3. renew_stage_permit 阻塞超過 hard_deadline -> 背景執行緒逾時，絕不阻塞主迴圈、強殺子程序且不併發碰同 Session
         clock3 = _FakeClock(300.0)
         db3 = _FakeBrokerDB(
             claim_row=self.claim_row,
@@ -477,7 +484,7 @@ class BrokerAndWatchdogTests(unittest.TestCase):
             )
         self.assertLess(time.monotonic() - start_wall, 1.0)
         self.assertTrue(h_hang.killed and h_hang.discarded)
-        self.assertEqual(db3.cancelled, [(self.job_id, "watchdog_timeout")])
+        self.assertEqual(db3.cancelled, [])
 
         # 4. 子程序剛好於 hard_deadline 之後自然退出 -> 一律丟棄輸出並以逾時拒絕
         clock4 = _FakeClock(400.0)
@@ -488,7 +495,10 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             run_with_stage_watchdog(db4, lease4, permit4, lambda _: h_late, verify_interval=5.0, safety_margin=0.8, clock=clock4)
         self.assertTrue(h_late.discarded)
-        self.assertEqual(db4.cancelled, [(self.job_id, "watchdog_timeout")])
+        self.assertEqual(
+            db4.cancelled,
+            [(self.job_id, self.token, self.gen, self.binding_id, "watchdog_timeout")],
+        )
 
         # 5. kill_and_reap 回 False -> 拋 RuntimeError 並仍丟棄輸出
         clock5 = _FakeClock(500.0)
@@ -550,21 +560,43 @@ class BrokerAndWatchdogTests(unittest.TestCase):
             )
         self.assertTrue(reconcile_mm.closed)
 
-        # finish 回傳 42501 -> 觸發 cancel_job("authorization_revoked")
+        # finish 回傳 42501 -> 觸發 cancel_lease("authorization_revoked")
         writer_42501 = _FakeWriterDB(finish_exc=_FakeSqlError("revoked", sqlstate="42501"))
         with self.assertRaises(WorkerAuthorizationError):
             commit_chunks_with_reconcile(
                 writer_42501, lease, pp, chunks, reconcile_db_factory=lambda: _FakeWriterDB(), broker_db=broker, clock=clock
             )
-        self.assertEqual(broker.cancelled[-1], (self.job_id, "authorization_revoked"))
+        self.assertEqual(
+            broker.cancelled[-1],
+            (self.job_id, self.token, self.gen, self.binding_id, "authorization_revoked"),
+        )
 
-        # 剩餘時間不足 -> TimeoutError + cancel_job("watchdog_timeout")
+        # 剩餘時間不足 -> TimeoutError + cancel_lease("watchdog_timeout")
         clock.advance(25.0)
         with self.assertRaises(TimeoutError):
             commit_chunks_with_reconcile(
                 _FakeWriterDB(), lease, pp, chunks, reconcile_db_factory=lambda: _FakeWriterDB(), broker_db=broker, clock=clock
             )
-        self.assertEqual(broker.cancelled[-1], (self.job_id, "watchdog_timeout"))
+        self.assertEqual(
+            broker.cancelled[-1],
+            (self.job_id, self.token, self.gen, self.binding_id, "watchdog_timeout"),
+        )
+
+        # _best_effort_cancel 遇到 UnsafeWorkerConfiguration 絕不吞噬
+        class _DriftedCancelDB(_FakeBrokerDB):
+            def cancel_lease(self, *args, **kwargs):
+                raise UnsafeWorkerConfiguration("drifted")
+
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            commit_chunks_with_reconcile(
+                _FakeWriterDB(),
+                lease,
+                pp,
+                chunks,
+                reconcile_db_factory=lambda: _FakeWriterDB(),
+                broker_db=_DriftedCancelDB(claim_row=self.claim_row),
+                clock=clock,
+            )
 
         with self.assertRaises(UnsafeWorkerConfiguration):
             run_job(self.job_id)
@@ -597,7 +629,7 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         self.assertEqual(len(res), 64)
         self.assertEqual(seen_parser_args[0][0], self.pdf)
 
-        # fetch 後 issue_stage_permit("parse") 遭 42501 撤權 -> 絕不呼叫 parse_launcher 且呼叫 cancel_job
+        # fetch 後 issue_stage_permit("parse") 遭 42501 撤權 -> 絕不呼叫 parse_launcher 且呼叫 cancel_lease
         now = datetime(2026, 11, 23, 12, 0, 0, tzinfo=timezone.utc)
         broker_rev = _FakeBrokerDB(
             claim_row=self.claim_row,
@@ -617,7 +649,10 @@ class BrokerAndWatchdogTests(unittest.TestCase):
                 parse_launcher=lambda *_: (_ for _ in ()).throw(AssertionError("parse_launcher must not run")),
                 clock=_FakeClock(100.0),
             )
-        self.assertEqual(broker_rev.cancelled, [(self.job_id, "authorization_revoked")])
+        self.assertEqual(
+            broker_rev.cancelled,
+            [(self.job_id, self.token, self.gen, self.binding_id, "authorization_revoked")],
+        )
 
         # Parser 輸出含 NUL 位元組或無文字 -> 呼叫 fail(..., "invalid_pdf" / "no_text") 且無 __cause__ 洩漏
         for bad_pages, expected_reason in (

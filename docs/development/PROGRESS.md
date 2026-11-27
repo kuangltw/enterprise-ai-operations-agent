@@ -42,6 +42,11 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 未執行：`--fenced`（依賴固定拒絕的 `0016` 草稿，不得移除阻擋）、M1 Playwright 瀏覽器 E2E、Gemini Worker 隔離驗證。執行後按名稱檢查，本次 E2E 映像與容器無殘留；另見先前遺留的 `codex-m2-pdf-parser-test:latest` 映像，非本次產生，未刪除。
 - 啟動窗口 P1、`0016` 租約取消、Worker 與 Cleaner DELETE 仍未放行；未 Push。
 
+- **切片二（Python Broker `cancel_lease` 接線與單元測試，純模擬範圍）**：
+  - 修改 [document_index_broker.py](../../apps/api/src/document_index_broker.py)：`SqlBrokerDatabase` 移除 `cancel_job` 並新增 `cancel_lease(job_id, token, generation, binding_id, reason="cancelled")`；`_best_effort_cancel` 強制收受 `BrokerLease` 且 `except UnsafeWorkerConfiguration: raise` 不吞噬引擎脫敏漂移；更新全檔 10 處呼叫點；`_renew_bounded` 逾時後不併發碰同 `broker_db` `Session`。
+  - 同步更新 [test_document_index_broker.py](../../apps/api/tests/test_document_index_broker.py) 與 [test_document_index_launchers.py](../../apps/api/tests/test_document_index_launchers.py) 並補測介面隔離、漂移不吞噬與逾時 Session 隔離；三模組單元測試 **Ran 48 tests - OK (skipped=2)**。
+  - `agy-architect` 與 `agy-security-reviewer`（`pro` 唯讀替代審查）均給予切片二限定 **PASS**（待 Sol High 最終覆核；真實 DB 與 E2E 串接待切片三正式化 `0016` 後驗證）。
+
 ## 2026-11-27 M2-02 合成 gate 複審修正（進行中）
 
 - 五小時額度初查剩餘 100%。先修復上輪合成 gate 審查的 READY 目標窗口可達性、HTTP handler 回收與 SCM_RIGHTS 檔案描述符處理；命中隔離安全／並行／復原強制升級，Migration／約束 0、跨至少三模組 0、重現／規格證據已知 0，合計 0 分。沿用 2026-11-26 已核對 Sol High Architect／Security Reviewer 執行事件的前置審查；修正後必須重跑並由兩角色獨立複驗。
