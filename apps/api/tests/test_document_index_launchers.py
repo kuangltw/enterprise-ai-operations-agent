@@ -13,6 +13,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import tempfile
+import sys
+import weakref
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -84,7 +86,7 @@ class _FakeMpContext:
         self.last_buffer = bytearray(size)
         return self.last_buffer
 
-    def Value(self, tc: str, value: int = 0) -> _FakeValue:
+    def RawValue(self, tc: str, value: int = 0) -> _FakeValue:
         return _FakeValue(tc, value)
 
     def Process(self, target, args) -> _FakeProcess:
@@ -279,6 +281,55 @@ def _make_lease(tenant_id=None):
 
 
 class MinioFetchHandleTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "需要 Linux 進程強制終止")
+    def test_real_forced_exit_allows_bounded_discard(self) -> None:
+        from contextlib import nullcontext
+        import multiprocessing
+        import select
+        import signal
+
+        ctx = multiprocessing.get_context("fork")
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+
+        def write_then_pause(_cfg, _key, buffer, count, status):
+            buffer[:5] = b"%PDF-"
+            count.value = 5
+            status.value = 1
+            # 退回舊 Value 時，確保被殺的子程序正持鎖。
+            lock = count.get_lock() if hasattr(count, "get_lock") else nullcontext()
+            with lock:
+                os.write(write_fd, b"1")
+                signal.pause()
+
+        def exercise():
+            handle = MinioFetchHandle(
+                config=self.config, expected_tenant_id=self.tenant, lease=self.lease,
+                mp_context=ctx, target=write_then_pause,
+            )
+            buffer = handle._buffer
+            try:
+                self.assertTrue(select.select([read_fd], [], [], 2)[0])
+                self.assertEqual(os.read(read_fd, 1), b"1")
+                self.assertTrue(handle.kill_and_reap(2))
+            finally:
+                if handle._process.is_alive():
+                    handle.kill_and_reap(2)
+                handle.discard()
+            self.assertEqual(bytes(buffer[:5]), bytes(5))
+
+        watchdog = ctx.Process(target=exercise)
+        watchdog.start()
+        try:
+            watchdog.join(8)
+            self.assertEqual(watchdog.exitcode, 0, "強殺之後的下載清理不可超出測試期限")
+        finally:
+            if watchdog.is_alive():
+                watchdog.kill()
+                watchdog.join(2)
+            watchdog.close()
+
     def setUp(self) -> None:
         self.tenant = uuid4()
         self.config = StorageConfig(
@@ -355,7 +406,7 @@ class MinioFetchHandleTests(unittest.TestCase):
         handle.discard()
         self.assertTrue(all(b == 0 for b in ctx.last_buffer))
 
-    def test_kill_and_reap_failure_returns_false_and_discard_still_zeroes_without_close_error(self) -> None:
+    def test_discard_rejects_live_writer_and_clears_only_after_confirmed_exit(self) -> None:
         def _hang(_cfg, _key, buf, cnt, st):
             buf[:6] = b"secret"
 
@@ -370,9 +421,24 @@ class MinioFetchHandleTests(unittest.TestCase):
         # 模擬程序無法被殺死（is_alive 仍為 True）
         self.assertFalse(handle.kill_and_reap(0.5))
         self.assertTrue(ctx.last_process.killed)
-        # discard 須先清零記憶體且不對活程序呼叫 close() 而掩蓋主異常
-        handle.discard()
+        # 活程序仍可能寫入，不能把清零或 close 視為已清理。
+        with self.assertRaisesRegex(RuntimeError, "download cleanup unconfirmed"):
+            handle.discard()
         self.assertFalse(ctx.last_process.closed)
+        self.assertEqual(bytes(ctx.last_buffer[:6]), b"secret")
+        self.assertEqual(handle.poll(), 1)
+        with self.assertRaisesRegex(RuntimeError, "download cleanup unconfirmed"):
+            create_minio_fetch_launcher(self.config, self.tenant, mp_context=_FakeMpContext())(
+                self.lease, self.permit, 129.5,
+            )
+        retained = weakref.ref(handle)
+        del handle
+        handle = retained()
+        self.assertIsNotNone(handle)
+        ctx.last_process.alive = False
+        ctx.last_process.exitcode = -9
+        handle.discard()
+        self.assertTrue(ctx.last_process.closed)
         self.assertTrue(all(b == 0 for b in ctx.last_buffer))
 
     def test_closed_handle_guards_poll_wait_and_kill_and_reap(self) -> None:

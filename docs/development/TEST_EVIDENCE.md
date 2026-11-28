@@ -15,3 +15,21 @@
 - 指定案例的測試結果只代表局部驗證；不得作為完整 E2E 或安全放行證據。測試工具修改後須驗證參數解析、無匹配案例失敗、個別案例及完整回歸。
 - 已知不穩定的安全測試不得以重跑通過代替根因處理。
 - 新證據記錄日期、指令、Commit／差異、環境、結果、適用範圍、未涵蓋情境及重驗條件；保留原始 PROGRESS.md 歷史。
+
+## 2026-11-28 隔離 E2E 選擇參數
+
+GitHub `dev/m2-02-wip` 核對為 `700d641`。選擇參數差異為 `6e26359`。原生 Windows Python 驗證 8 個解析案例，涵蓋預設、選擇式及拒絕任意 pytest 選項。
+
+| WSL Docker 指令（共用前綴 `python3 -B scripts/testing/run_index_e2e_isolated.py`） | 實測 |
+|---|---|
+| `-k independent_supervisor_reaps_inert_docker_create_after_broker_death` | exit 0，1 passed、6 deselected，標註局部 |
+| `-k m2_no_case_should_match_38a590` | exit 5，7 deselected，未吞掉零案例的失敗 |
+| 無參數 | exit 0，7 passed，標註完整 |
+
+已審查 runner 的固定 pytest 檔案、參數界線、局部標註、回傳碼及外層清理。使用獨立暫存索引重建 `6e26359` 的單檔差異，執行 repo 的 pre-commit Hook，Gitleaks 8.30.1 掃描通過。此輪只驗證工具行為，正式功能仍沿用 `7fc82d0` 的適用證據。變更 runner、隔離環境或驗收契約時，重驗受影響範圍。
+
+## 2026-11-28 正式 MinIO 下載的強制清理
+
+- WSL 合成子程序持有原 `multiprocessing.Value` 共享鎖時被 SIGKILL，父程序有界取鎖逾時，重現舊 `discard()` 可無限等待的條件。改用子程序單寫的 `RawValue`，父程序確認退出後讀取／清零。清理不明即保留強參照，阻止緩衝區重用與本程序新下載，拒絕採納結果。
+- Windows Broker 單元 11 項通過；WSL Launcher 的 `MinioFetchHandleTests` 6 項通過，包含真實 SIGKILL 後清零與未確認退出時保留所有權。加強後的強殺案例另執行單項通過；只在獨立測試程序替換回同步 Value 時，同一案例按預期超過 8 秒上限並失敗，未修改工作樹。
+- WSL `python3 -B scripts/testing/run_index_e2e_isolated.py -k 'upload_fetch_networkless_parse_writer or in_flight_revocation'` 為 2 passed、5 deselected。這次只重驗受影響的成功下載及在途回收，不重跑未受影響案例；選擇參數的 7 項完整測試發生在此修正前。

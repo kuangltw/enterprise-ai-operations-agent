@@ -1,5 +1,8 @@
 # 開發進度（Codex 交接紀錄）
 
+- 2026-11-28 接續 GitHub `700d641` 並讀取新版規範。隔離 E2E 選擇工具 `6e26359` 驗證通過，包含指定、零匹配與預設完整模式；精確差異已執行正常 Hook 與 Gitleaks。詳見 [驗收證據索引](TEST_EVIDENCE.md)。範圍僅測試 CLI，未改安全架構、交易、相依服務或公開 API，初評及差異重評 0 分。
+- 正式受控 MinIO 路徑重現 SIGKILL 後共享鎖仍被持有，影響硬截止後的清理確認。以單一子程序寫入的 RawValue 及退出證據修正，未知 handle 由本程序登錄保留。初評／差異重評命中安全架構、並行及復原強制升級，未改公開 API、Migration 或授權範圍。架構與資安角色執行 `gpt-6.1-sol / high` 前置審查及限定複驗。新增、受影響測試與未涵蓋範圍見 [驗收證據](TEST_EVIDENCE.md)。尚未完成獨立監督、MinIO 啟動資料閘門或正式 Worker 入口。
+
 ## 2026-11-28 M2-02 原始驗收範圍核對
 
 - 依原目標補做真實 Docker 清理案例。一次性 E2E runner 先由獨立測試 supervisor 同步 pending，再送出唯一 create。測試觀察本次容器已為 `created`，即終止並回收 Broker。Supervisor 在收到 EOF 後消費原 CLI 的成功回覆、同步保存完整 CID，以同一 Engine、名稱、映像、nonce、未啟動及 stdin 未開啟核對歸屬。非強制移除後，測試端獨立確認完整 CID 和精確名稱均不存在。結果不明時保留原 pending 與已知 CID。

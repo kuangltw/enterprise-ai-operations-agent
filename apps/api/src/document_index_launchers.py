@@ -34,6 +34,8 @@ from src.document_index_worker import MAX_PDF_BYTES, StorageConfig
 
 MAX_PARSER_STDOUT_BYTES = 12_000_000
 MAX_PARSER_STDERR_BYTES = 65_536
+_uncertain_fetches_lock = threading.Lock()
+_uncertain_fetches: set[MinioFetchHandle] = set()
 _ALLOWED_DOCKER_CONTEXTS = frozenset({"default", "desktop-linux"})
 _ALLOWED_DOCKER_ENDPOINTS = frozenset({
     "unix:///var/run/docker.sock",
@@ -151,10 +153,15 @@ class MinioFetchHandle:
         if not isinstance(config, StorageConfig):
             raise ValueError("invalid StorageConfig")
         validate_broker_lease(lease, expected_tenant_id)
+        with _uncertain_fetches_lock:
+            if _uncertain_fetches:
+                raise RuntimeError("download cleanup unconfirmed")
         self._ctx = mp_context if mp_context is not None else multiprocessing.get_context("spawn")
         self._buffer = self._ctx.RawArray("B", MAX_PDF_BYTES + 1)
-        self._count = self._ctx.Value("i", 0)
-        self._status = self._ctx.Value("i", 0)
+        # 結果只由子程序寫入。父程序在子程序退出後才會讀取或清除，
+        # 避免強制終止後等待由子程序持有的共享鎖。
+        self._count = self._ctx.RawValue("i", 0)
+        self._status = self._ctx.RawValue("i", 0)
         self._process = self._ctx.Process(
             target=target,
             args=(config, lease.storage_key, self._buffer, self._count, self._status),
@@ -217,30 +224,42 @@ class MinioFetchHandle:
         return bytes(memoryview(self._buffer)[:n])
 
     def discard(self) -> None:
-        if self._discarded:
+        """停止對外提供結果，並在已確認子程序退出後清除共享資料。"""
+        if self._closed:
             return
         self._discarded = True
         proc = self._process
-        can_close = False
-        if proc is not None and not self._closed:
-            try:
-                if proc.exitcode is not None:
-                    proc.join(0)
-                can_close = not proc.is_alive()
-            except Exception:
-                can_close = False
+        confirmed_exit = False
+        try:
+            if proc is not None and proc.exitcode is not None:
+                proc.join(0)
+                confirmed_exit = not proc.is_alive()
+        except Exception:
+            pass
+        if not confirmed_exit:
+            self._retain_uncertain_fetch()
         _zero_buffer(self._buffer)
         if self._count is not None:
             self._count.value = 0
         if self._status is not None:
             self._status.value = 0
-        self._buffer = None
-        if can_close and proc is not None and not self._closed:
-            try:
-                proc.close()
-                self._closed = True
-            except Exception:
-                pass
+        try:
+            proc.close()
+        except Exception:
+            pass
+        else:
+            self._buffer = None
+            self._closed = True
+            with _uncertain_fetches_lock:
+                _uncertain_fetches.discard(self)
+            return
+        self._retain_uncertain_fetch()
+
+    def _retain_uncertain_fetch(self) -> None:
+        # 監督呼叫返回後也保留緩衝區所有權，防止共享配置被其他下載重用。
+        with _uncertain_fetches_lock:
+            _uncertain_fetches.add(self)
+        raise RuntimeError("download cleanup unconfirmed")
 
 
 def create_minio_fetch_launcher(
