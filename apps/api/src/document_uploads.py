@@ -51,6 +51,8 @@ class UploadAttempt:
 
 
 def _run_transaction(db: Session, statement: str, parameters: dict):
+    """執行單一資料庫操作並提交；失敗回滾，將已知 SQLSTATE 轉為領域例外。"""
+    # 外部物件 I/O 由呼叫端在交易之外執行。
     try:
         result = db.execute(text(statement), parameters)
         row = result.mappings().one()
@@ -72,6 +74,7 @@ def _run_transaction(db: Session, statement: str, parameters: dict):
 
 
 def _scope(request: UploadRequest) -> dict:
+    """集中傳遞租戶、操作者、工作階段及冪等識別供資料庫重驗。"""
     return {
         "tenant": request.tenant_id,
         "actor": request.user_id,
