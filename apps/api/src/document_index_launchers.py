@@ -177,6 +177,7 @@ class MinioFetchHandle:
         self._process.start()
 
     def poll(self) -> int | None:
+        """回傳 None 表示尚未退出；0 僅代表退出碼、下載狀態與長度皆有效。"""
         if self._discarded or self._closed or self._process is None:
             return 1
         code = self._process.exitcode
@@ -190,6 +191,7 @@ class MinioFetchHandle:
         return 0
 
     def wait(self, timeout: float) -> int | None:
+        """最多等待 timeout 秒（可為 0）；沿用 poll 的退出碼與失敗語意。"""
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
             raise ValueError("invalid wait timeout")
         if self._discarded or self._closed or self._process is None:
@@ -199,6 +201,7 @@ class MinioFetchHandle:
         return self.poll()
 
     def kill_and_reap(self, timeout: float) -> bool:
+        """在有限等待時間內終止並確認子程序退出；False 表示清理未確認。"""
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("invalid reap timeout")
         if self._closed or self._process is None:
@@ -220,6 +223,7 @@ class MinioFetchHandle:
         return not self._process.is_alive()
 
     def read_result(self) -> bytes:
+        """僅在子程序成功退出且狀態有效後複製資料；不得於 discard 後讀取。"""
         if self._discarded:
             raise ValueError("fetch handle already discarded")
         if self._process is None or self._process.exitcode != 0:
@@ -320,6 +324,7 @@ class _GatedMinioFetch:
             raise
 
     def wait_ready(self, remaining: float) -> None:
+        """等待子程序回傳相符的就緒識別；逾時或不符均拒絕。"""
         if remaining <= 0 or not select.select([self._channel], [], [], remaining)[0]:
             raise TimeoutError("download not ready before deadline")
         self._ready = self._channel.recv(64) == self._challenge.encode("ascii")
@@ -327,6 +332,7 @@ class _GatedMinioFetch:
             raise RuntimeError("download readiness rejected")
 
     def activate(self) -> None:
+        """呼叫端須先重驗階段授權；本方法僅允許一次交付，失敗不重送。"""
         if time.monotonic() >= self._deadline:
             raise TimeoutError("download activation deadline exceeded")
         if not self._ready or self._sent or self._credentials is None:
@@ -353,6 +359,7 @@ class _GatedMinioFetch:
         raise RuntimeError("download activation rejected")
 
     def _read_output(self) -> None:
+        """由讀取執行緒收集有界輸出；超限或 I/O 失敗時拒絕結果。"""
         try:
             with self._proc.stdout as pipe:
                 while block := pipe.read1(65536):
@@ -364,12 +371,14 @@ class _GatedMinioFetch:
             self._overflow = True
 
     def poll(self) -> int | None:
+        """子程序與讀取執行緒皆結束後才回傳結果；未交付或超限視為失敗。"""
         code = self._proc.poll()
         if code is None or self._reader.is_alive():
             return None
         return 1 if self._overflow or not self._sent or self._discarded else code
 
     def wait(self, timeout: float) -> int | None:
+        """在同一等待預算內等候子程序及輸出讀取執行緒。"""
         deadline = time.monotonic() + timeout
         try:
             self._proc.wait(timeout)
@@ -379,6 +388,7 @@ class _GatedMinioFetch:
         return self.poll()
 
     def kill_and_reap(self, timeout: float) -> bool:
+        """撤除尚未交付的憑證並關閉控制通道；False 表示未確認完整退出。"""
         self._credentials = None
         self._channel.close()
         try:
@@ -389,11 +399,13 @@ class _GatedMinioFetch:
             return False
 
     def read_result(self) -> bytes:
+        """僅在 poll 回傳 0 後複製輸出；呼叫端仍須驗證來源與內容。"""
         if self.poll() != 0:
             raise RuntimeError("download result unavailable")
         return bytes(self._buffer)
 
     def discard(self) -> None:
+        """拒絕後續結果；確認程序與讀取者退出後才清除緩衝區。"""
         self._credentials = None
         self._channel.close()
         self._discarded = True
@@ -668,6 +680,8 @@ class DockerParserHandle:
         self._stderr_thread.start()
 
     def _feed_stdin(self, check_startup_deadline: Callable[[], None]) -> None:
+        """由單一執行緒取得 PDF 參照，輸入前查核啟動截止並負責關閉 stdin。"""
+        # 啟動前查核不等同於整段 I/O 的硬截止保證。
         stdin = self._proc.stdin
         data = self._pdf_ref
         self._pdf_ref = None
@@ -699,6 +713,7 @@ class DockerParserHandle:
                     pass
 
     def _read_stream(self, stream: Any, target_buf: bytearray, limit: int) -> None:
+        """獨立排水避免 pipe 阻塞；在鎖內限制累積輸出並拒絕已丟棄的結果。"""
         if stream is None:
             return
         read_fn = getattr(stream, "read1", stream.read)
@@ -725,6 +740,7 @@ class DockerParserHandle:
                 pass
 
     def _read_cid(self) -> str | None:
+        """讀取並驗證容器識別；None 可能表示尚未寫入或讀取失敗。"""
         try:
             if self._cid_path.is_file():
                 raw = self._cid_path.read_text(encoding="ascii", errors="ignore").strip()
@@ -736,12 +752,14 @@ class DockerParserHandle:
 
     @staticmethod
     def _remaining_budget(deadline: float, cap: float) -> float:
+        """從共同單調時鐘截止扣除已用時間，避免各步驟重新取得完整預算。"""
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("parser cleanup deadline exceeded")
         return min(cap, remaining)
 
     def _remaining_containers(self, cid: str | None, deadline: float) -> list[str]:
+        """依預留名稱及可用的容器 ID 查詢；查詢失敗須由上層視為未知。"""
         found: list[str] = []
         filters = [f"name=^/{self._container_name}$"]
         if cid is not None:
@@ -763,6 +781,8 @@ class DockerParserHandle:
         return found
 
     def _ensure_post_exit_clean(self, deadline: float) -> None:
+        """查核及移除已知容器；只有查詢成功且無殘留才標記清理完成。"""
+        # 本次查詢不證明尚未完成的建立請求日後不會產生資源。
         if self._cleaned_daemon:
             return
         cid = self._read_cid()
@@ -788,6 +808,7 @@ class DockerParserHandle:
 
     @property
     def failure_reason(self) -> str | None:
+        """將已辨識的失敗轉為固定分類；None 表示沒有對應分類。"""
         if self._startup_input_rejected.is_set():
             return "transient"
         if self._overflow.is_set():
@@ -799,6 +820,7 @@ class DockerParserHandle:
         return None
 
     def _reap_overflow_or_fail_closed(self, deadline: float) -> bool:
+        """輸出超限時先回收；未能確認終止即拒絕，不交付部分結果。"""
         if not self._overflow_reaped:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -809,11 +831,13 @@ class DockerParserHandle:
         return True
 
     def poll(self) -> int | None:
+        """即使 CLI 已退出，尚未丟棄且清理未確認時仍回傳 None。"""
         if not self._cleaned_daemon and not self._discarded:
             return None
         return self._proc.poll() if not self._discarded else 1
 
     def _poll_until(self, deadline: float) -> int | None:
+        """確認 CLI 與所有管線執行緒結束，再於截止內核對容器狀態。"""
         if self._discarded:
             return 1
         if self._overflow.is_set():
@@ -829,6 +853,7 @@ class DockerParserHandle:
         return 1 if self._startup_input_rejected.is_set() else rc
 
     def wait(self, timeout: float) -> int | None:
+        """以同一等待預算處理 CLI、管線排水與回收確認。"""
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
             raise ValueError("invalid wait timeout")
         if self._discarded:
@@ -852,6 +877,8 @@ class DockerParserHandle:
         return self._poll_until(deadline)
 
     def kill_and_reap(self, timeout: float) -> bool:
+        """終止已知容器與 CLI、等待管線結束並查核容器是否仍存在。"""
+        # 首次結果會保留供後續呼叫使用；未知結果不能當成成功。
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("invalid reap timeout")
         if self._reap_attempted:
@@ -925,6 +952,7 @@ class DockerParserHandle:
         return success
 
     def read_result(self) -> bytes:
+        """僅在成功退出、管線結束且清理已確認時複製完整 stdout。"""
         if self._discarded:
             raise ValueError("parser handle already discarded")
         if self._startup_input_rejected.is_set():
@@ -941,6 +969,7 @@ class DockerParserHandle:
             return bytes(self._stdout_buf)
 
     def discard(self) -> None:
+        """禁止再取用輸出並清除本地緩衝區；清理未知時保留容器識別資料。"""
         if self._discarded:
             if not self._cleaned_daemon:
                 raise RuntimeError("parser cleanup unconfirmed")
