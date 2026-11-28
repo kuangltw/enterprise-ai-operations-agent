@@ -1,3 +1,4 @@
+# M1 隔離 E2E 專用環境；由執行器提供測試憑證及本機連接埠。
 services:
   agent-db:
     image: postgres:16-alpine
@@ -5,6 +6,7 @@ services:
       POSTGRES_DB: e2e
       POSTGRES_USER: e2e
       POSTGRES_PASSWORD: ${E2E_DB_PASSWORD:?由 E2E 執行器產生資料庫密碼}
+    # 測試資料不沿用開發資料庫的持久化 Volume。
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
@@ -21,6 +23,7 @@ services:
       timeout: 2s
       retries: 20
 
+  # 遷移角色與執行期 API 角色分離。
   agent-migrate:
     build: ./apps/api
     command: ["alembic", "upgrade", "head"]
