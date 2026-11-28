@@ -14,6 +14,7 @@ _MAX_PASSWORD_BYTES = 1024
 
 
 def _password_bytes(password: str) -> bytes:
+    # 將密碼轉成受大小限制的 UTF-8 位元組，避免無界輸入。
     if not isinstance(password, str):
         raise TypeError("密碼必須是文字")
     encoded = password.encode("utf-8")
