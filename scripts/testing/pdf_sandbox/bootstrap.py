@@ -62,6 +62,7 @@ def install_filter():
 
 
 def read_exact(count):
+    # 管線單次讀取可能不足指定長度；提早 EOF 必須拒絕，不接受截斷封包。
     data = bytearray()
     while len(data) < count:
         chunk = os.read(0, min(65536, count - len(data)))
@@ -72,6 +73,7 @@ def read_exact(count):
 
 
 def write_all(data):
+    # 部分寫入時保留未傳送區段，直到完整封包寫出。
     view = memoryview(data)
     while view:
         sent = os.write(1, view)
