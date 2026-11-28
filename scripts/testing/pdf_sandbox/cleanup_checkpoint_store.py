@@ -43,6 +43,30 @@ def _exists(fd, name):
     return True
 
 
+def persist_direct_child_intent(dir_fd: int) -> None:
+    """同步單一合成 scope 的 pending 標記，任何殘留都阻擋再次建立。
+
+    目錄由可信測試程式先配置。標記保持原樣，沒有跨重啟恢復或解除功能。
+    """
+    try:
+        with _locked_directory(dir_fd) as directory:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+            fd = os.open("direct-child.pending", flags, 0o600, dir_fd=directory)
+            try:
+                data = b"synthetic-direct-child/v1:pending\n"
+                os.fchmod(fd, 0o600)
+                if os.write(fd, data) != len(data):
+                    raise StoreUnavailable("direct child intent unavailable")
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.fsync(directory)
+        return
+    except OSError:
+        pass
+    raise StoreUnavailable("direct child intent unavailable")
+
+
 def persist_once(dir_fd: int, data: bytes) -> None:
     """將合成 checkpoint 寫入新的私有實驗目錄；任何殘留皆阻擋重寫。
 

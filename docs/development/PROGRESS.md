@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-28 M2-02 獨立直接子程序監督
+
+- 接續 `548dcdb`，在測試端加入 Linux 獨立程序監督。可信 harness 交付私有目錄 FD 與專用 socketpair。Supervisor 在開啟固定合成子程序前獨占建立 pending，依序同步檔案及目錄，然後在原單調時鐘期限內使用既有 pidfd 與單一 wait owner 回收。已有 marker、同步失敗、重複請求或連線先中斷均拒絕建立。未知清理保留 marker，不以 PID 數字發訊號或重試。
+- WSL 原生 `/tmp` 執行 `python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p 'test_*.py' -q`，**118 項通過**，涵蓋檔案與目錄同步失敗、短寫、重複請求、原截止與身分未確認。真實測試先建立合成子程序、暫停 Popen 的回傳，測試程式確認該程序仍活著且 pending 已寫入，再精確終止 Broker。Supervisor 保持存續，取得遲到的回傳後完成回收，測試端以同一 pidfd 觀察退出。
+- 本輪初評及差異複評命中安全架構、並行與復原強制升級，跨既有儲存、監督與測試 +2。此切片只驗直接子程序，未接正式 Broker、Docker、MinIO、PDF 或任何資料放行。Supervisor 自身死亡、Popen 永不回傳、Docker daemon 晚到建立與隔離資源對帳仍待驗。M2-02 P1 與合併限制維持。
+
 ## 2026-11-27 M2-02 真實容器啟動截止驗收
 
 - 第三切片在 stdin 首次寫入前以原時間及同一時鐘再檢查有效性。拒絕時關閉空白 stdin、保留原始 handle 給 Watchdog 回收，即使程序回傳 0 也拒絕輸出。初評與差異複評命中安全架構、並行及復原強制升級，限定於輸入執行緒與隔離回歸。架構及資安限定複驗通過。
