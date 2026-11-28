@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -118,7 +119,21 @@ def _extract_api_site_packages(ctx: str, target_dir: Path) -> None:
         )
 
 
-def main() -> int:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """只允許選擇既定測試檔內的案例；不轉送任意 pytest 選項。"""
+    parser = argparse.ArgumentParser(description="一次性隔離索引 E2E 測試")
+    parser.add_argument("-k", dest="expression", metavar="EXPR",
+                        help="pytest 案例名稱選擇式；指定時僅屬局部驗證")
+    args = parser.parse_args(argv)
+    if args.expression is not None and (
+        not args.expression.strip() or args.expression.lstrip().startswith("-")
+    ):
+        parser.error("-k 必須為非空案例名稱選擇式")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     api_dir = root / "apps" / "api"
     ctx = _docker_context()
@@ -267,10 +282,13 @@ def main() -> int:
             if downgrade_res.returncode == 0:
                 raise RuntimeError("0015_index_auth_consume 降版竟未拒絕")
 
-            # 6. 執行隔離 E2E pytest
+            # 6. 選擇案例僅影響 pytest；前置隔離、Migration 與清理不變。
+            print("E2E 範圍：完整" if args.expression is None else "E2E 範圍：局部（不可作為完整驗收）", flush=True)
             result = subprocess.run(
                 [
-                    sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v",
+                    sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+                    *(["-k", args.expression] if args.expression is not None else []),
+                    "-q", "-ra", "--tb=short",
                     str(work_api / "tests" / "test_index_e2e_isolated.py"),
                 ],
                 cwd=work_api,
