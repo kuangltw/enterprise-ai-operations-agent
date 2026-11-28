@@ -23,6 +23,7 @@ def auth_error_handler(request: Request, exc: AuthError) -> JSONResponse:
 
 
 def error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
+    # 以統一錯誤格式回應呼叫端，並處理請求追蹤識別。
     request_id = request.headers.get("X-Request-ID", "")
     try:
         trace_id = str(UUID(request_id))
@@ -37,6 +38,7 @@ def error_response(request: Request, status_code: int, code: str, message: str) 
 
 @app.exception_handler(RequestValidationError)
 def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # 不直接回傳驗證例外內容，以固定訊息回應不符規格的請求。
     return error_response(request, 422, "VALIDATION_ERROR", "請求資料不符規定")
 
 @app.get("/health/live", tags=["健康檢查"])
