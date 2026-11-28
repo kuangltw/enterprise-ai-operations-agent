@@ -25,6 +25,7 @@ def _proc_identity(pid: int):
 
 
 def _same_live_process(pid: int, start: int) -> bool:
+    # PID 相同但啟動時間不同視為原程序已離開；殭屍也不計為仍在執行。
     identity = _proc_identity(pid)
     return identity is not None and identity[1] == start and identity[0] not in ("Z", "X")
 
@@ -49,6 +50,7 @@ def _child(marker: str) -> None:
 
 
 def run_probe() -> dict:
+    # 僅核對本次合成 unit 與已知程序；結果不得作為正式 Parser 隔離證據。
     if sys.platform != "linux":
         raise RuntimeError("Linux systemd user manager required")
     manager = _command("systemctl", "--user", "is-system-running")
