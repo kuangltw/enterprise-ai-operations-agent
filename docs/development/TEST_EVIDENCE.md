@@ -1,5 +1,11 @@
 # 驗收證據索引
 
+## 2026-11-28 Worker 組態與 MinIO 父程序防護
+
+- MinIO 閘門已提交 `0dd4120`，正式 Worker 未啟用。Linux 子程序防護測試 10 項通過，含真實父程序死亡；Windows 10 項測試中 9 項通過、Linux 專用 1 項略過。Broker 單元 11 項通過。架構與安全獨立審查限定此增量可提交；Python 啟動及設定訊號前建立執行緒退出仍未受此增量保證。
+- Worker 組態與 Session 所有權修復提交 `6fd7e74`；Windows Broker 13 項、Worker 18 項通過。WSL 隔離 `run_index_e2e_isolated.py -k 'upload_fetch_networkless_parse_writer or fetch_revocation_after_ready or in_flight_revocation'` 為 3 passed、5 deselected；架構與安全獨立差異複驗通過，僅涵蓋仍停用的整合增量，不能視為完整驗收。
+- systemd 的實際合成程序群實驗及部署規劃見 [M2-02-COMPOSE-INTEGRATION.md](M2-02-COMPOSE-INTEGRATION.md)。此實驗不證明 Docker 清理或 Parser 原硬截止。
+
 以下為既有 PROGRESS.md 紀錄摘要，並非本次重新執行結果。功能證據基準 `7fc82d0`；實際適用差異及原始審查紀錄以 PROGRESS.md 與對應 Commit 為準。
 
 | 證據 | 紀錄結果 | 已涵蓋 | 不涵蓋／限制 |
@@ -33,3 +39,9 @@ GitHub `dev/m2-02-wip` 核對為 `700d641`。選擇參數差異為 `6e26359`。�
 - WSL 合成子程序持有原 `multiprocessing.Value` 共享鎖時被 SIGKILL，父程序有界取鎖逾時，重現舊 `discard()` 可無限等待的條件。改用子程序單寫的 `RawValue`，父程序確認退出後讀取／清零。清理不明即保留強參照，阻止緩衝區重用與本程序新下載，拒絕採納結果。
 - Windows Broker 單元 11 項通過；WSL Launcher 的 `MinioFetchHandleTests` 6 項通過，包含真實 SIGKILL 後清零與未確認退出時保留所有權。加強後的強殺案例另執行單項通過；只在獨立測試程序替換回同步 Value 時，同一案例按預期超過 8 秒上限並失敗，未修改工作樹。
 - WSL `python3 -B scripts/testing/run_index_e2e_isolated.py -k 'upload_fetch_networkless_parse_writer or in_flight_revocation'` 為 2 passed、5 deselected。這次只重驗受影響的成功下載及在途回收，不重跑未受影響案例；選擇參數的 7 項完整測試發生在此修正前。
+
+## 正式 MinIO 啟動授權
+
+- WSL `python3 -B scripts/testing/run_index_e2e_isolated.py -k 'upload_fetch_networkless_parse_writer or fetch_revocation_after_ready or in_flight_revocation'` 為 **3 passed、5 deselected**。包含真 MinIO 下載與寫回、真 PostgreSQL 剛 READY 即撤權時子程序啟動環境及參數無憑證、零 TCP 連線、取消租約且無活躍 permit，以及既有在途 Parser 回收。
+- Windows Broker 單元 **11 項通過**；下載通道新單元 **5 項通過**，涵蓋重複鍵、錯 challenge、無效長度／型別、EOF、時鐘逾時、送出失敗不重送、讀取器建構失敗與清理未知保留。既有 Launcher 單元先前 **25 通過、1 Linux 專用略過**，僅重驗受後續差異影響的案例。
+- 正向案例曾因 WSL 隔離輸入的原生套件和系統版本混用失敗，改為使用同一可信安裝目錄後通過。暫時診斷已移除。未以此證明父程序永久失聯、Docker 未終結請求或正式 Worker 已通過。

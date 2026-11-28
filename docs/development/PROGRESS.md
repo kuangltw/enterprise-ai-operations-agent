@@ -1,5 +1,7 @@
 # 開發進度（Codex 交接紀錄）
 
+- 正式 MinIO 啟動授權已接入現有 Broker。Linux 固定子程序以空環境及單次私有 socket 啟動，READY 後以原租約與 permit 的受控 DB 交易重驗；憑證只傳一次，未確認不重送，父子共同採同一原硬截止。初評及差異複評命中安全架構、租戶授權、並行與復原強制升級，跨 Broker、Launcher、子程序與測試 +2，未改 Migration 或外部 API。規範與正負測試證據見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
+
 - 2026-11-28 接續 GitHub `700d641` 並讀取新版規範。隔離 E2E 選擇工具 `6e26359` 驗證通過，包含指定、零匹配與預設完整模式；精確差異已執行正常 Hook 與 Gitleaks。詳見 [驗收證據索引](TEST_EVIDENCE.md)。範圍僅測試 CLI，未改安全架構、交易、相依服務或公開 API，初評及差異重評 0 分。
 - 正式受控 MinIO 路徑重現 SIGKILL 後共享鎖仍被持有，影響硬截止後的清理確認。以單一子程序寫入的 RawValue 及退出證據修正，未知 handle 由本程序登錄保留。初評／差異重評命中安全架構、並行及復原強制升級，未改公開 API、Migration 或授權範圍。架構與資安角色執行 `gpt-6.1-sol / high` 前置審查及限定複驗。新增、受影響測試與未涵蓋範圍見 [驗收證據](TEST_EVIDENCE.md)。尚未完成獨立監督、MinIO 啟動資料閘門或正式 Worker 入口。
 
@@ -844,3 +846,18 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 無法確認的額度狀態：
 - 風險與阻礙：
 - 下一項任務：
+
+## 2026-11-28 M2-02 驗收現況複核
+
+- 範圍：既有未提交 MinIO 啟動閘門差異及 M2-02 驗收缺口；命中租戶隔離、背景任務並行與復原強制升級條件。正式整合預計影響至少三個模組（+2），故障邊界仍需設計驗證（+2），合計 4 分；未預定修改 Migration；由主代理進行證據核對，並指定 Architect 與 Security Reviewer 獨立檢視。未進行新的高風險實作或提交。
+- WSL 隔離環境執行 `python3 -B scripts/testing/run_index_e2e_isolated.py`：8 passed，涵蓋目前工作樹的既有隔離案例；不能證明正式 Worker、Docker 建立請求永久未終結、daemon 失聯及持久監督。
+- 安全審查另於 Windows 執行 MinIO child 單元 6 項、Broker 單元 11 項均通過；未證明 Linux 父程序死亡或啟動阻塞。正式 Parser 仍在取得受監督 handle 前呼叫 Docker 並啟動 stdin，獨立 supervisor、持久 intent 與晚到資源對帳尚未接入。`run_job()` 繼續停用，P1 與 M2-02 驗收維持未完成。
+- 本輪未更動功能程式、未提交或掃描暫存區；保留原有未提交變更。下一步依 `M2-02-STARTUP-SUPERVISION.md` 完成正式監督與資料閘門的設計及實作，然後整合 Worker、執行原定回歸與完整獨立安全審查。
+
+## 2026-11-28 M2-02 功能整合與成熟監督方案
+
+- 完成 MinIO READY 重驗、一次性交付與 Linux 父程序死亡防護，提交 `0dd4120`；完成隔離 Worker 組態、Broker Session 逾時所有權修復，提交 `6fd7e74`。兩組差異均經 Architect 與 Security Reviewer 獨立審查，暫存區 Gitleaks 通過。正式 `run_job()` 保持停用。
+- Linux MinIO 單元 10 項通過；Windows Broker 13 項、Worker 18 項通過；WSL 隔離 E2E 上傳、READY 後撤權及在途回收 3 passed、5 deselected。詳細範圍見 TEST_EVIDENCE.md。
+- 原始 ADR 要求硬截止、獨立終止回收及未知結果對帳，但未指定持久 intent 狀態機；新的 SQL 草稿及 timerfd 元件均為未接入候選，不能當成額外驗收條件。systemd 合成程序群實測與 Compose 整合工作見 M2-02-COMPOSE-INTEGRATION.md。
+- Parser 正式啟動與獨立硬截止、回收仍未完成；未放行 Worker、發布或 Cleaner DELETE。未推送；現有非本輪未提交交接文件保留。
+- 交接停止原因：主人要求停止並提交推送；停止前官方五小時額度剩餘 17%。未遭平台安全攔截；子代理在受限沙箱無法直接使用 WSL，主代理獲准後已執行隔離測試。Parser 監督及正式 Compose 整合仍未完成，未啟用的計時元件、SQL 草稿及 systemd probe 作為 WIP 保存。
