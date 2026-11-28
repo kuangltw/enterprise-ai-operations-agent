@@ -14,7 +14,7 @@ import json
 import logging
 import math
 import time
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from src.document_index_worker import (
@@ -109,6 +109,14 @@ class SupervisedTaskHandle(Protocol):
     def kill_and_reap(self, timeout: float) -> bool: ...
     def read_result(self) -> bytes: ...
     def discard(self) -> None: ...
+
+
+@runtime_checkable
+class _DeferredStage(Protocol):
+    """在受保護區內重新驗證許可後，才可一次性啟用的流程。"""
+
+    def wait_ready(self, remaining: float) -> None: ...
+    def activate(self) -> None: ...
 
 
 def _check_redacted_engine(session: Any) -> None:
@@ -661,6 +669,9 @@ def run_with_stage_watchdog(
         _best_effort_cancel(broker_db, lease, "watchdog_timeout")
         raise
     next_verify = clock() + v_interval
+    original_hard_deadline = hard_deadline
+    deferred = isinstance(handle, _DeferredStage)
+    startup_cancel_reason: str | None = None
     reap_attempted = False
     reap_ok = False
 
@@ -672,6 +683,31 @@ def run_with_stage_watchdog(
         return reap_ok
 
     try:
+        if deferred:
+            try:
+                handle.wait_ready(hard_deadline - clock())
+            except TimeoutError:
+                startup_cancel_reason = "watchdog_timeout"
+                raise
+            # 只用既有的有界交易重驗，啟動階段不延長原始硬截止。
+            remaining = hard_deadline - clock()
+            if remaining <= 0:
+                startup_cancel_reason = "watchdog_timeout"
+                raise TimeoutError("stage permit deadline exceeded")
+            try:
+                _renew_bounded(broker_db, lease, permit, renew_ttl_seconds, remaining)
+            except WorkerAuthorizationError:
+                startup_cancel_reason = "authorization_revoked"
+                raise
+            # 重驗逾時可能仍佔用 Session，此路徑不設定取消原因。
+            if clock() >= hard_deadline:
+                startup_cancel_reason = "watchdog_timeout"
+                raise TimeoutError("stage permit deadline exceeded")
+            try:
+                handle.activate()
+            except TimeoutError:
+                startup_cancel_reason = "watchdog_timeout"
+                raise
         while True:
             now = clock()
             if now >= hard_deadline:
@@ -712,6 +748,9 @@ def run_with_stage_watchdog(
                     lease.lease_deadline_mono,
                     permit.issued_started_mono + ttl_from_issue - margin,
                 )
+                if deferred:
+                    # 下載子程序的獨立計時器不接受續期指令。
+                    hard_deadline = min(original_hard_deadline, hard_deadline)
                 permit = replace(permit, expires_at=new_exp, deadline_mono=hard_deadline)
                 if clock() >= hard_deadline:
                     if not reap_once():
@@ -760,6 +799,8 @@ def run_with_stage_watchdog(
                 cleanup_ok = False
         if not cleanup_ok:
             raise RuntimeError("supervised stage cleanup unconfirmed") from None
+        if startup_cancel_reason is not None:
+            _best_effort_cancel(broker_db, lease, startup_cancel_reason)
         raise
 
 

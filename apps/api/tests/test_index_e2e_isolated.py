@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import io
 import logging
@@ -717,6 +718,60 @@ def test_e2e_parser_releases_no_pdf_if_startup_times_out(e2e_env, fault) -> None
         assert remaining.stdout.strip() == "", "本次完整容器 ID 仍存在"
 
 
+def test_e2e_fetch_revocation_after_ready_delivers_no_credentials_or_get(e2e_env) -> None:
+    """真 Linux 子程序在 PostgreSQL 撤權後不得取得憑證或連接下載端點。"""
+    job, _, _ = _upload_and_accept_pdf(e2e_env, _make_pdf(["synthetic-gated-fetch"]))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        config = replace(e2e_env["storage_cfg"], endpoint=f"127.0.0.1:{listener.getsockname()[1]}")
+        launcher = create_minio_fetch_launcher(config, e2e_env["tenant_a"])
+        observed = []
+
+        def intercept_ready(lease, permit, deadline):
+            handle = launcher(lease, permit, deadline)
+            original = handle.wait_ready
+
+            def ready_then_revoke(remaining):
+                original(remaining)
+                proc = Path(f"/proc/{handle._proc.pid}")
+                snapshot = (proc / "environ").read_bytes() + (proc / "cmdline").read_bytes()
+                assert all(secret.encode() not in snapshot for secret in (config.access_key, config.secret_key))
+                with e2e_env["admin"].begin() as db:
+                    deleted = db.execute(
+                        text("DELETE FROM public.document_user_acl WHERE document_id = :d AND user_id = :u"),
+                        {"d": lease.document_id, "u": e2e_env["user_a"]},
+                    )
+                    assert deleted.rowcount == 1
+                observed.append(handle)
+
+            handle.wait_ready = ready_then_revoke
+            return handle
+
+        with Session(e2e_env["b_engine"]) as broker, Session(e2e_env["w_engine"]) as writer:
+            with pytest.raises(WorkerAuthorizationError):
+                execute_supervised_index_job(
+                    broker_db_factory=lambda: SqlBrokerDatabase(broker),
+                    writer_db_factory=lambda: SqlWriterDatabase(writer),
+                    reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                    expected_tenant_id=e2e_env["tenant_a"],
+                    job_id=job,
+                    fetch_launcher=intercept_ready,
+                    parse_launcher=lambda *_: pytest.fail("撤權後不得解析"),
+                )
+        assert len(observed) == 1
+        assert not observed[0]._sent
+        assert observed[0]._proc.poll() is not None
+        assert not select.select([listener], [], [], 0)[0], "放行前不得連到下載端點"
+    with e2e_env["admin"].begin() as db:
+        assert tuple(db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"), {"j": job},
+        ).one()) == ("failed", "authorization_revoked")
+        assert db.scalar(text(
+            "SELECT count(*) FROM index_worker.stage_permits WHERE job_id = :j AND state = 'active'",
+        ), {"j": job}) == 0
+
+
 def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_env) -> None:
     """驗證在途 DB 撤權與 Watchdog 本地硬截止皆能強殺真實已啟動的無網路容器且零孤兒殘留。"""
     import time as _time
@@ -736,7 +791,7 @@ def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_e
 
     # 1. Watchdog 本地硬截止：提供充足 TTL 讓容器確實啟動並寫出 cidfile 後再推進時鐘觸發強殺
     job_timeout, ver_timeout, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
-    mono_state = {"now": 100.0}
+    mono_state = {"now": time.monotonic()}
     def clock():
         return mono_state["now"]
 

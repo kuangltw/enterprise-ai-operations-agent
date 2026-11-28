@@ -2,8 +2,9 @@
 
 本模組實作 `SupervisedTaskHandle` 介面以對接
 `document_index_broker.execute_supervised_index_job`：
-- `MinioFetchHandle`：以 `spawn` 隔離子程序 + 固定大小 `RawArray` 執行單次、
-  不重試的單租戶 MinIO `GetObject`，並在 `discard()` 時原地以 `0x00` 清零緩衝區。
+- 正式 MinIO 啟動器以 Linux 空環境子程序配合一次性私有通道，等待 Broker 重驗後
+  才交付單租戶憑證和物件鍵。下載與父程序採同一原硬截止，輸出有界且回收後清零。
+- `MinioFetchHandle` 保留給明確注入的相容測試，使用固定大小的共享緩衝區。
 - `DockerParserHandle`：於清除 `DOCKER_HOST` 與所有機密環境變數後，驗證本機
   Docker daemon 端點並以不可變 `sha256` 映像、嚴格硬化旗標（`--network=none`、
   `--read-only`、`--cap-drop=ALL`、`--security-opt=no-new-privileges:true`、
@@ -15,12 +16,16 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import json
 import math
 import multiprocessing
 import os
 from pathlib import Path
 import re
+import secrets
+import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -31,11 +36,12 @@ from uuid import UUID, uuid4
 
 from src.document_index_broker import BrokerLease, StagePermit, StageStartupExpired, validate_broker_lease
 from src.document_index_worker import MAX_PDF_BYTES, StorageConfig
+from src.index_minio_child import MAX_ACTIVATION_BYTES
 
 MAX_PARSER_STDOUT_BYTES = 12_000_000
 MAX_PARSER_STDERR_BYTES = 65_536
 _uncertain_fetches_lock = threading.Lock()
-_uncertain_fetches: set[MinioFetchHandle] = set()
+_uncertain_fetches: set[object] = set()
 _ALLOWED_DOCKER_CONTEXTS = frozenset({"default", "desktop-linux"})
 _ALLOWED_DOCKER_ENDPOINTS = frozenset({
     "unix:///var/run/docker.sock",
@@ -262,26 +268,171 @@ class MinioFetchHandle:
         raise RuntimeError("download cleanup unconfirmed")
 
 
+class _GatedMinioFetch:
+    """Linux 正式下載控制柄，啟動器交還控制權後才可傳送一次憑證。"""
+
+    def __init__(self, config, key, deadline):
+        if sys.platform != "linux":
+            raise RuntimeError("gated MinIO download requires Linux")
+        if not math.isfinite(deadline) or time.monotonic() >= deadline:
+            raise StageStartupExpired("download startup deadline exceeded")
+        spec = importlib.util.find_spec("minio")
+        if spec is None or not spec.origin:
+            raise RuntimeError("MinIO dependency unavailable")
+        root = Path(spec.origin).resolve().parents[1]
+        self._challenge = secrets.token_hex(16)
+        self._deadline = deadline
+        self._credentials = (config, key)
+        self._ready = False
+        self._sent = False
+        self._discarded = False
+        self._buffer = bytearray()
+        self._overflow = False
+        parent, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
+        self._channel = parent
+        parent.setblocking(False)
+        try:
+            self._proc = subprocess.Popen(
+                [sys.executable, "-I", "-B", str(Path(__file__).with_name("index_minio_child.py")),
+                 str(child.fileno()), self._challenge, str(deadline), str(MAX_PDF_BYTES), str(root),
+                 str(os.getpid())],
+                pass_fds=(child.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env={}, close_fds=True,
+            )
+        except BaseException:
+            parent.close()
+            raise
+        finally:
+            child.close()
+        self._reader = threading.Thread(target=self._read_output, daemon=True)
+        try:
+            self._reader.start()
+        except BaseException:
+            # 沒有送出憑證。關閉控制端讓子程序退出；子程序也有自身截止。
+            self._channel.close()
+            self._credentials = None
+            try:
+                self._proc.wait(timeout=1.0)
+                self._proc.stdout.close()
+            except (OSError, subprocess.SubprocessError):
+                with _uncertain_fetches_lock:
+                    _uncertain_fetches.add(self)
+            raise
+
+    def wait_ready(self, remaining: float) -> None:
+        if remaining <= 0 or not select.select([self._channel], [], [], remaining)[0]:
+            raise TimeoutError("download not ready before deadline")
+        self._ready = self._channel.recv(64) == self._challenge.encode("ascii")
+        if not self._ready:
+            raise RuntimeError("download readiness rejected")
+
+    def activate(self) -> None:
+        if time.monotonic() >= self._deadline:
+            raise TimeoutError("download activation deadline exceeded")
+        if not self._ready or self._sent or self._credentials is None:
+            raise RuntimeError("download activation rejected")
+        config, key = self._credentials
+        self._credentials = None
+        self._sent = True
+        try:
+            frame = json.dumps({
+                "challenge": self._challenge, "key": key, "endpoint": config.endpoint,
+                "bucket": config.bucket, "access_key": config.access_key, "secret_key": config.secret_key,
+                "region": config.region, "secure": config.secure,
+            }, separators=(",", ":")).encode()
+            # 尚未 send 才能確定是無資料副作用的逾期；送出不明須維持拒絕。
+            expired = time.monotonic() >= self._deadline
+            if not expired and len(frame) <= MAX_ACTIVATION_BYTES and self._channel.send(frame) == len(frame):
+                return
+        except (OSError, ValueError):
+            expired = False
+        finally:
+            self._channel.close()
+        if expired:
+            raise TimeoutError("download activation deadline exceeded")
+        raise RuntimeError("download activation rejected")
+
+    def _read_output(self) -> None:
+        try:
+            with self._proc.stdout as pipe:
+                while block := pipe.read1(65536):
+                    if len(self._buffer) + len(block) > MAX_PDF_BYTES:
+                        self._overflow = True
+                        return
+                    self._buffer.extend(block)
+        except OSError:
+            self._overflow = True
+
+    def poll(self) -> int | None:
+        code = self._proc.poll()
+        if code is None or self._reader.is_alive():
+            return None
+        return 1 if self._overflow or not self._sent or self._discarded else code
+
+    def wait(self, timeout: float) -> int | None:
+        deadline = time.monotonic() + timeout
+        try:
+            self._proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return None
+        self._reader.join(max(0.0, deadline - time.monotonic()))
+        return self.poll()
+
+    def kill_and_reap(self, timeout: float) -> bool:
+        self._credentials = None
+        self._channel.close()
+        try:
+            if self._proc.poll() is None:
+                self._proc.kill()
+            return self.wait(timeout) is not None
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def read_result(self) -> bytes:
+        if self.poll() != 0:
+            raise RuntimeError("download result unavailable")
+        return bytes(self._buffer)
+
+    def discard(self) -> None:
+        self._credentials = None
+        self._channel.close()
+        self._discarded = True
+        if self._proc.poll() is None or self._reader.is_alive():
+            with _uncertain_fetches_lock:
+                _uncertain_fetches.add(self)
+            raise RuntimeError("download cleanup unconfirmed")
+        _zero_buffer(self._buffer)
+        self._buffer.clear()
+        with _uncertain_fetches_lock:
+            _uncertain_fetches.discard(self)
+
+
 def create_minio_fetch_launcher(
     config: StorageConfig,
     expected_tenant_id: UUID,
     *,
     mp_context: Any | None = None,
-    target: Callable[..., None] = _download_child_secure,
-) -> Callable[[BrokerLease, StagePermit, float], MinioFetchHandle]:
-    """建立對接 `execute_supervised_index_job` 的單租戶 MinIO 下載啟動器。"""
+    target: Callable[..., None] | None = None,
+) -> Callable[[BrokerLease, StagePermit, float], MinioFetchHandle | _GatedMinioFetch]:
+    """建立單租戶下載啟動器。預設需 Linux 且使用持有 handle 後的授權閘門。"""
     if not isinstance(config, StorageConfig):
         raise ValueError("invalid StorageConfig")
     if not isinstance(expected_tenant_id, UUID):
         raise ValueError("invalid expected_tenant_id")
 
-    def _launch(lease: BrokerLease, _permit: StagePermit, _hard_deadline: float) -> MinioFetchHandle:
+    def _launch(lease: BrokerLease, _permit: StagePermit, hard_deadline: float) -> MinioFetchHandle | _GatedMinioFetch:
+        if mp_context is None and target is None:
+            validate_broker_lease(lease, expected_tenant_id)
+            with _uncertain_fetches_lock:
+                if _uncertain_fetches:
+                    raise RuntimeError("download cleanup unconfirmed")
+            return _GatedMinioFetch(config, lease.storage_key, hard_deadline)
         return MinioFetchHandle(
             config=config,
             expected_tenant_id=expected_tenant_id,
             lease=lease,
             mp_context=mp_context,
-            target=target,
+            target=target or _download_child_secure,
         )
 
     return _launch
