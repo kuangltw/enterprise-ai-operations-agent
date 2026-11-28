@@ -15,6 +15,7 @@ def create_tenant(connection: Connection, name: str, admin_email: str) -> UUID:
     if not 1 <= len(tenant_name) <= 120:
         raise ValueError("租戶名稱長度不符規定")
     email = normalize_email(admin_email)
+    # 鎖定既有啟用帳號，使租戶建立與帳號狀態異動在交易中序列化。
     admin = connection.execute(text("""
         SELECT id FROM users
         WHERE lower(email) = :email AND status = 'active'
