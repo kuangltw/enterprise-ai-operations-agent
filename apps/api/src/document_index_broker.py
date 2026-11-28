@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 import logging
 import math
+import threading
 import time
 from typing import Any, Callable, Literal, Protocol, runtime_checkable
 from uuid import UUID
@@ -600,6 +601,53 @@ def _best_effort_fail(db: Any, lease: BrokerLease, reason: str) -> None:
         pass
 
 
+_pending_session_owners: set[Any] = set()
+_pending_session_owners_lock = threading.Lock()
+
+
+class _BrokerSessionOwner:
+    """避免續租逾時後，其他執行緒同時使用或關閉該 Session。"""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+        self._lock = threading.Lock()
+        self._active = 0
+        self._closing = False
+        self._requested = False
+        with _pending_session_owners_lock:
+            _pending_session_owners.add(self)
+
+    def begin(self) -> None:
+        with self._lock:
+            if self._requested:
+                raise RuntimeError("broker session is closing")
+            self._active += 1
+
+    def end(self) -> None:
+        with self._lock:
+            self._active -= 1
+            self._schedule_close_locked()
+
+    def request_close(self) -> None:
+        with self._lock:
+            self._requested = True
+            self._schedule_close_locked()
+
+    def _schedule_close_locked(self) -> None:
+        if self._requested and self._active == 0 and not self._closing:
+            self._closing = True
+            threading.Thread(target=self._close, daemon=True, name="index-broker-session-close").start()
+
+    def _close(self) -> None:
+        try:
+            self._session.close()
+        except Exception:
+            # 關閉結果不明時保留擁有權，不能宣稱釋放成功。
+            return
+        with _pending_session_owners_lock:
+            _pending_session_owners.discard(self)
+
+
 def _renew_bounded(
     broker_db: Any,
     lease: BrokerLease,
@@ -611,17 +659,23 @@ def _renew_bounded(
     if wait_budget <= 0:
         raise TimeoutError("stage permit deadline exceeded")
     executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(
-        _run_tx,
-        broker_db,
-        lambda: broker_db.renew_stage_permit(
-            lease.job_id,
-            lease.token,
-            lease.generation,
-            permit.permit_id,
-            renew_ttl_seconds,
-        ),
-    )
+    owner = getattr(broker_db, "_session_owner", None)
+    if owner is not None:
+        owner.begin()
+
+    def renew():
+        try:
+            return _run_tx(broker_db, lambda: broker_db.renew_stage_permit(
+                lease.job_id, lease.token, lease.generation, permit.permit_id, renew_ttl_seconds,
+            ))
+        finally:
+            if owner is not None:
+                owner.end()
+
+    # 若提交本身遭非同步中斷，保留 owner；不能猜測工作是否已啟動。
+    future = executor.submit(renew)
+    if owner is not None:
+        future.add_done_callback(lambda completed: owner.end() if completed.cancelled() else None)
     try:
         return future.result(timeout=wait_budget)
     except FutureTimeoutError:

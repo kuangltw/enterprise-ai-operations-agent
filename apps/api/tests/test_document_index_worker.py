@@ -3,16 +3,18 @@
 import hashlib
 import io
 import logging
+import threading
 import time
 import traceback
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from src.document_index_worker import (Lease, UnsafeWorkerConfiguration, validate_pdf,
                                        validate_source, run_job, claim_job, finish_job,
                                        _supervise_download, WorkerDatabaseError,
-                                       SqlIndexDatabase, create_index_engine)
+                                       SqlIndexDatabase, create_index_engine,
+                                       execute_configured_index_job, StorageConfig)
 
 
 def _sleeping_child(buffer, count, status):
@@ -85,6 +87,45 @@ class WorkerBoundaryTests(unittest.TestCase):
     def test_entry_fails_closed_without_supervised_runtime(self):
         with self.assertRaises(UnsafeWorkerConfiguration):
             run_job(self.lease.job_id)
+
+    def test_configured_execution_rejects_invalid_identity_before_starting_dependencies(self):
+        config = StorageConfig("localhost:9000", "synthetic", "access", "secret")
+        with patch("src.document_index_launchers.create_minio_fetch_launcher") as fetch:
+            with self.assertRaises(ValueError):
+                execute_configured_index_job(
+                    broker_engine=object(), writer_engine=object(), storage_config=config,
+                    tenant_id="invalid", job_id=self.lease.job_id,
+                    parser_image="parser@sha256:" + "a" * 64,
+                )
+        fetch.assert_not_called()
+
+    def test_configured_execution_uses_distinct_sessions_and_closes_them_on_failure(self):
+        broker_engine, writer_engine = object(), object()
+        broker_session, writer_session = MagicMock(), MagicMock()
+        broker_closed = threading.Event()
+        broker_session.close.side_effect = broker_closed.set
+        broker_session.__enter__.return_value = broker_session
+        writer_session.__enter__.return_value = writer_session
+        config = StorageConfig("localhost:9000", "synthetic", "access", "secret")
+        with (patch("sqlalchemy.orm.Session", side_effect=[broker_session, writer_session]) as session,
+              patch("src.document_index_launchers.create_minio_fetch_launcher") as fetch,
+              patch("src.document_index_launchers.create_docker_parser_launcher") as parser,
+              patch("src.document_index_broker.execute_supervised_index_job",
+                    side_effect=RuntimeError("synthetic failure")) as execute):
+            with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+                execute_configured_index_job(
+                    broker_engine=broker_engine, writer_engine=writer_engine, storage_config=config,
+                    tenant_id=self.tenant, job_id=self.lease.job_id,
+                    parser_image="parser@sha256:" + "a" * 64, docker_context="default",
+                )
+        self.assertEqual([call.args[0] for call in session.call_args_list], [broker_engine, writer_engine])
+        fetch.assert_called_once_with(config, self.tenant)
+        parser.assert_called_once_with("parser@sha256:" + "a" * 64, docker_context="default")
+        self.assertEqual(execute.call_args.kwargs["expected_tenant_id"], self.tenant)
+        self.assertEqual(execute.call_args.kwargs["job_id"], self.lease.job_id)
+        self.assertTrue(broker_closed.wait(2))
+        broker_session.close.assert_called_once()
+        writer_session.__exit__.assert_called_once()
 
     def test_claim_returns_lease_only_after_successful_commit(self):
         row = {key: getattr(self.lease, key) for key in (

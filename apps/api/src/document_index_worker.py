@@ -254,3 +254,56 @@ def validate_pdf(lease: Lease, data: bytes) -> bytes:
 def run_job(job_id: UUID) -> None:
     """目前禁止執行：未整合可證明隔離的解析及受總時間限制的下載。"""
     raise UnsafeWorkerConfiguration("index worker sandbox and supervised download unavailable")
+
+
+def execute_configured_index_job(
+    *, broker_engine, writer_engine, storage_config: StorageConfig, tenant_id: UUID,
+    job_id: UUID, parser_image: str, docker_context: str | None = None,
+) -> str | None:
+    """組裝受控 Broker 的依賴；目前僅供隔離驗證，不能視為正式啟用授權。
+
+    呼叫端必須提供隔離測試環境及受限租戶身分；此函式不驗證部署環境是否隔離。
+    Parser 啟動監督尚未完成，因此正式排程入口仍須維持停用。
+    """
+    if not isinstance(tenant_id, UUID) or not isinstance(job_id, UUID):
+        raise ValueError("valid tenant and job UUIDs required")
+    if not isinstance(storage_config, StorageConfig):
+        raise ValueError("valid storage configuration required")
+    from sqlalchemy.orm import Session
+    from src.document_index_broker import (
+        SqlBrokerDatabase, SqlWriterDatabase, _BrokerSessionOwner, execute_supervised_index_job,
+    )
+    from src.document_index_launchers import create_docker_parser_launcher, create_minio_fetch_launcher
+
+    fetch_launcher = create_minio_fetch_launcher(storage_config, tenant_id)
+    parse_launcher = create_docker_parser_launcher(parser_image, docker_context=docker_context)
+
+    def reconcile_factory():
+        session = Session(writer_engine)
+        try:
+            return SqlWriterDatabase(session)
+        except BaseException:
+            session.close()
+            raise
+
+    broker_session = Session(broker_engine)
+    owner = _BrokerSessionOwner(broker_session)
+    try:
+        with Session(writer_engine) as writer_session:
+            def broker_factory():
+                broker_db = SqlBrokerDatabase(broker_session)
+                broker_db._session_owner = owner
+                return broker_db
+
+            return execute_supervised_index_job(
+                broker_db_factory=broker_factory,
+                writer_db_factory=lambda: SqlWriterDatabase(writer_session),
+                reconcile_db_factory=reconcile_factory,
+                expected_tenant_id=tenant_id,
+                job_id=job_id,
+                fetch_launcher=fetch_launcher,
+                parse_launcher=parse_launcher,
+            )
+    finally:
+        # 續租可能仍佔用 Session；不可在硬截止路徑等待或並行 close。
+        owner.request_close()

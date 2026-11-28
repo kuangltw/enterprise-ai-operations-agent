@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import threading
 import time
 import traceback
 import unittest
@@ -24,8 +25,73 @@ from src.document_index_broker import (
     execute_supervised_index_job,
     issue_stage_permit,
     run_with_stage_watchdog,
+    _BrokerSessionOwner,
+    _renew_bounded,
 )
 from src.document_index_worker import UnsafeWorkerConfiguration, WorkerDatabaseError, run_job
+
+
+class BrokerSessionOwnershipTests(unittest.TestCase):
+    def test_completed_or_failed_renewal_closes_once_after_release(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                closed = threading.Event()
+                calls = []
+                class Session:
+                    def close(self):
+                        calls.append("close")
+                        closed.set()
+                class Database:
+                    def renew_stage_permit(self, *args):
+                        if fail:
+                            raise RuntimeError("synthetic failure")
+                        return datetime.now(timezone.utc)
+                    def commit(self): pass
+                    def rollback(self): pass
+                db = Database()
+                db._session_owner = _BrokerSessionOwner(Session())
+                lease = type("Lease", (), {"job_id": uuid4(), "token": uuid4(), "generation": uuid4()})()
+                permit = type("Permit", (), {"permit_id": uuid4()})()
+                if fail:
+                    with self.assertRaises(WorkerDatabaseError):
+                        _renew_bounded(db, lease, permit, 30, 2)
+                else:
+                    self.assertIsInstance(_renew_bounded(db, lease, permit, 30, 2), datetime)
+                db._session_owner.request_close()
+                db._session_owner.request_close()
+                self.assertTrue(closed.wait(2))
+                self.assertEqual(calls, ["close"])
+
+    def test_timed_out_renewal_keeps_session_until_background_transaction_finishes(self):
+        started, release, closed = threading.Event(), threading.Event(), threading.Event()
+        calls = []
+        class Session:
+            def close(self):
+                calls.append("close")
+                closed.set()
+        class Database:
+            def renew_stage_permit(self, *args):
+                started.set()
+                release.wait(5)
+                calls.append("renew_done")
+                return datetime.now(timezone.utc)
+            def commit(self): calls.append("commit")
+            def rollback(self): calls.append("rollback")
+        session = Session()
+        db = Database()
+        db._session_owner = _BrokerSessionOwner(session)
+        lease = type("Lease", (), {"job_id": uuid4(), "token": uuid4(), "generation": uuid4()})()
+        permit = type("Permit", (), {"permit_id": uuid4()})()
+        try:
+            with self.assertRaises(TimeoutError):
+                _renew_bounded(db, lease, permit, 30, 0.1)
+            self.assertTrue(started.is_set())
+            db._session_owner.request_close()
+            self.assertFalse(closed.wait(0.05))
+        finally:
+            release.set()
+        self.assertTrue(closed.wait(2))
+        self.assertEqual(calls, ["renew_done", "commit", "close"])
 
 
 class _FakeClock:

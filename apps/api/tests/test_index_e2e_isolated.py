@@ -42,7 +42,7 @@ from src.document_index_launchers import (
     create_docker_parser_launcher,
     create_minio_fetch_launcher,
 )
-from src.document_index_worker import StorageConfig, create_index_engine
+from src.document_index_worker import StorageConfig, create_index_engine, execute_configured_index_job
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_INDEX_E2E_ISOLATED_TESTS") != "1",
@@ -401,18 +401,12 @@ def test_e2e_upload_fetch_networkless_parse_writer_and_server_log_redaction(e2e_
     sa_logger.addHandler(handler)
     sa_logger.setLevel(logging.INFO)
     try:
-        with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
-            result = execute_supervised_index_job(
-                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
-                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
-                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
-                expected_tenant_id=e2e_env["tenant_a"],
-                job_id=job_id,
-                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
-                parse_launcher=create_docker_parser_launcher(
-                    e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"]
-                ),
-            )
+        result = execute_configured_index_job(
+            broker_engine=e2e_env["b_engine"], writer_engine=e2e_env["w_engine"],
+            storage_config=e2e_env["storage_cfg"], tenant_id=e2e_env["tenant_a"],
+            job_id=job_id, parser_image=e2e_env["parser_img"],
+            docker_context=e2e_env["docker_ctx"],
+        )
         assert isinstance(result, str) and len(result) == 64
     finally:
         sa_logger.removeHandler(handler)
