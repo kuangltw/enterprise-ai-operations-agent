@@ -28,6 +28,7 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class AuthError(Exception):
+    """供 API 錯誤處理器使用的 HTTP 狀態、錯誤代碼及公開訊息。"""
     def __init__(self, status_code: int, code: str, message: str):
         self.status_code = status_code
         self.code = code
@@ -52,17 +53,20 @@ class MeResponse(BaseModel):
 
 @dataclass(frozen=True)
 class Principal:
+    """經憑證及資料庫工作階段查核後取得的使用者身分。"""
     user_id: UUID
     session_id: UUID
     email: str
 
 
 def get_db() -> Iterator[Session]:
+    """提供請求範圍的資料庫 Session；離開依賴生命週期時關閉。"""
     with Session(engine) as db:
         yield db
 
 
 def get_signing_key() -> str:
+    """拒絕缺漏、預設占位值或長度不足的簽章設定；以 503 表示服務未就緒。"""
     key = settings.jwt_signing_key
     if not key or key.startswith("change-") or len(key.encode("utf-8")) < 32:
         raise AuthError(503, "AUTH_UNAVAILABLE", "身分驗證服務尚未就緒")
@@ -164,6 +168,7 @@ def login_browser(body: LoginRequest, request: Request, response: Response,
 
 @router.get("/me", response_model=MeResponse)
 def me(response: Response, principal: Principal = Depends(get_current_user)) -> MeResponse:
+    # 回傳已驗證的身分，並禁止快取包含使用者資訊的回應。
     response.headers["Cache-Control"] = "no-store"
     return MeResponse(id=principal.user_id, email=principal.email)
 
