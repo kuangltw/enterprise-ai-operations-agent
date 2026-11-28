@@ -12,6 +12,7 @@ WHEEL = None
 
 
 def pdf_fixture(texts, *, compressed=False):
+    # 自行產生合成 PDF 與交叉參照表，不依賴真實企業文件。
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", None]
     pages = []
     for value in texts:
@@ -37,6 +38,7 @@ def pdf_fixture(texts, *, compressed=False):
 
 
 def cjk_fixture():
+    # 以合成 ToUnicode CMap 驗證中文字元映射，而非依賴系統字型。
     cmap = (b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
             b"/CIDSystemInfo << /Registry (Synthetic) /Ordering (Synthetic) /Supplement 0 >> def\n"
             b"/CMapName /Synthetic def\n/CMapType 2 def\n"
@@ -63,6 +65,7 @@ def cjk_fixture():
 
 
 def xref_stream_fixture():
+    # 將合成傳統 xref 轉為 PDF 1.5 串流，驗證另一種索引格式。
     original = pdf_fixture(["xref"])
     match = re.search(rb"startxref\n(\d+)\n%%EOF", original)
     if match is None:
