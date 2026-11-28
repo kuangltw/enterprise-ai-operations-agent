@@ -23,6 +23,7 @@ def _arm_parent_death(expected_parent: int, *, prctl=None) -> bool:
 
 
 def _unique_fields(pairs):
+    """拒絕重複 JSON 欄位，避免同一授權訊息存在不同解讀。"""
     result = {}
     for key, value in pairs:
         if key in result:
@@ -32,6 +33,7 @@ def _unique_fields(pairs):
 
 
 def _activate(channel, challenge: str, deadline: float):
+    """在剩餘期限內交換就緒識別及驗證單次放行訊息；無效時回傳 None。"""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
@@ -56,6 +58,7 @@ def _activate(channel, challenge: str, deadline: float):
 
 
 def _download(config, max_bytes: int, deadline: float) -> int:
+    """下載指定物件並限制輸出；非零退出時父程序不得採用部分結果。"""
     from minio import Minio
     from urllib3 import PoolManager, Timeout
 
@@ -89,6 +92,7 @@ def _download(config, max_bytes: int, deadline: float) -> int:
 
 
 def main() -> int:
+    """子程序入口；任何初始化或下載例外均轉為非零退出，不輸出詳細例外。"""
     try:
         fd, challenge, hard_deadline, max_bytes, dependency_root, parent_pid = sys.argv[1:]
         if not _arm_parent_death(int(parent_pid)):
