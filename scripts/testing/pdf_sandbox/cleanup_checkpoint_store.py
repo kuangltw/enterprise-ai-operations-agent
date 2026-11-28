@@ -19,6 +19,7 @@ _MAX_BYTES = 4096
 
 @contextmanager
 def _locked_directory(dir_fd):
+    # 呼叫端提供可信目錄 FD；本 context manager 僅持有自行開啟的 FD 與排他鎖。
     if sys.platform != "linux" or os.geteuid() == 0:
         raise StoreUnavailable("checkpoint store unavailable")
     import fcntl
@@ -36,6 +37,7 @@ def _locked_directory(dir_fd):
 
 
 def _exists(fd, name):
+    # 僅明確不存在可回傳 False；其他查詢錯誤須由呼叫端拒絕。
     try:
         os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
