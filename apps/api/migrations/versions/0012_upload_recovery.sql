@@ -1,3 +1,5 @@
+-- 正式 Migration：建立上傳復原契約（upload_recovery schema）、agent_upload_owner／agent_runtime 權限分離與永久儲存鍵換鍵／退役機制。
+-- 以 pg_advisory_xact_lock(1201201) 作為維護窗口鎖序起點；SQLSTATE P1201=身分或會話失效、P1202=狀態或參數不符、P1203=安全或隔離前置條件違規。
 SET LOCAL search_path = pg_catalog, public, pg_temp;
 SELECT pg_advisory_xact_lock(1201201);
 LOCK TABLE public.documents, public.document_versions, public.document_storage_keys,

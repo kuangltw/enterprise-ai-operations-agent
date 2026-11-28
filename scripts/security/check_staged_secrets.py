@@ -19,6 +19,7 @@ def git(*args: str) -> bytes:
 
 
 def sensitive_path(path: str) -> bool:
+    """判斷暫存區路徑是否為高風險機密檔、金鑰、Log/Dump 或快取（`.env.example` 例外）。"""
     normalized = path.replace("\\", "/").lower()
     parts = normalized.split("/")
     filename = parts[-1]
@@ -38,6 +39,7 @@ def sensitive_path(path: str) -> bool:
 
 
 def main() -> int:
+    """掃描 Git 暫存區檔案；回傳 0 代表通過或無檔案，1 代表拒絕提交。"""
     try:
         paths = [
             p.decode("utf-8", errors="surrogateescape")

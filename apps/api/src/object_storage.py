@@ -31,7 +31,8 @@ class StoredPdfMismatch(ValueError):
 
 @dataclass(frozen=True)
 class StoredPdf:
-    # PUT 呼叫返回後的物件識別與摘要；是否已發布仍由資料庫交易決定。
+    """PUT 呼叫返回後的物件識別與摘要；是否已發布仍由資料庫交易決定。"""
+
     key: str
     sha256: str
     size: int
@@ -39,7 +40,8 @@ class StoredPdf:
 
 @dataclass(frozen=True)
 class PreparedPdf:
-    # 已檢查大小與檔頭的原始位元組；不是完整 PDF 解析或掃描結果。
+    """已檢查大小與檔頭的原始位元組；不是完整 PDF 解析或掃描結果。"""
+
     data: bytes
     sha256: str
     size: int

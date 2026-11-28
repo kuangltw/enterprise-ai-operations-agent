@@ -20,6 +20,7 @@ using (var scope = app.Services.CreateScope())
     await database.Database.MigrateAsync();
 }
 
+// 僅供容器健康檢查探針匿名存取；端點不回傳敏感設定或業務資料。
 app.MapGet("/health/live", () => Results.Ok(new
 {
     status = "ok",
@@ -30,4 +31,5 @@ app.MapHealthChecks("/health/ready").AllowAnonymous();
 
 app.Run();
 
+// 開放 partial class 供整合測試（WebApplicationFactory）載入進入點組件。
 public partial class Program { }

@@ -57,7 +57,11 @@ class ChangeRoleRequest(BaseModel):
 
 
 def require_tenant_admin(tenant_id: UUID, principal: Principal, db: Session) -> None:
-    # 在同一交易鎖定操作者成員資格並核對管理權限；呼叫端須維持交易至異動提交。
+    """驗證操作者為指定啟用租戶的管理員；無權時拋出 404 或 403 `AuthError`。
+
+    呼叫端須維持同一交易至異動提交。
+    """
+    # 以 FOR UPDATE 鎖定操作者成員資格，避免異動期間權限被同時撤銷。
     membership = db.execute(text("""
         SELECT m.role FROM memberships AS m
         JOIN tenants AS t ON t.id = m.tenant_id
@@ -73,7 +77,8 @@ def require_tenant_admin(tenant_id: UUID, principal: Principal, db: Session) -> 
 
 
 def get_managed_member(tenant_id: UUID, user_id: UUID, db: Session) -> dict:
-    # 鎖定同租戶目標成員；不存在回 404，管理員資格不可修改。
+    """取得同租戶的可管理目標成員；不存在回 404，管理員資格回 403 禁止修改。"""
+    # 以 FOR UPDATE 鎖定目標成員列，確保與同時進行的角色或停權異動序列化。
     row = db.execute(text("""
         SELECT u.email, m.role FROM memberships AS m
         JOIN users AS u ON u.id = m.user_id
@@ -89,7 +94,8 @@ def get_managed_member(tenant_id: UUID, user_id: UUID, db: Session) -> dict:
 
 
 def require_member(tenant_id: UUID, user_id: UUID, db: Session) -> None:
-    # 鎖定指定租戶成員資格，避免倉庫授權異動與成員移除競態。
+    """確認指定使用者為該租戶成員；不存在時拋出 404 `AuthError`。"""
+    # 以 FOR UPDATE 鎖定成員列，避免倉庫授權異動與成員移除發生競態。
     found = db.execute(text("""
         SELECT 1 FROM memberships
         WHERE tenant_id = :tenant_id AND user_id = :user_id FOR UPDATE

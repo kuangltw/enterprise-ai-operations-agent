@@ -1,3 +1,4 @@
+# 專項驗證 Migration 0011 鍵約束、空庫與 0010 升級路徑及 PDF／ACL 行為。
 name: Key Registry 0011 專項驗證
 
 on:

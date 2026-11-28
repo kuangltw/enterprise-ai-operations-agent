@@ -17,6 +17,7 @@ def upgrade() -> None:
         sa.Column("document_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.PrimaryKeyConstraint("tenant_id", "document_id", "user_id"),
+        # 雙重複合外鍵分別綁定同租戶的文件與成員資格，防止跨租戶授予 ACL。
         sa.ForeignKeyConstraint(
             ["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"],
             name="fk_document_user_acl_document", ondelete="CASCADE",

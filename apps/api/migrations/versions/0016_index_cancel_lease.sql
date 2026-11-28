@@ -360,6 +360,7 @@ ALTER FUNCTION index_worker.cancel_lease(uuid,uuid,uuid,uuid,text) OWNER TO agen
 REVOKE ALL ON FUNCTION index_worker.cancel_lease(uuid,uuid,uuid,uuid,text)
   FROM PUBLIC, agent_runtime, agent_index_runtime, agent_index_broker, agent_index_writer;
 GRANT EXECUTE ON FUNCTION index_worker.cancel_lease(uuid,uuid,uuid,uuid,text) TO agent_index_broker;
+-- 回收 agent_index_broker 對舊 cancel_job 的執行權限，強制改用綁定完整租約身分的 cancel_lease，避免租約易主後誤取消工作。
 REVOKE ALL ON FUNCTION index_worker.cancel_job(uuid,text) FROM agent_index_broker;
 
 DO $$ BEGIN

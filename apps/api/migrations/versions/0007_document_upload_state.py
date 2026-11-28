@@ -24,6 +24,7 @@ def upgrade() -> None:
         "ck_document_versions_storage_status", "document_versions",
         "storage_status IN ('pending_upload','stored','failed')",
     )
+    # 僅在同租戶內保證冪等性；允許複數 NULL 以相容未帶冪等鍵的既有資料。
     op.create_unique_constraint(
         "uq_document_versions_idempotency_key", "document_versions",
         ["tenant_id", "idempotency_key"],

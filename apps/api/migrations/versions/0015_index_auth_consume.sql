@@ -1,6 +1,6 @@
 -- 正式 Migration：建立雙角色索引消費（agent_index_broker / agent_index_writer）、階段許可與無原文寫回／對帳契約；必須於維護窗口執行。
--- 疊加於 0012_upload_recovery + index_auth_epoch.sql.draft + index_auth_grant.sql.draft 之上。
--- 不修改正式 Alembic 路徑，亦不啟用 document_index_worker.py 的 run_job 或正式 Parser。
+-- 疊加於 0012_upload_recovery、0013_index_auth_epoch 與 0014_index_auth_grant 之上。
+-- 本遷移僅建立資料庫契約，不啟用背景 Worker 或正式 Parser。
 SET LOCAL search_path = pg_catalog, public, pg_temp;
 SELECT pg_advisory_xact_lock(1201201);
 LOCK TABLE public.users, public.sessions, public.tenants, public.memberships,

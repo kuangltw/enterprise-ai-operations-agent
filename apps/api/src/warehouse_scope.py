@@ -9,7 +9,7 @@ from .tenant_context import TenantContext
 
 def list_warehouse_codes(context: TenantContext, db: Session,
                          cursor: str | None = None) -> tuple[list[str], str | None]:
-    # 依可信租戶及使用者識別查詢倉庫代碼，使用游標進行分頁。
+    """依可信租戶及使用者識別查詢倉庫代碼，使用游標分頁（每頁最多 50 筆）。"""
     query = """
         SELECT warehouse_code FROM membership_warehouse_scopes
         WHERE tenant_id = :tenant_id AND user_id = :user_id
