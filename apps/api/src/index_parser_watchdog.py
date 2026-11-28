@@ -110,6 +110,7 @@ class DeadlineTimer:
         return True
 
     def close(self) -> None:
+        """釋放本物件持有的計時器描述符；重複呼叫不再執行關閉。"""
         if self._fd >= 0:
             os.close(self._fd)
             self._fd = -1
