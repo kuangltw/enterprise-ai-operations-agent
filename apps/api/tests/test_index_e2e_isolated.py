@@ -8,7 +8,11 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import select
+import socket
 import subprocess
+import sys
+import tempfile
 import time
 from uuid import UUID, uuid4
 
@@ -111,6 +115,76 @@ def _assert_zero_parser_containers(docker_ctx: str) -> None:
         env=_sanitized_docker_env(),
     )
     assert res.stdout.strip() == "", f"偵測到殘留 Parser 容器: {res.stdout}"
+
+
+def test_e2e_independent_supervisor_reaps_inert_docker_create_after_broker_death(e2e_env) -> None:
+    """以原 create 的完整回覆，驗證獨立程序能在 Broker 死亡後精確清理。"""
+    scope = tempfile.TemporaryDirectory(prefix="m2-e2e-inert-intent-", delete=False)
+    nonce = uuid4().hex
+    server, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with server, peer, subprocess.Popen(
+        [sys.executable, "-B", str(Path(__file__).with_name("inert_docker_supervisor_probe.py")),
+         str(server.fileno()), scope.name, e2e_env["docker_ctx"], e2e_env["parser_img"], nonce],
+        pass_fds=(server.fileno(),), stdout=subprocess.PIPE,
+        env={**_sanitized_docker_env(), "RUN_INDEX_E2E_ISOLATED_TESTS": "1",
+             "PYTHONPATH": os.environ["PYTHONPATH"]},
+    ) as supervisor:
+        server.close()
+        assert supervisor.stdout is not None
+        try:
+            with subprocess.Popen(
+                [sys.executable, "-I", "-B", "-c",
+                 "import socket,sys,time; s=socket.socket(fileno=int(sys.argv[1]));"
+                 "s.sendall(b'S'); time.sleep(10)", str(peer.fileno())],
+                pass_fds=(peer.fileno(),),
+            ) as broker:
+                peer.close()
+                try:
+                    assert select.select([supervisor.stdout], [], [], 8)[0], "未抵達 create 送出窗口"
+                    assert supervisor.stdout.readline() == b"submitted\n"
+                    assert (Path(scope.name) / "create.pending").is_file()
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        created = subprocess.run(
+                            ["docker", "--context", e2e_env["docker_ctx"], "container", "inspect",
+                             "--format", "{{.Id}} {{.State.Status}}", "m2-canary-" + nonce],
+                            capture_output=True, text=True, timeout=1, env=_sanitized_docker_env(),
+                        )
+                        if created.returncode == 0 and created.stdout.strip().endswith(" created"):
+                            observed_cid = created.stdout.split()[0]
+                            break
+                        time.sleep(0.02)
+                    else:
+                        pytest.fail("未觀察到本次實際 created 容器")
+                    broker.kill()
+                    assert broker.wait(2) == -9
+                    assert supervisor.poll() is None
+                finally:
+                    if broker.poll() is None:
+                        broker.kill()
+            output, _ = supervisor.communicate(timeout=40)
+        except BaseException as failure:
+            # 讓獨立程序先耗盡有界對帳時間，失敗時保留 pending。
+            try:
+                supervisor.communicate(timeout=40)
+            except subprocess.TimeoutExpired:
+                supervisor.kill()
+                supervisor.communicate(timeout=2)
+            failure.add_note(f"Docker 測試意圖保留於 {scope.name}")
+            raise
+    assert supervisor.returncode == 0, f"Docker 清理未確認，保留意圖於 {scope.name}"
+    status, cid = output.decode("ascii").split()
+    assert status == "reaped-after-disconnect"
+    assert len(cid) == 64 and all(char in "0123456789abcdef" for char in cid)
+    assert cid == observed_cid
+    for selector in (f"id={cid}", f"name=^/m2-canary-{nonce}$"):
+        check = subprocess.run(
+            ["docker", "--context", e2e_env["docker_ctx"], "container", "ls", "--all",
+             "--quiet", "--no-trunc", "--filter", selector],
+            check=True, capture_output=True, text=True, timeout=5, env=_sanitized_docker_env(),
+        )
+        assert not check.stdout.strip(), f"Docker 清理未確認，保留意圖於 {scope.name}"
+    scope.cleanup()
 
 
 @pytest.fixture(scope="module")

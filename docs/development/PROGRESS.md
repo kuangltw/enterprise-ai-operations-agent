@@ -2,6 +2,10 @@
 
 ## 2026-11-28 M2-02 原始驗收範圍核對
 
+- 依原目標補做真實 Docker 清理案例。一次性 E2E runner 先由獨立測試 supervisor 同步 pending，再送出唯一 create。測試觀察本次容器已為 `created`，即終止並回收 Broker。Supervisor 在收到 EOF 後消費原 CLI 的成功回覆、同步保存完整 CID，以同一 Engine、名稱、映像、nonce、未啟動及 stdin 未開啟核對歸屬。非強制移除後，測試端獨立確認完整 CID 和精確名稱均不存在。結果不明時保留原 pending 與已知 CID。
+- WSL `python3 -B scripts/testing/run_index_e2e_isolated.py` 最終 **7 項通過**。初評與差異複評命中安全隔離、並行、復原及受控資料刪除強制升級，範圍僅為本次測試自行建立的 inert Docker 容器。Architect／Security Reviewer 實際使用 `gpt-6.1-sol / high`，限定複驗通過。
+- 此次證明真實容器的建立回覆尚未被消費時，Broker 死亡後原 supervisor 仍可完成精確回收。已觀察到 daemon 建立成功，未模擬其永久失聯或 supervisor 自身死亡，也未接入正式 Worker。原驗收餘項依既有安全與清理結果判定。
+
 - 以 M2-02 開始時的 README 及本分支基準 `1a2175f` 的索引授權 ADR、交接清單判定。原定交付為安全領用索引工作、隔離且受限的 PDF 解析，以及產生可追溯至頁碼與文件版本的區塊。原有安全驗收包含短期許可硬截止、強制終止與清理及最終獨立審查。
 - 目前受控 Broker → Parser → 區塊寫回的隔離 E2E **6 項通過**，涵蓋跨租戶拒絕、頁數上限及所列逾時／撤權回歸。正式 Worker `run_job()` 仍拒絕執行，完整硬截止／強制清理與最終放行尚無通過紀錄，因此整體 M2-02 尚未驗收。這次是核對既有測試證據，未新增測試或重跑。
 - Private user namespace 屬後續 sleep canary 的實驗設定，並非原始 M2-02 驗收的獨立條件。下方 Docker 觀察僅供該實驗參考。後續改以原有可觀察結果判定，包含未授權時的資料拒絕、硬截止及可確認的回收。
