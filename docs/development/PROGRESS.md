@@ -2,6 +2,10 @@
 
 ## 2026-11-28 M2-02 獨立直接子程序監督
 
+- 原生 Docker CLI `inspect` 身分解碼切片在測試工具內新增固定合成名稱、完整 Container ID、不可變 Image ID 與 `created` 狀態核對。輸入上限 64 KiB，拒絕重複鍵、不合法 JSON 與超限結構，輸出只保留身分且 start／remove 授權永遠為 False。初評及差異複評命中安全架構、未修改正式介面或 Migration。這是純資料切片，無 Docker 呼叫，不證明 daemon 來源、隔離設定或清理歸屬。
+- WSL 全合成回歸 **122 項通過**，資安角色另獨立執行新模組 **4 項通過**。現有固定容器規格仍僅涵蓋 Windows named pipe，Linux daemon 身分、namespace 與完整原生設定須另行驗證。
+- 啟動本機 Docker Desktop 後 Windows 查詢回報 Docker **29.9.3／API 1.56／Linux**，WSL 恢復 Linux CLI 與 Unix socket。本切片未建立容器，也未查核任何既有專案容器。架構及資安角色限定複驗均通過，執行紀錄為 `gpt-6.1-sol / high`。
+
 - 接續 `548dcdb`，在測試端加入 Linux 獨立程序監督。可信 harness 交付私有目錄 FD 與專用 socketpair。Supervisor 在開啟固定合成子程序前獨占建立 pending，依序同步檔案及目錄，然後在原單調時鐘期限內使用既有 pidfd 與單一 wait owner 回收。已有 marker、同步失敗、重複請求或連線先中斷均拒絕建立。未知清理保留 marker，不以 PID 數字發訊號或重試。
 - WSL 原生 `/tmp` 執行 `python3 -B -m unittest discover -s scripts/testing/pdf_sandbox -p 'test_*.py' -q`，**118 項通過**，涵蓋檔案與目錄同步失敗、短寫、重複請求、原截止與身分未確認。真實測試先建立合成子程序、暫停 Popen 的回傳，測試程式確認該程序仍活著且 pending 已寫入，再精確終止 Broker。Supervisor 保持存續，取得遲到的回傳後完成回收，測試端以同一 pidfd 觀察退出。
 - 本輪初評及差異複評命中安全架構、並行與復原強制升級，跨既有儲存、監督與測試 +2。此切片只驗直接子程序，未接正式 Broker、Docker、MinIO、PDF 或任何資料放行。Supervisor 自身死亡、Popen 永不回傳、Docker daemon 晚到建立與隔離資源對帳仍待驗。M2-02 P1 與合併限制維持。
