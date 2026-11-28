@@ -31,6 +31,7 @@ class Source:
 
 @dataclass(frozen=True)
 class Chunk:
+    """切分後的來源、頁碼、內容摘要及版本資訊；不代表已授權持久化。"""
     source: Source
     chunk_index: int
     page_start: int
