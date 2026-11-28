@@ -21,6 +21,7 @@ function tenantPreference(userId: string, tenantId?: string): string | null {
   return null;
 }
 
+/** 重新取得身分與租戶清單；已失效的租戶偏好不得恢復為選取狀態。 */
 async function restoreWorkspace() {
   const user = await getMe();
   const tenants = await getTenants();
@@ -37,6 +38,7 @@ async function restoreWorkspace() {
   return { user, tenants, selected };
 }
 
+/** 管理登入、工作階段恢復及租戶選擇；實際授權由 API 判定。 */
 function App() {
   const [restoring, setRestoring] = useState(true);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -48,6 +50,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // 避免已卸載或上一輪恢復的非同步結果覆寫目前畫面。
   useEffect(() => {
     let active = true;
     restoreWorkspace().then(workspace => {
@@ -90,6 +93,7 @@ function App() {
     finally { setBusy(false); }
   }
 
+  // 切換前先清除舊租戶狀態；只有後端查核成功才保存新偏好。
   async function selectTenant(id: string) {
     setSelected(null); setError('');
     if (!user) return;
@@ -104,6 +108,7 @@ function App() {
     finally { setBusy(false); }
   }
 
+  // 後端撤銷成功才清除本地工作階段；401 另由共用錯誤處理收斂。
   async function submitLogout() {
     setBusy(true); setError('');
     try {
