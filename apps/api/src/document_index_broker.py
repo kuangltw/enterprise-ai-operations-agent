@@ -190,12 +190,14 @@ class SqlBrokerDatabase:
         _check_redacted_engine(session)
 
     def broker_ready(self) -> bool:
+        """查詢資料庫是否允許 Broker 運作；交易完成責任仍在呼叫端。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
         return bool(self.session.execute(text("SELECT index_worker.broker_ready()")).scalar())
 
     def candidates(self) -> list[UUID]:
+        """回傳資料庫選出的候選工作識別；候選清單不代表已取得租約。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -203,6 +205,7 @@ class SqlBrokerDatabase:
         return [row[0] for row in rows]
 
     def claim(self, job_id: UUID) -> dict[str, Any] | None:
+        """嘗試領用指定工作；None 表示未取得，資料列尚須由呼叫端確認提交。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -221,6 +224,7 @@ class SqlBrokerDatabase:
         ttl_seconds: int = 30,
         prev_permit_id: UUID | None = None,
     ) -> dict[str, Any]:
+        """依工作、租約世代及階段核發許可；呼叫端須確認交易提交後才使用。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -248,6 +252,7 @@ class SqlBrokerDatabase:
         permit_id: UUID,
         ttl_seconds: int = 30,
     ) -> datetime:
+        """依原許可身分重新授權並回傳資料庫期限；不代表本地硬截止可延長。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -266,6 +271,7 @@ class SqlBrokerDatabase:
         ).scalar_one()
 
     def fail(self, job_id: UUID, token: UUID, generation: UUID, reason: str) -> None:
+        """依工作及租約世代記錄失敗；原因須使用既定分類，交易由呼叫端管理。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -306,6 +312,7 @@ class SqlBrokerDatabase:
         generation: UUID,
         expected_hash: str,
     ) -> str:
+        """以工作、租約世代及預期摘要查核完成結果，無須傳送區塊原文。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -341,6 +348,7 @@ class SqlWriterDatabase:
         permit_id: UUID,
         payload: list[dict[str, Any]],
     ) -> str:
+        """以寫回專用身分及階段許可送出區塊；SQL 回傳值尚未證明 COMMIT 成功。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -367,6 +375,7 @@ class SqlWriterDatabase:
         generation: UUID,
         expected_hash: str,
     ) -> str:
+        """以預期摘要查詢完成狀態；不得將對帳結果不明視為可重送寫入。"""
         _check_redacted_engine(self.session)
         from sqlalchemy import text
 
@@ -618,22 +627,26 @@ class _BrokerSessionOwner:
             _pending_session_owners.add(self)
 
     def begin(self) -> None:
+        """登記一次使用權；關閉已被要求後不得再新增使用者。"""
         with self._lock:
             if self._requested:
                 raise RuntimeError("broker session is closing")
             self._active += 1
 
     def end(self) -> None:
+        """釋放一次使用權；須與 begin 成對，關閉已被要求且使用數歸零時才排程關閉。"""
         with self._lock:
             self._active -= 1
             self._schedule_close_locked()
 
     def request_close(self) -> None:
+        """停止新增使用權；仍有使用者時延後關閉 Session。"""
         with self._lock:
             self._requested = True
             self._schedule_close_locked()
 
     def _schedule_close_locked(self) -> None:
+        """呼叫端須持有鎖；已要求關閉、使用數為零且尚未排程時才啟動關閉。"""
         if self._requested and self._active == 0 and not self._closing:
             self._closing = True
             threading.Thread(target=self._close, daemon=True, name="index-broker-session-close").start()
