@@ -97,12 +97,14 @@ class SqlIndexDatabase:
             raise UnsafeWorkerConfiguration("dedicated redacting index engine required")
 
     def claim(self, job_id):
+        """領用工作並取得資料列；交易提交由上層負責。"""
         self._check_engine()
         from sqlalchemy import text
         return self.session.execute(text("SELECT * FROM index_worker.claim(:job)"),
                                     {"job": job_id}).mappings().one_or_none()
 
     def finish(self, job_id, token, generation, payload):
+        """送出指定租約世代的區塊資料；不在此方法確認提交。"""
         self._check_engine()
         from sqlalchemy import text
         self.session.execute(text("SELECT index_worker.finish(:job, :token, :generation, CAST(:payload AS jsonb))"),
@@ -117,6 +119,7 @@ class SqlIndexDatabase:
 
 
 def _transaction(db, operation):
+    """執行操作及提交；失敗時嘗試回滾，避免暴露原始資料庫例外。"""
     failed = False
     try:
         result = operation()
@@ -279,6 +282,7 @@ def execute_configured_index_job(
     parse_launcher = create_docker_parser_launcher(parser_image, docker_context=docker_context)
 
     def reconcile_factory():
+        """建立獨立寫回 Session 供結果對帳，避免沿用結果不明的連線。"""
         session = Session(writer_engine)
         try:
             return SqlWriterDatabase(session)
