@@ -12,6 +12,7 @@ from .auth import AuthError, Principal, get_current_user, get_db
 
 @dataclass(frozen=True)
 class TenantContext:
+    """已由登入身分及資料庫成員資格建立的不可變租戶上下文。"""
     tenant_id: UUID
     user_id: UUID
     name: str
@@ -23,6 +24,7 @@ def get_tenant_context(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TenantContext:
+    """以請求租戶識別及已驗證使用者查核有效成員資格；不存在與無權存取統一回傳 404。"""
     row = db.execute(text("""
         SELECT t.name, m.role FROM memberships AS m
         JOIN tenants AS t ON t.id = m.tenant_id
