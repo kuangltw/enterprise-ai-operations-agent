@@ -190,17 +190,29 @@ class _SystemdParser:
                 max(0, until - time.monotonic()),
             )
             if writable and time.monotonic() < until:
-                self.sent += self.channel.send(self.pdf[self.sent:self.sent + 65536])
-                if self.sent == len(self.pdf):
-                    self.channel.shutdown(socket.SHUT_WR)
+                try:
+                    self.sent += self.channel.send(self.pdf[self.sent:self.sent + 65536])
+                except (BrokenPipeError, ConnectionResetError):
                     self.input_closed = True
+                else:
+                    if self.sent == len(self.pdf):
+                        self.channel.shutdown(socket.SHUT_WR)
+                        self.input_closed = True
             if readable:
-                data = self.channel.recv(65536)
+                try:
+                    data = self.channel.recv(65536)
+                except (BrokenPipeError, ConnectionResetError):
+                    data = b""
                 if not data:
                     self.channel.close()
                     self.channel = None
                 elif len(self.output) + len(data) > _MAX_OUTPUT:
-                    raise RuntimeError("parser output limit exceeded")
+                    self.failure_reason = "limit"
+                    self.channel.close()
+                    self.channel = None
+                    if not self.kill_and_reap(max(0.0, min(5.0, self.deadline - time.monotonic()))):
+                        raise RuntimeError("parser output limit cleanup unconfirmed")
+                    return 1
                 else:
                     self.output.extend(data)
         if self.channel is not None:
@@ -209,16 +221,31 @@ class _SystemdParser:
             code = self.process.wait(timeout=max(0, until - time.monotonic()))
         except subprocess.TimeoutExpired:
             return None
-        if not self._reap(until, code):
+        reap_until = min(time.monotonic() + 5.0, self.deadline)
+        if not self._reap(reap_until, code):
             raise RuntimeError("parser cleanup unconfirmed")
         return code
 
     def _reap(self, until: float, code: int | None) -> bool:
         if self.invocation is None:
+            if self.process is not None:
+                try:
+                    stop_timeout = until - time.monotonic()
+                    if stop_timeout > 0:
+                        subprocess.run(
+                            ["/usr/bin/sudo", "-n", "--", _LAUNCHER, "stop", self.instance], env=_ENV,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=stop_timeout, check=False,
+                        )
+                    wait_timeout = until - time.monotonic()
+                    if wait_timeout > 0:
+                        self.process.wait(timeout=wait_timeout)
+                except (OSError, subprocess.SubprocessError):
+                    pass
             return False
         observation = _manager_state(self.unit, until - time.monotonic())
         if code != 0:
-            if (observation["InvocationID"] == self.invocation
+            if (self.failure_reason is None and observation["InvocationID"] == self.invocation
                     and observation["ExecMainCode"] == "1" and observation["ExecMainStatus"] == "1"):
                 self.failure_reason = "invalid_pdf"
             # 非零有可能是 CLI 遺失回覆。以已識別的實例和同步 stop 證明其已終結。
@@ -260,4 +287,5 @@ class _SystemdParser:
 
     def discard(self) -> None:
         self.pdf.release()
+        self.output[:] = b"\x00" * len(self.output)
         self.output.clear()

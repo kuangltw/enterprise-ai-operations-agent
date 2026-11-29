@@ -17,7 +17,8 @@
 ## 本機結案與後續整合
 
 - 功能驗收基準為 `01c4c79`。`docs/code-maintainability` 的 `bd7b6bd` 已是其祖先，適用的註解已整合。結案提交校正少量 Docker 與 Worker 註解，驗證方法見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
-- 等待授權後推送 `dev/m2-02-wip` 並建立指向 `main` 的 PR。合併前完成候選差異的尚缺雙 Sol High 覆核，尤其是正式 `0016` 與 Broker 租約取消接線，並確認候選提交的 PR 檢查。詳見 [驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+- 等待授權後推送 `dev/m2-02-wip` 並建立指向 `main` 的 PR。合併前須完成：1) Codex 額度恢復後之 `gpt-6.1-sol / high` 最終覆核（涵蓋 `0016`、Broker 租約取消接線及本次 P2 修正）；2) 於目標／臨時 Linux systemd 環境補跑新增的 3 項正式 systemd 故障 E2E（[TEST_EVIDENCE.md](TEST_EVIDENCE.md)）；3) 確認候選提交的 PR 檢查與 Gitleaks。詳見 [驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+- 技術債登錄（不阻擋本機結案）：`document_index_worker.py` 保留供舊單元測試之 4 參數 `SqlIndexDatabase` 與 `_supervise_download`；`index_systemd_parser.py` `20.5s` 檢查與 `RuntimeMaxSec=20s + TimeoutStopSec=2s` 理論停止窗差異。
 - 正式部署前依 [Linux 部署邊界](M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界) 補核目標環境。管理查核失聯或原請求未結案時維持領用封鎖。
 - M2-03 暫緩。確認 M2-02 已合併至 `main` 後，才從最新 `main` 建立 `dev/m2-03`，開始 Embedding 與 Qdrant 向量索引。
 

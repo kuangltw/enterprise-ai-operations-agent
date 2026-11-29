@@ -667,6 +667,16 @@ class BrokerAndWatchdogTests(unittest.TestCase):
         with self.assertRaises(UnsafeWorkerConfiguration):
             run_job(self.job_id)
 
+        # _best_effort_fail 遇到 UnsafeWorkerConfiguration 絕不吞噬
+        class _DriftedFailDB(_FakeBrokerDB):
+            def fail(self, *args, **kwargs):
+                raise UnsafeWorkerConfiguration("drifted")
+
+        from src.document_index_broker import _best_effort_fail
+
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            _best_effort_fail(_DriftedFailDB(claim_row=self.claim_row), lease, "invalid_pdf")
+
     def test_execute_supervised_index_job_parser_isolation_nul_rejection_and_fail_convergence(self):
         clock = _FakeClock(100.0)
         broker = _FakeBrokerDB(claim_row=self.claim_row)

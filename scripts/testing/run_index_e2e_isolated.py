@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         if not parser_image_id.startswith("sha256:"):
             raise RuntimeError(f"非預期 Parser 映像 ID: {parser_image_id}")
 
-        # 2. 準備暫存工作區副本（使用正式 0001..0015 Alembic Migration）
+        # 2. 準備暫存工作區副本（使用正式 0001..0016 Alembic Migration）
         work_api = tmp_path / "api"
         shutil.copytree(api_dir, work_api, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
 
@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                 "E2E_SYSTEMD_PARSER": "1" if args.systemd_parser else "0",
             })
 
-            # 5. 執行正式 alembic upgrade head（升至 0015_index_auth_consume）並測試重複升級冪等
+            # 5. 執行正式 alembic upgrade head（升至 0016_index_cancel_lease）並測試重複升級冪等
             subprocess.run(
                 [sys.executable, "-m", "alembic", "upgrade", "head"],
                 cwd=work_api,
@@ -283,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=30,
             )
             if downgrade_res.returncode == 0:
-                raise RuntimeError("0015_index_auth_consume 降版竟未拒絕")
+                raise RuntimeError("0016_index_cancel_lease 降版竟未拒絕")
 
             # 6. 選擇案例僅影響 pytest；前置隔離、Migration 與清理不變。
             print("E2E 範圍：完整" if args.expression is None else "E2E 範圍：局部（不可作為完整驗收）", flush=True)

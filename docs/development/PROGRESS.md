@@ -1,5 +1,15 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-29 M2-02 獨立最終審查與 P2 修正
+
+- 以 `1a7869a` 為基準執行由 `agy-architect` 與 `agy-security-reviewer`（`pro` 唯讀模型）組成的獨立最終審查，兩者均判定 **CONDITIONAL PASS**（無 P0/P1 安全或架構缺陷），並指出正式 systemd 路徑的 P2-1/P2-2/P2-3/P2-4 缺陷與測試缺口。
+- 修正 [index_systemd_parser.py](../../apps/api/src/index_systemd_parser.py)：`_reap()` 於 `invocation is None` 時執行 best-effort `stop` 與 `process.wait()` 同時維持保留 `parser.pending` 與回傳 `False`（P2-1）；`wait()` 取得退出碼後改以 `min(now + 5.0, deadline)` 執行 `_reap()`（P2-2）；捕捉 `send()`/`recv()` 的 `BrokenPipeError`/`ConnectionResetError`、於 stdout 超限時設定 `failure_reason="limit"` 並安全回收（P2-3）；`discard()` 先原地清零緩衝區（P3-1）；`_reap()` 僅在 `failure_reason is None` 時寫入 `invalid_pdf`。
+- 修正 [document_index_broker.py](../../apps/api/src/document_index_broker.py) `_best_effort_fail()` 不吞噬 `UnsafeWorkerConfiguration`（P3-2a），並更新 [run_index_e2e_isolated.py](../../scripts/testing/run_index_e2e_isolated.py) `0016_index_cancel_lease` 註解／訊息（P3-4）。
+- 登錄技術債（依範圍限制不進行重構）：`document_index_worker.py` 保留供舊單元測試使用的 4 參數 `SqlIndexDatabase` 與 `_supervise_download`（P3-2b）；`index_systemd_parser.py` 預留 `20.5s` vs `RuntimeMaxSec=20s + TimeoutStopSec=2s` 理論停止窗差異（P3-3）。
+- 新增 [test_index_systemd_parser.py](../../apps/api/tests/test_index_systemd_parser.py)（8 項單元測試），並於 [test_index_e2e_isolated.py](../../apps/api/tests/test_index_e2e_isolated.py) 補上 `user_a` `finally` 恢復及 3 項正式 systemd 路徑負向／在途撤權／跨硬截止 E2E 測試（P2-4）。
+- 實測：隔離 API 容器內執行 `test_index_systemd_parser`、`test_document_index_broker`、`test_document_index_launchers`、`test_document_index_worker` 共 **65 passed, 0 skipped**；Docker 路徑 `run_index_e2e_isolated.py` **8 passed, 7 skipped**（7 項 systemd 專用測試因本機未安裝 `/var/lib/eaia-index-worker`、`/usr/local/libexec/eaia-index-parser-systemd` 與 `/usr/local/lib/eaia-index-parser/rootfs` 而略過）。
+- `agy-architect` 與 `agy-security-reviewer` 對本次修正差異完成二次獨立唯讀覆驗，程式碼與測試設計本身均判定 **PASS**。待辦：1) 於目標／臨時 Linux systemd 環境實跑 `run_index_e2e_isolated.py --systemd-parser`（覆蓋新增 3 項 E2E）；2) Codex 額度恢復後補齊 `gpt-6.1-sol / high` 最終覆核。維持不 Push、不合併 `main`、不開始 M2-03。
+
 ## 2026-11-29 M2-02 本機結案與分支整合
 
 - 起始 `dev/m2-02-wip` 為 `01c4c79` 且工作樹乾淨。向 GitHub 唯讀核對 `main` 為 `1a2175f`，遠端 `dev/m2-02-wip` 及 `docs/code-maintainability` 同為 `bd7b6bd`，未見同來源至 `main` 的開啟中 PR。`bd7b6bd` 已是功能提交祖先，既有註解已整合，無新分岔或衝突。

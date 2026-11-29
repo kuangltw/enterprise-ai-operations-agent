@@ -140,8 +140,8 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ### `main` 合併條件
 
-- 待明確授權後推送 `dev/m2-02-wip`，建立指向 `main` 的 PR。候選差異需有完整可追溯的高風險審查覆蓋。沿用同範圍的既有 Sol High 審查，補齊 `0016` 與 Broker 租約取消接線等缺口。`01c4c79` 的雙角色 PASS 涵蓋 systemd 工作包。[歷史整分支審查](../development/M2-02-REVIEW-COMPARISON-20261124.md)
-- 核對最新 `main`、最終 PR 差異和候選提交的 CI、Key Registry 專項驗證及 Gitleaks。既有合併限制維持至上述審查與檢查完成，並依授權執行合併。確認已合併後才從最新 `main` 建立 `dev/m2-03`。
+- 待明確授權後推送 `dev/m2-02-wip`，建立指向 `main` 的 PR。候選差異需有完整可追溯的高風險審查覆蓋：除已完成之 `agy-architect`／`agy-security-reviewer`（`pro` 唯讀模型）獨立最終審查與 P2 修正差異覆驗 PASS 外，Codex 額度恢復後仍須補齊 `gpt-6.1-sol / high` 最終覆核（涵蓋 `0016`、Broker 租約取消接線與本次 P2 修正）。[歷史整分支審查](../development/M2-02-REVIEW-COMPARISON-20261124.md)
+- 於目標或臨時 Linux systemd 環境補跑新增的 3 項正式 systemd 故障 E2E（負向 PDF、`activate()` 後在途撤權、`activate()` 後跨越硬截止），並核對最新 `main`、最終 PR 差異與候選提交的 CI、Key Registry 專項驗證及 Gitleaks。既有合併限制維持至上述審查與檢查完成，並依授權執行合併。確認已合併後才從最新 `main` 建立 `dev/m2-03`。
 
 ### 正式部署待驗
 

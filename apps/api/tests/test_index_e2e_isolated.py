@@ -1024,27 +1024,168 @@ def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_e
         handle.wait = _wrapped_wait  # type: ignore[method-assign]
         return handle
 
-    with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+    try:
+        with Session(e2e_env["b_engine"]) as b_sess, Session(e2e_env["w_engine"]) as w_sess:
+            with pytest.raises(WorkerAuthorizationError):
+                execute_supervised_index_job(
+                    broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
+                    writer_db_factory=lambda: SqlWriterDatabase(w_sess),
+                    reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
+                    expected_tenant_id=e2e_env["tenant_a"],
+                    job_id=job_rev,
+                    fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
+                    parse_launcher=_revoking_parse_launcher,
+                    permit_ttl_seconds=10,
+                    verify_interval=0.01,
+                )
+        assert rev_trace["launched"] == 1
+        assert isinstance(rev_trace["cid"], str) and len(rev_trace["cid"]) == 64
+        assert rev_trace["kill_calls"] == [True]
+        _assert_zero_parser_containers(e2e_env["docker_ctx"])
+        with admin.begin() as db:
+            row = db.execute(
+                text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+                {"j": job_rev},
+            ).mappings().one()
+            assert row["status"] == "failed" and row["error_code"] == "authorization_revoked"
+            assert db.scalar(text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"), {"v": ver_rev}) == 0
+    finally:
+        with admin.begin() as db:
+            db.execute(text("UPDATE public.users SET status = 'active' WHERE id = :u"), {"u": e2e_env["user_a"]})
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_negative_pdfs_and_clean_reap(e2e_env) -> None:
+    """正式 systemd 路徑驗證損毀、空白與超頁 PDF 皆遭拒絕、收斂 failed 且清除 parser.pending。"""
+    from src import index_systemd_parser
+
+    admin = e2e_env["admin"]
+    bad_cases = (
+        b"%PDF-1.4\ncorrupt-payload",
+        _make_pdf(["   "]),
+        _make_pdf(["p"] * 101),
+    )
+    for bad_pdf in bad_cases:
+        job_id, ver_id, _ = _upload_and_accept_pdf(e2e_env, bad_pdf)
+        with pytest.raises(WorkerInvalidPayloadError):
+            run_job(job_id, deployment=_systemd_deployment(e2e_env))
+        assert not (index_systemd_parser._STATE / "parser.pending").exists()
+        with admin.begin() as db:
+            row = db.execute(
+                text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+                {"j": job_id},
+            ).mappings().one()
+            assert row["status"] == "failed" and row["error_code"] == "invalid_pdf"
+            assert db.scalar(
+                text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
+                {"v": ver_id},
+            ) == 0
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_in_flight_revocation_after_activate(e2e_env, monkeypatch) -> None:
+    """正式 systemd 路徑於 activate() 放行 PDF 後撤權，驗證強殺單元、清空 cgroup 與零寫回。"""
+    from src import document_index_broker, index_systemd_parser
+
+    admin = e2e_env["admin"]
+    big_pdf = _make_pdf([f"page-{i} " + ("synthetic " * 40) for i in range(95)])
+    job_id, ver_id, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
+
+    orig_wait = index_systemd_parser._SystemdParser.wait
+    revoked = {"done": False, "unit": None, "sent": 0}
+
+    def _revoke_in_flight(handle, timeout: float):
+        res = orig_wait(handle, min(timeout, 0.02))
+        if not revoked["done"]:
+            revoked["done"] = True
+            revoked["unit"] = handle.unit
+            revoked["sent"] = handle.sent
+            with admin.begin() as db:
+                db.execute(
+                    text("UPDATE public.users SET status = 'disabled' WHERE id = :u"),
+                    {"u": e2e_env["user_a"]},
+                )
+        return res
+
+    monkeypatch.setattr(index_systemd_parser._SystemdParser, "wait", _revoke_in_flight)
+
+    # 使用較短 verify_interval 以確保在解析期間觸發在途重驗
+    orig_exec = document_index_broker.execute_supervised_index_job
+
+    def _fast_verify_exec(*args, **kwargs):
+        kwargs["verify_interval"] = 0.01
+        return orig_exec(*args, **kwargs)
+
+    monkeypatch.setattr("src.document_index_broker.execute_supervised_index_job", _fast_verify_exec)
+    try:
         with pytest.raises(WorkerAuthorizationError):
-            execute_supervised_index_job(
-                broker_db_factory=lambda: SqlBrokerDatabase(b_sess),
-                writer_db_factory=lambda: SqlWriterDatabase(w_sess),
-                reconcile_db_factory=lambda: SqlWriterDatabase(Session(e2e_env["w_engine"])),
-                expected_tenant_id=e2e_env["tenant_a"],
-                job_id=job_rev,
-                fetch_launcher=create_minio_fetch_launcher(e2e_env["storage_cfg"], e2e_env["tenant_a"]),
-                parse_launcher=_revoking_parse_launcher,
-                permit_ttl_seconds=10,
-                verify_interval=0.01,
+            run_job(job_id, deployment=_systemd_deployment(e2e_env))
+    finally:
+        with admin.begin() as db:
+            db.execute(
+                text("UPDATE public.users SET status = 'active' WHERE id = :u"),
+                {"u": e2e_env["user_a"]},
             )
-    assert rev_trace["launched"] == 1
-    assert isinstance(rev_trace["cid"], str) and len(rev_trace["cid"]) == 64
-    assert rev_trace["kill_calls"] == [True]
-    _assert_zero_parser_containers(e2e_env["docker_ctx"])
+
+    assert revoked["done"] and revoked["unit"] is not None and revoked["sent"] > 0
+    assert not (index_systemd_parser._STATE / "parser.pending").exists()
+    state = index_systemd_parser._manager_state(revoked["unit"], 3)
+    assert state["ActiveState"] in ("inactive", "failed") and not state["Job"] and not state["ControlGroup"]
     with admin.begin() as db:
         row = db.execute(
             text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
-            {"j": job_rev},
+            {"j": job_id},
         ).mappings().one()
         assert row["status"] == "failed" and row["error_code"] == "authorization_revoked"
-        assert db.scalar(text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"), {"v": ver_rev}) == 0
+        assert db.scalar(
+            text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
+            {"v": ver_id},
+        ) == 0
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_watchdog_deadline_kill_after_activate(e2e_env, monkeypatch) -> None:
+    """正式 systemd 路徑於 activate() 放行 PDF 後跨越硬截止，驗證強殺單元、清空 cgroup 與零寫回。"""
+    from src import document_index_broker, index_systemd_parser
+
+    admin = e2e_env["admin"]
+    big_pdf = _make_pdf([f"page-{i} " + ("synthetic " * 40) for i in range(95)])
+    job_id, ver_id, _ = _upload_and_accept_pdf(e2e_env, big_pdf)
+
+    mono_state = {"now": time.monotonic()}
+    orig_exec = document_index_broker.execute_supervised_index_job
+    orig_wait = index_systemd_parser._SystemdParser.wait
+    triggered = {"done": False, "unit": None, "sent": 0}
+
+    def _timeout_in_flight(handle, timeout: float):
+        res = orig_wait(handle, min(timeout, 0.02))
+        if not triggered["done"]:
+            triggered["done"] = True
+            triggered["unit"] = handle.unit
+            triggered["sent"] = handle.sent
+            mono_state["now"] += 40.0
+        return res
+
+    def _clocked_exec(*args, **kwargs):
+        kwargs["clock"] = lambda: mono_state["now"]
+        return orig_exec(*args, **kwargs)
+
+    monkeypatch.setattr(index_systemd_parser._SystemdParser, "wait", _timeout_in_flight)
+    monkeypatch.setattr("src.document_index_broker.execute_supervised_index_job", _clocked_exec)
+    with pytest.raises(TimeoutError):
+        run_job(job_id, deployment=_systemd_deployment(e2e_env))
+
+    assert triggered["done"] and triggered["unit"] is not None and triggered["sent"] > 0
+    assert not (index_systemd_parser._STATE / "parser.pending").exists()
+    state = index_systemd_parser._manager_state(triggered["unit"], 3)
+    assert state["ActiveState"] in ("inactive", "failed") and not state["Job"] and not state["ControlGroup"]
+    with admin.begin() as db:
+        row = db.execute(
+            text("SELECT status, error_code FROM public.document_index_jobs WHERE id = :j"),
+            {"j": job_id},
+        ).mappings().one()
+        assert row["status"] == "failed" and row["error_code"] == "watchdog_timeout"
+        assert db.scalar(
+            text("SELECT count(*) FROM public.document_chunks WHERE document_version_id = :v"),
+            {"v": ver_id},
+        ) == 0

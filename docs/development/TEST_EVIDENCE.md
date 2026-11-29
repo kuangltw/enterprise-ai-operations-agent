@@ -1,5 +1,11 @@
 # 驗收證據索引
 
+## 2026-11-29 M2-02 獨立審查後 P2 修正回歸
+
+- 針對獨立審查發現修正 `index_systemd_parser.py`、`document_index_broker.py`、`run_index_e2e_isolated.py`、`test_index_e2e_isolated.py` 與 `test_document_index_broker.py`，並新增 `test_index_systemd_parser.py`（8 項單元測試）。
+- 隔離 API 容器（`enterprise-ai-operations-agent-api:latest`）執行 `python -B -m unittest tests.test_index_systemd_parser tests.test_document_index_broker tests.test_document_index_launchers tests.test_document_index_worker -q`，**65 passed, 0 skipped**。
+- WSL Docker `29.9.3` 執行 `python3 -B scripts/testing/run_index_e2e_isolated.py`，**8 passed, 7 skipped**（略過 7 項皆為 `E2E_SYSTEMD_PARSER=1` 專用測試）。因目前環境未安裝 `/var/lib/eaia-index-worker`、`/usr/local/libexec/eaia-index-parser-systemd` 與 `/usr/local/lib/eaia-index-parser/rootfs`，新增的 3 項正式 systemd 故障 E2E（負向 PDF、`activate()` 後在途撤權、`activate()` 後跨越硬截止）**尚待於目標或臨時 systemd 環境實測補齊**；既有 `01c4c79` 之 systemd 12 項與 Linux 核心防護 3 項紀錄保留為歷史基準。
+
 ## 2026-11-29 M2-02 結案回歸
 
 - 以 `01c4c79` 為功能基準。移除 Docstring 後比較 `document_index_worker.py` 與 `document_index_launchers.py` 的 Python AST，並逐行比較 `pdf_parser.Dockerfile` 的建置指令，結果相同。PostgreSQL 測試僅移除檔尾空白行。其餘程式、Migration、Workflow 及部署設定與基準相同。

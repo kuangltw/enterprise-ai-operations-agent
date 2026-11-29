@@ -605,6 +605,8 @@ def _best_effort_cancel(db: Any, lease: BrokerLease, reason: str) -> None:
 def _best_effort_fail(db: Any, lease: BrokerLease, reason: str) -> None:
     try:
         _run_tx(db, lambda: db.fail(lease.job_id, lease.token, lease.generation, reason))
+    except UnsafeWorkerConfiguration:
+        raise
     except Exception:
         pass
 
