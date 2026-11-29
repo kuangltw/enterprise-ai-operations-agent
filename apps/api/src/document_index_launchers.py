@@ -1,4 +1,4 @@
-"""可信無網路 Parser 容器啟動器與 MinIO 受監督下載啟動器。
+"""MinIO 受監督下載啟動器，以及供隔離回歸的 Docker Parser 啟動器。
 
 本模組實作 `SupervisedTaskHandle` 介面以對接
 `document_index_broker.execute_supervised_index_job`：
@@ -512,7 +512,7 @@ def verify_local_docker_engine(
 
 
 class DockerParserHandle:
-    """無網路、只讀、零憑證的隔離 PDF Parser 容器控制柄。"""
+    """供隔離回歸的無網路、唯讀、零憑證 PDF Parser 容器控制柄。"""
 
     def __init__(
         self,

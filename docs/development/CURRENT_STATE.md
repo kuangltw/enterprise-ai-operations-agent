@@ -14,8 +14,11 @@
 - 原始授權 ADR 的硬截止、強制終止及可確認回收要求維持；不可把清理未知當成功。
 - MinIO Launcher 維持無憑證子程序、READY 後重驗及一次性交付。既有撤權案例證明零下載連線，且清理後取消租約。父子程序均以資料放行前的原硬截止為上限，仍定期向資料庫重驗。
 
-## 下一個工作包
+## 本機結案與後續整合
 
-1. 正式部署前依 [Linux 部署邊界](M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界) 補核目標環境。管理查核失聯或原請求未結案時維持領用封鎖。
+- 功能驗收基準為 `01c4c79`。`docs/code-maintainability` 的 `bd7b6bd` 已是其祖先，適用的註解已整合。結案提交校正少量 Docker 與 Worker 註解，驗證方法見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
+- 等待授權後推送 `dev/m2-02-wip` 並建立指向 `main` 的 PR。合併前完成候選差異的尚缺雙 Sol High 覆核，尤其是正式 `0016` 與 Broker 租約取消接線，並確認候選提交的 PR 檢查。詳見 [驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+- 正式部署前依 [Linux 部署邊界](M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界) 補核目標環境。管理查核失聯或原請求未結案時維持領用封鎖。
+- M2-03 暫緩。確認 M2-02 已合併至 `main` 後，才從最新 `main` 建立 `dev/m2-03`，開始 Embedding 與 Qdrant 向量索引。
 
 參閱 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)、[PROGRESS.md](PROGRESS.md) 與 [授權 ADR](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)。任何新證據、風險或相依變更均須更新摘要，不得沿用失效的結果。

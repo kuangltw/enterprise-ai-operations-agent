@@ -26,7 +26,7 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
 class UnsafeWorkerConfiguration(RuntimeError):
-    """受監督的下載及無網路、無憑證解析環境尚未提供。"""
+    """部署設定或執行前置條件不符，拒絕處理索引工作。"""
 
 
 class WorkerDatabaseError(RuntimeError):
@@ -269,7 +269,11 @@ class IndexWorkerDeployment:
 
 
 def run_job(job_id: UUID, *, deployment: IndexWorkerDeployment | None = None) -> str | None:
-    """以部署層的 Linux systemd 組態處理工作，成功時回傳完成雜湊。"""
+    """依可信部署設定領用指定工作、隔離解析並寫回文字區塊。
+
+    領用成功且完成時回傳寫回雜湊，查無可領用工作時回傳 None。
+    缺少可信部署設定時，在領用前拋出 UnsafeWorkerConfiguration。
+    """
     if not isinstance(deployment, IndexWorkerDeployment):
         raise UnsafeWorkerConfiguration("trusted index worker deployment required")
     return execute_configured_index_job(
@@ -285,6 +289,7 @@ def execute_configured_index_job(
     """組裝受控 Broker。Linux 正式路徑在領用前查核 systemd 的持久回收封鎖。
 
     隔離回歸可明確指定既有 Docker 映像。部署層使用固定 systemd 路徑的 run_job。
+    呼叫端負責提供分權的資料庫登入、單租戶儲存設定及符合契約的部署環境。
     """
     if not isinstance(tenant_id, UUID) or not isinstance(job_id, UUID):
         raise ValueError("valid tenant and job UUIDs required")

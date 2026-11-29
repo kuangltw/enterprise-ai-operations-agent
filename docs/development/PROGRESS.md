@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-29 M2-02 本機結案與分支整合
+
+- 起始 `dev/m2-02-wip` 為 `01c4c79` 且工作樹乾淨。向 GitHub 唯讀核對 `main` 為 `1a2175f`，遠端 `dev/m2-02-wip` 及 `docs/code-maintainability` 同為 `bd7b6bd`，未見同來源至 `main` 的開啟中 PR。`bd7b6bd` 已是功能提交祖先，既有註解已整合，無新分岔或衝突。
+- 本輪只校正 Docker 與 Worker 註解、驗收文件及一處測試檔尾空白。初評與差異複評均為 0 分，無執行行為、安全契約、Migration 或公開介面變更。獨立 Architect 與 Security Reviewer 另核對既有 `main` 合併限制，確認 systemd 切片的 Sol High PASS 尚未覆蓋正式 `0016` 及 Broker 租約取消接線等高風險範圍。
+- Python AST／Docker 建置指令等效檢查通過。Windows 回歸 **56 passed、1 skipped**，WSL Docker 隔離回歸 **8 passed、4 skipped**；沿用相同執行邏輯的 systemd 驗收證據。結案前掃描 `1a2175f..01c4c79` 共 92 筆提交，Gitleaks 無發現。詳細範圍見 [驗收證據](TEST_EVIDENCE.md)。
+- 本機隔離結案完成。遠端推送、PR 及 `main` 整合待授權和 [驗收文件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29) 所列條件。M2-03 暫緩至 `main` 合併完成。
+
 ## 2026-11-29 M2-02 Linux systemd 正式入口隔離驗收
 
 - 範圍為 Parser 監督可行性決策、固定 systemd 啟動器、原絕對截止、跨 Worker 重啟的回收封鎖及可信 `run_job` 入口。主人核准 Linux systemd 部署範圍，原安全契約照常適用。正式整合沿用 Broker 的重驗與 Writer 對帳，無新增 Migration、API 或通用 Supervisor。

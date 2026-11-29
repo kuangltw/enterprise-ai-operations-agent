@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-11-15）：M1 已有條件驗收；M2-01 文件上傳與安全恢復核心已實作，正在進入 M2-02 PDF 解析與文字切分。** SOP 問答、向量索引與檢索尚未完成，整體產品尚未通過驗收；歷史登出 500 保留為[已知問題](docs/development/issues/LOGOUT-500.md)。
+> **目前階段（2026-11-29）：M1 已有條件驗收，M2-01 文件上傳與安全恢復核心已實作，M2-02 索引 Worker、PDF 解析與文字切分已通過 Linux systemd 本機隔離驗收。** M2-03 等待 M2-02 合併至 `main` 後開始。歷史登出 500 保留為[已知問題](docs/development/issues/LOGOUT-500.md)。
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -8,12 +8,12 @@
 
 | 模組 | 規劃功能 | 狀態 |
 |---|---|---|
-| SOP 知識問答 | 文件上傳、Hybrid Retrieval（混合檢索）、引用來源、ACL（存取控制清單） | **部分實作：上傳／ACL／版本／恢復已完成核心；解析、索引、檢索、問答未完成** |
+| SOP 知識問答 | 文件上傳、Hybrid Retrieval（混合檢索）、引用來源、ACL（存取控制清單） | **部分實作：上傳、授權、隔離解析與切分已有實作；向量索引、檢索及問答待開發** |
 | 庫存與銷售分析 | 呼叫受控 ERP API、確定性庫存與銷售計算 | 規劃中 |
 | 採購與人工核准 | 建議草稿、審核、重新驗證、冪等 ERP 寫入 | 規劃中 |
 | Agent 執行監控 | Run 歷程、Trace（追蹤）、延遲、Token 與成本 | 規劃中 |
 
-## 實作進度與下一里程碑（2026-11-15）
+## 實作進度與下一里程碑（2026-11-29）
 
 > 本表區分「功能已實作」與「正式環境已驗收」。已完成核心不代表全部部署或產品驗收通過。
 
@@ -21,14 +21,16 @@
 |---|---|---|
 | **M1：基礎平台** | React／FastAPI／Demo ERP 基礎、登入、JWT、Tenant、ACL 與 CI 已有實作；**有條件驗收** | 歷史登出 500 追蹤與正式環境驗證 |
 | **M2-01：文件上傳** | PDF 上傳至 MinIO、文件版本、ACL、Idempotency（冪等性）、Storage Key Registry（儲存鍵登錄）、持久化 Upload Attempt（上傳嘗試）、同版本安全換鍵與索引工作登錄已實作 | 正式部署角色／憑證切換及故障還原驗證；Cleaner DELETE 尚未放行 |
-| **M2-02：索引 Worker 與 PDF 解析／Chunking** | **下一階段，尚未完成** | 安全領用工作、解析 PDF、限制資源、產生附頁碼及版本資訊的文字區塊 |
-| **M2-03：Embedding 與向量索引** | **尚未完成** | 產生向量、寫入 Qdrant、索引狀態與重試 |
+| **M2-02：索引 Worker 與 PDF 解析／Chunking** | **本機隔離驗收通過**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 完整高風險差異複驗、PR 檢查與 `main` 整合，另須驗證目標部署環境 |
+| **M2-03：Embedding 與向量索引** | **暫緩**，M2-02 合併至 `main` 後啟動 | 產生向量、寫入 Qdrant、索引狀態與重試 |
 | **M2-04：SOP 檢索與問答** | **尚未完成** | 受 ACL 限制的檢索、LLM 回答、文件版本與頁碼引用、評估測試 |
 | **M3～M6：ERP Agent、採購核准、監控與公開 Demo** | **依里程碑持續開發** | 端到端業務整合、治理及產品驗收 |
 
-**距離 SOP 問答 MVP：**目前完成「授權上傳 PDF → 安全儲存 → 建立待處理索引工作」的基礎。仍需依序完成 **Worker 領用 → PDF Parsing（解析）→ Chunking（文字切分）→ Embedding（向量嵌入）與 Qdrant → ACL 檢索 → LLM 回答與來源引用**。目前**尚無可用的 SOP 問答流程**。本文件不以未經量測的百分比宣稱工程完成率。
+**距離 SOP 問答 MVP：**目前可在隔離環境完成授權上傳、Worker 領用、PDF 解析及區塊寫回。待完成 **Embedding（向量嵌入）與 Qdrant → ACL 檢索 → LLM 回答與來源引用**。
 
 **目前驗證證據：** [M2-01 上傳恢復 Commit](https://github.com/kuangltw/enterprise-ai-operations-agent/commit/7087240a510d3bea0b68159ce41fcf2971af832d)；隔離 Key Registry／上傳恢復專項測試 **51 passed**、Playwright 回歸 **5 passed**（見[開發進度](docs/development/PROGRESS.md)）。該 Commit 的 [M1 CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901479)、[Key Registry CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901490) 與 [Gitleaks](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901536) 均已通過。獨立安全審查結論仍為 **CONDITIONAL PASS（有條件通過）**。
+
+M2-02 `01c4c79` 的完整 systemd 隔離 E2E **12 項通過**，Linux 核心期限測試 **3 項通過**。實測範圍與待部署項目見 [M2-02 驗收紀錄](docs/testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
 
 **安全限制：** Cleaner DELETE（正式物件刪除）未實作且禁止啟用；`waiting_fence` 表示尚待證明舊 PUT 已排空，**不代表刪除授權**。正式部署還須驗證角色拆權、租戶儲存隔離、舊 Worker／憑證清退、備份還原及故障切換。相關設計見 [換鍵 ADR](docs/architecture/ADR-M2-01-KEY-ROTATION.md)及[清理安全設計](docs/architecture/M2-01-CLEANUP-DESIGN.md)。
 
@@ -105,4 +107,4 @@ python scripts/security/check_staged_secrets.py
 - 本專案採用 Apache License 2.0（Apache 2.0 開源授權），詳見 [LICENSE](LICENSE)；第三方套件與整合服務仍須依各自授權條款評估。
 - 測試門檻為**預設驗收目標**，並非已取得的測試結果。
 
-**設計基準：v0.1；實作進度更新：2026-11-15。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
+**設計基準 v0.1，實作進度更新於 2026-11-29。** 實作時若改變設計，必須同步更新文件、測試與 ADR。

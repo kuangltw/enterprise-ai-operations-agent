@@ -2177,5 +2177,3 @@ def test_fenced_cancel_python_broker_watchdog_stale_lease_does_not_affect_new_ow
     finally:
         b_engine.dispose()
         w_engine.dispose()
-
-

@@ -1,5 +1,11 @@
 # 驗收證據索引
 
+## 2026-11-29 M2-02 結案回歸
+
+- 以 `01c4c79` 為功能基準。移除 Docstring 後比較 `document_index_worker.py` 與 `document_index_launchers.py` 的 Python AST，並逐行比較 `pdf_parser.Dockerfile` 的建置指令，結果相同。PostgreSQL 測試僅移除檔尾空白行。其餘程式、Migration、Workflow 及部署設定與基準相同。
+- WSL Docker `29.9.3` 執行 `python3 -B scripts/testing/run_index_e2e_isolated.py`，**8 passed、4 skipped**。略過項目只適用 systemd 部署，這次沿用 `01c4c79` 的完整 systemd 12 項及 Linux 核心防護 3 項證據，未重新安裝臨時 systemd 環境。
+- Windows 於 `apps/api` 執行 `python -B -m unittest tests.test_document_index_broker tests.test_document_index_launchers tests.test_document_index_worker`，**56 passed、1 skipped**，略過為 Linux 專用案例。目標正式部署與整分支高風險複驗依 [M2-02 驗收紀錄](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+
 ## 2026-11-29 正式 systemd Parser 與 Worker 入口
 
 - WSL Ubuntu x86-64、systemd `255.4-1ubuntu8.18`、cgroup v2、Docker `29.9.3`。`python3 -B scripts/testing/run_index_e2e_isolated.py --systemd-parser` **12 passed**，實測空白 PostgreSQL 升級至 `0016` 與重跑冪等、合成 MinIO 及 `run_job()` 寫回含頁碼的 Chunk。測試另涵蓋 READY 後撤權零 PDF、啟動後剩餘期不足拒絕、Broker 真實 SIGKILL 後新 Worker 封鎖、管理觀察遺失後保留 unknown 及精確程序群回收。原 Docker 專用案例留作回歸。
