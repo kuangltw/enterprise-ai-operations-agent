@@ -46,4 +46,4 @@ ACL 或 Membership（成員資格）撤銷、角色降為無上傳權限、原�
 - 授權世代、入隊授權及雙角色索引消費由正式前向 Migration `0013_index_auth_epoch`、`0014_index_auth_grant`、`0015_index_auth_consume` 實作。`0016_index_cancel_lease` 以 job、token、generation 與 binding 隔離新舊租約持有者，並對 `agent_index_broker` 撤銷 `cancel_job` 權限。`0013_index_worker.sql.draft` 為廢棄歷史草稿。
 - `run_job(job_id, deployment=...)` 接受可信部署層提供的單租戶設定，正式 Parser 由 Linux systemd system manager 直接監督。Docker Parser 僅供隔離回歸。既有許可、硬截止、隔離及未知回收契約照常適用。[整合決策](../development/M2-02-COMPOSE-INTEGRATION.md)
 - 隔離測試涵蓋真實 PostgreSQL／MinIO、授權與撤權、租約及結果對帳、Parser 隔離與資源回收。各案例、歷史限制與適用版本見 [驗收證據](../development/TEST_EVIDENCE.md)及[開發進度](../development/PROGRESS.md)。
-- 2026-11-27 的 `agy` 限定審查含 `0016` 與租約取消接線，2026-11-29 的雙 Sol High 最終 PASS 涵蓋 systemd 工作包。合併前須確認候選差異的既有高風險覆核完整，補齊 `0016` 與取消接線等尚未覆核範圍。目標環境的角色、遷移、隔離與回收仍須驗證。版本發布與 Cleaner `DELETE` 各自適用其驗收與授權契約。
+- 2026-11-30 完成雙 Sol High 最終覆核與正式 systemd 隔離回歸，涵蓋 `0016`、租約取消接線、Parser 監督與 AGY 修正。目標環境的角色、遷移、隔離與回收仍須驗證。版本發布與 Cleaner `DELETE` 各自適用其驗收與授權契約。[覆核與合併條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)

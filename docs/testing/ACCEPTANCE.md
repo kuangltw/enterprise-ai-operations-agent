@@ -130,18 +130,19 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ## 10. M2-02 索引 Worker 與 PDF 解析驗收（2026-11-29）
 
-**判定為 Linux systemd 本機隔離驗收通過。** 功能基準 `01c4c79`，以 WSL Ubuntu x86-64、systemd 255、cgroup v2 與一次性 PostgreSQL／MinIO 執行。適用於單租戶可信部署入口，交付至含頁碼、文件版本與儲存世代的區塊寫回。
+**2026-11-30 判定為 Linux systemd 本機隔離驗收 PASS，`main` 合併準備 CONDITIONAL PASS。** 功能基準 `b0a54d1`（含 AGY 修正 `574c3e1`），以 WSL Ubuntu x86-64、systemd 255、cgroup v2 與一次性 PostgreSQL／MinIO 執行。驗收涵蓋單租戶可信部署入口，交付至含頁碼、文件版本與儲存世代的區塊寫回。
 
 | 驗收項目 | 結果 |
 |---|---|
 | `run_job()` 與授權生命週期 | 可信設定才可領用，實測上傳、MinIO 下載、隔離解析、區塊寫回，以及 READY 後撤權時零 PDF 傳輸 |
-| 硬截止、程序與資源回收 | 實測期限不足拒絕放行、Broker 死亡、查核失聯、跨重啟封鎖與精確 cgroup 回收。Linux 核心期限另以無 manager 的情境驗證 |
-| 執行隔離與測試 | 完整隔離 E2E 12 項、Linux 核心防護 3 項通過，另核對真實單元的權限、namespace、唯讀根目錄與資源上限。詳細指令與逐項限制見 [驗收證據](../development/TEST_EVIDENCE.md#2026-11-29-正式-systemd-parser-與-worker-入口) |
+| 硬截止、程序與資源回收 | 實測啟動失敗、期限不足拒絕放行、放行後撤權、真實硬截止、仍 active 的 Parser 遭 Broker 逾期終止、放行前後 Broker 死亡、查核失聯、跨重啟封鎖與精確 cgroup 回收。Linux 核心期限另以無 manager 的情境驗證 |
+| 執行隔離、交易與測試 | 目標隔離 E2E 2 項先通過，完整隔離 E2E 19 項通過。0016 租約取消 29 項、受影響單元 65 項、Linux 核心防護 3 項及 Git Hook 6 項沿用同產品差異的已驗證結果。另沿用實際單元權限、namespace、唯讀根目錄與資源上限的既有觀察。[驗收證據](../development/TEST_EVIDENCE.md) |
+| 獨立最終覆核 | Architect 與 Security Reviewer 皆以 `gpt-6.1-sol / high` 覆核高風險差異。初審條件已由最終測試差異複驗及正式 systemd 實測滿足。AGY P2 已結案，P3-2b／P3-3 維持技術債。[逐項結果](../development/PROGRESS.md#2026-11-30-m2-02-sol-high-最終覆核與合併準備) |
 
 ### `main` 合併條件
 
-- 待明確授權後推送 `dev/m2-02-wip`，建立指向 `main` 的 PR。候選差異需有完整可追溯的高風險審查覆蓋：除已完成之 `agy-architect`／`agy-security-reviewer`（`pro` 唯讀模型）獨立最終審查與 P2 修正差異覆驗 PASS 外，Codex 額度恢復後仍須補齊 `gpt-6.1-sol / high` 最終覆核（涵蓋 `0016`、Broker 租約取消接線與本次 P2 修正）。[歷史整分支審查](../development/M2-02-REVIEW-COMPARISON-20261124.md)
-- 於目標或臨時 Linux systemd 環境補跑新增的 3 項正式 systemd 故障 E2E（負向 PDF、`activate()` 後在途撤權、`activate()` 後跨越硬截止），並核對最新 `main`、最終 PR 差異與候選提交的 CI、Key Registry 專項驗證及 Gitleaks。既有合併限制維持至上述審查與檢查完成，並依授權執行合併。確認已合併後才從最新 `main` 建立 `dev/m2-03`。
+- 主人已授權推送最新 `dev/m2-02-wip`、建立指向 `main` 的 PR，並於核對最新 `main`、最終 PR 差異與候選提交的 M1 CI、Key Registry 專項驗證及 Gitleaks 後合併。若高風險差異改變，依 AGENTS.md 複驗受影響部分。
+- 確認已合併後才從最新 `main` 建立 `dev/m2-03`。
 
 ### 正式部署待驗
 

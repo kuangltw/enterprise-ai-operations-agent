@@ -1,5 +1,27 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-30 M2-02 Sol High 最終覆核與合併準備
+
+- 起點 `dev/m2-02-wip` 為 `b0a54d1`，工作樹乾淨，與 GitHub 同名分支一致。GitHub `main` 為 `1a2175f`，是候選祖先，候選原先領先 95 筆，無待推送提交。GitHub 未有該來源至 `main` 的開放 PR，該遠端提交回報 0 項 Check Run。正式產品程式基準含 `01c4c79` 與 AGY 修正 `574c3e1`。
+- 初評涵蓋 Migration／資料約束（+2）、多模組（+2）、在途故障證據不足（+2），共 6 分，命中安全架構、租戶授權、交易、並行及復原強制升級。主代理 `gpt-6.2-sol / high` 執行整合驗證。差異複評只修改 E2E 測試與文件，無新加分，仍由雙角色覆驗高風險驗收證據。
+- Architect 核對正式 0016、鎖序、`cancel_lease`、systemd 監督、正式 Worker 及 Chunk 寫回。Security Reviewer 核對 Migration 權限閉包、租約隔離、READY 放行、原絕對截止與核心計時器、回收不明與持久封鎖。兩位對原候選均為 **CONDITIONAL PASS**，條件為補齊 P2-4 在途故障證據。依其發現加強測試，兩位對最終測試差異均為 **PASS**。正式 systemd 實測通過，原條件已滿足，兩項獨立覆核均結案。Codex `turn_context` 核對實際覆核與兩次複驗均為 `gpt-6.1-sol / high`。Architect 執行 ID 為 `01a22981-ee3a-7011-82f3-77106c4f2c83`，Security Reviewer 為 `01a22982-0742-7190-923b-c7219fb26f74`。
+- P2-4 首輪 17 通過、1 失敗，失聯案例在原單元已停止並卸載後再次 stop 得到退出碼 5。依同一單元的 Journal 與後查定位。主人核准以原 CLI 已退出、manager 無 Job、精確 cgroup 為空及持久封鎖生效為清理驗收依據，修正後完整 E2E **18 passed**。
+- 主人另核准保留真實硬截止並補回 Broker 時鐘注入。在正式 `activate()` 後只送 PDF 開頭，確認同一 Invocation 仍 active、已收到部分輸入且實際原期限未到，才由 Broker 逾期分支呼叫正式回收。核對回收成功、`failed/watchdog_timeout`、四個租約欄位清空及零 Chunk。Architect 與 Security Reviewer 僅複驗新增測試，均為 **PASS**，`turn_context` 確認每位使用 `gpt-6.1-sol / high`。先跑兩個目標案例 **2 passed、17 deselected**，再跑完整隔離 E2E **19 passed**，據此結案 P2-4。[驗收證據](TEST_EVIDENCE.md)
+
+| AGY 項目 | 結案 | 依據 |
+|---|---|---|
+| P2-1 | FIXED | 啟動身分未證實時嘗試停止及等待，保留 pending。單元測試與真實錯誤啟動案例通過。 |
+| P2-2 | FIXED | 回收使用受原期限約束的獨立預算。短 `wait_slice` 回歸與實際逾時案例通過。 |
+| P2-3 | FIXED | BrokenPipe／ConnectionReset、輸出上限及分類單元通過。真實 Parser 的負向 PDF 與 stdout 超限均驗證失敗狀態及零 Chunk。 |
+| P2-4 | FIXED | 正式 systemd 完整隔離套件通過，涵蓋負向 PDF、放行後在途撤權、原截止及 Broker 主動逾期終止、READY／activation 後 Broker 死亡、啟動失敗、管理查核失聯及輸出超限。 |
+| P3-1 | FIXED | 輸出緩衝區原地清零成功，單元測試保留同一緩衝區參照驗證。 |
+| P3-2a | FIXED | `_best_effort_fail()` 傳遞 `UnsafeWorkerConfiguration`，Broker 單元回歸通過。 |
+| P3-2b | DEFERRED | 依已登錄範圍維持舊 `SqlIndexDatabase` 適配器與 `_supervise_download`，正式 `run_job()` 走可信部署入口。 |
+| P3-3 | DEFERRED | 依已登錄範圍維持 `20.5s` 檢查與 systemd 理論停止窗差異。獨立核心期限仍受原截止約束，兩位覆核維持 P3。 |
+| P3-4 | FIXED | E2E runner 的 0016 說明及訊息已校正。實跑確認升至 0016，重跑冪等，依預期拒絕降版。 |
+
+- 無已知未結案的 P0／P1／P2，本機最終驗收 **PASS**。候選合併依既定 PR 差異、M1 CI、Key Registry 及 Gitleaks 檢查。主人已授權門檻通過後合併並從最新 `main` 建立 `dev/m2-03`。正式部署閘門維持獨立，見 [ACCEPTANCE.md](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+
 ## 2026-11-30 移除 Gemini agent 設定
 
 - 依主人指示移除 Gemini Worker 的角色設定與專案分派規則；既有歷史審查與交接證據保留。

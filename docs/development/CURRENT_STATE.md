@@ -1,6 +1,6 @@
 # 當前交接摘要
 
-更新：2026-11-29。開發分支為 `dev/m2-02-wip`。恢復時先核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
+更新：2026-11-30。開發分支為 `dev/m2-02-wip`。恢復時先核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
 ## 狀態及阻礙
 
@@ -16,10 +16,10 @@
 
 ## 本機結案與後續整合
 
-- 功能驗收基準為 `01c4c79`。`docs/code-maintainability` 的 `bd7b6bd` 已是其祖先，適用的註解已整合。結案提交校正少量 Docker 與 Worker 註解，驗證方法見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
-- 等待授權後推送 `dev/m2-02-wip` 並建立指向 `main` 的 PR。合併前須完成：1) Codex 額度恢復後之 `gpt-6.1-sol / high` 最終覆核（涵蓋 `0016`、Broker 租約取消接線及本次 P2 修正）；2) 於目標／臨時 Linux systemd 環境補跑新增的 3 項正式 systemd 故障 E2E（[TEST_EVIDENCE.md](TEST_EVIDENCE.md)）；3) 確認候選提交的 PR 檢查與 Gitleaks。詳見 [驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
-- 技術債登錄（不阻擋本機結案）：`document_index_worker.py` 保留供舊單元測試之 4 參數 `SqlIndexDatabase` 與 `_supervise_download`；`index_systemd_parser.py` `20.5s` 檢查與 `RuntimeMaxSec=20s + TimeoutStopSec=2s` 理論停止窗差異。
+- 本機最終覆核與驗收 **PASS**。候選功能基準為 `b0a54d1`（含 AGY 修正 `574c3e1`）。Architect 與 Security Reviewer 的 Sol High 獨立覆核及新增測試差異複驗皆通過。兩項目標案例先通過，完整 systemd 隔離 E2E 19 項通過。沿用同產品差異的 0016 租約專項 29 項、受影響單元 65 項、Linux 核心 3 項及 Hook 專項 6 項結果。[驗收證據](TEST_EVIDENCE.md)
+- 本機驗收基底為 GitHub `main` 的 `1a2175f`。主人已授權推送候選、建立 PR，並在核對最新基底、PR 差異、M1 CI、Key Registry 和 Gitleaks 後合併。[驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)
+- AGY P2-1～P2-4 已結案。P3-2b 的 4 參數 `SqlIndexDatabase` 與 `_supervise_download`、P3-3 的 `20.5s` 檢查與 systemd 理論停止窗差異維持已登錄的技術債。逐項結果見 [PROGRESS.md](PROGRESS.md)。
 - 正式部署前依 [Linux 部署邊界](M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界) 補核目標環境。管理查核失聯或原請求未結案時維持領用封鎖。
-- M2-03 暫緩。確認 M2-02 已合併至 `main` 後，才從最新 `main` 建立 `dev/m2-03`，開始 Embedding 與 Qdrant 向量索引。
+- 確認 M2-02 已合併至 `main` 後，從最新 `main` 建立 `dev/m2-03`，供後續 Embedding 與 Qdrant 向量索引工作使用。
 
 參閱 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)、[PROGRESS.md](PROGRESS.md) 與 [授權 ADR](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)。任何新證據、風險或相依變更均須更新摘要，不得沿用失效的結果。

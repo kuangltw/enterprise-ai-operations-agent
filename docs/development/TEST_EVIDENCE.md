@@ -1,5 +1,25 @@
 # 驗收證據索引
 
+## 2026-11-30 M2-02 最終覆核與隔離驗收
+
+產品程式基準為 `b0a54d1`（含 `574c3e1`），本輪只改 E2E 測試及文件。測試使用一次性合成租戶、PostgreSQL 與 MinIO。
+
+| 實測 | 結果 | 涵蓋範圍 |
+|---|---|---|
+| WSL Ubuntu x86-64、systemd 255.4、cgroup v2、Docker 29.9.3，`python3 -B scripts/testing/run_index_e2e_isolated.py --systemd-parser -k 'observation_lost_preserves_unknown or broker_clock_deadline_terminates_active_parser'` | **2 passed、17 deselected**，1.06 秒 | 先單獨驗證已核准的失聯後查及活躍 Parser 遭 Broker 逾期主動終止。 |
+| 同環境，`python3 -B scripts/testing/run_index_e2e_isolated.py --systemd-parser` | **19 passed**，46.14 秒 | 空白庫升級至正式 0016、重跑冪等、降版拒絕、可信 `run_job()` 及帶頁碼的 Chunk 寫回。另測 READY 後撤權零 PDF、啟動失敗、剩餘時限不足、在途撤權、真實硬截止、Broker 時鐘注入、兩階段 Broker 死亡、管理查核失聯、負向 PDF 及輸出超限。 |
+| `python3 -B scripts/testing/run_index_grant_isolated.py --fenced` | **29 passed、37 deselected**，10.44 秒，執行器退出 0 | 真實 PostgreSQL 下的新舊租約、跨租戶、綁定輪替、鎖等待、提交／回滾及 Broker 取消接線。獨立庫驗證 0015 至 0016 前向遷移、重跑冪等、拒絕離線遷移及降版。 |
+| WSL 的一次性 API 容器，`python -B -m unittest tests.test_index_systemd_parser tests.test_document_index_broker tests.test_document_index_launchers tests.test_document_index_worker -q` | **65 passed** | 暫存封鎖、回收預算、BrokenPipe／ConnectionReset、stdout 上限、緩衝區清零及組態拒絕。 |
+| Linux Parser `guard-build` 映像，`python -B -m unittest tests.test_index_parser_guard -v` | **3 passed** | 獨立於 systemd 驗證核心計時器送出 SIGKILL、逾期拒絕 READY，以及 seccomp 期限與程序限制。 |
+| Windows 原生 Git 環境，`python -B -m unittest discover -s tests/security -p test_pre_commit.py -v` | **6 passed** | 合成提交、機密路徑／內容阻擋、缺少 Gitleaks 時拒絕提交及按暫存區內容掃描。Windows 受限沙箱首次 4 通過、2 失敗，改用原生 Hook 執行環境後通過。 |
+| Gitleaks 歷史掃描與 Git 差異 | **95 筆提交，無發現** | 已掃描 `origin/main..b0a54d1`。四個已存在的 CRLF blob 會觸發 Git 預設空白檢查，使用 `core.whitespace=cr-at-eol` 核對整分支通過。本輪變更以預設空白檢查驗證。 |
+
+- 最終正式 Parser 驗收使用 rootfs 映像 `sha256:f65406e022c62d07253f1e67b36a8d1c48a5c59451c0e313649d876cfd988c27`、固定 helper 與限縮的暫時 sudo 規則。測試後移除臨時部署。
+- 在途案例只傳部分 PDF 並保持 stdin 開啟，故障前實際觀察到 active unit。真實截止案例先觀察原期限前的 SIGKILL，再等待實際跨越原截止並確認租約取消及零 Chunk。Broker 時鐘注入案例只推進 Broker 的時鐘；正式 Parser 同一 Invocation 在 `kill_and_reap()` 前仍 active 且原截止未到，之後確認回收成功、無 Job 或 cgroup、pending 清除、`failed/watchdog_timeout`、四個租約欄位清空及零 Chunk。核心計時器由上列 Linux 單元測試獨立驗證。輸出超限以縮小測試端的 stdout 上限觸發 `limit` 分類。
+- Broker 死亡案例分別在 READY 後及放行部分 PDF 後殺死合成 Broker，驗證持久 pending 封鎖新 Worker，最後由測試端精確停止與檢查 cgroup。這次未停止宿主 PID 1，也未在目標正式環境執行。
+- 首輪完整套件為 17 通過、1 失敗。失敗的是管理查核失聯後的測試清理。該 unit 先前已由 systemd 停止（Journal 記錄 SIGKILL 與 Stopped），再次 stop 在已卸載狀態回傳 5；後查顯示 inactive、無 Job、無 cgroup。主人核准以原 CLI 結束、manager 後查、精確 cgroup 及 pending 封鎖作為驗收依據，兩項目標測試和最終完整回歸均通過。
+- 2026-11-29 對實際單元 namespace、唯讀目錄與 cgroup 配置的獨立觀察沿用下方歷史證據。部署腳本、核心 guard、映像建置指令及隔離設定相同。兩位 Sol High 角色完成正式高風險差異與本次測試複驗，結案見 [PROGRESS.md](PROGRESS.md)。
+
 ## 2026-11-29 M2-02 獨立審查後 P2 修正回歸
 
 - 針對獨立審查發現修正 `index_systemd_parser.py`、`document_index_broker.py`、`run_index_e2e_isolated.py`、`test_index_e2e_isolated.py` 與 `test_document_index_broker.py`，並新增 `test_index_systemd_parser.py`（8 項單元測試）。
