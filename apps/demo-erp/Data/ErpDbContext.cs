@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EnterpriseDemoErp.Data;
 
+/// <summary>Demo ERP 專用資料庫上下文，維護商品、倉庫及庫存資料模型。</summary>
 public sealed class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(options)
 {
     public DbSet<Product> Products => Set<Product>();
@@ -29,6 +30,7 @@ public sealed class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbCon
             entity.HasIndex(e => e.Code).IsUnique();
         });
 
+        // 複合主鍵限制每個倉庫與商品組合僅有一筆庫存；數量精度由資料庫固定。
         modelBuilder.Entity<Inventory>(entity =>
         {
             entity.ToTable("erp_inventory");

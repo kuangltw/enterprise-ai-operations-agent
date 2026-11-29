@@ -1,0 +1,269 @@
+-- 工作與結果在同一資料庫交易內受租約世代柵欄保護；無物件刪除權限。
+SET LOCAL search_path = pg_catalog, public, pg_temp;
+SELECT pg_advisory_xact_lock(1201201);
+LOCK TABLE public.documents, public.document_versions, public.document_storage_keys,
+  public.document_index_jobs IN ACCESS EXCLUSIVE MODE NOWAIT;
+DO $$ BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' OR EXISTS (
+    SELECT FROM public.document_index_jobs WHERE status <> 'pending' OR attempt_count <> 0
+  ) THEN
+    RAISE EXCEPTION '既有索引工作須先對帳，且升級必須使用 READ COMMITTED';
+  END IF;
+END $$;
+
+CREATE ROLE agent_index_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE agent_index_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE SCHEMA index_worker;
+REVOKE ALL ON SCHEMA index_worker FROM PUBLIC;
+GRANT USAGE ON SCHEMA public, index_worker, upload_recovery TO agent_index_owner;
+GRANT CREATE ON SCHEMA index_worker TO agent_index_owner;
+GRANT USAGE ON SCHEMA index_worker TO agent_index_runtime;
+
+-- 僅管理者布建的登入可綁定一個租戶；角色名稱與 OID 均須一致。
+CREATE TABLE index_worker.login_tenants (
+  login_name name PRIMARY KEY, login_oid oid NOT NULL UNIQUE,
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id)
+);
+REVOKE ALL ON index_worker.login_tenants FROM PUBLIC, agent_index_runtime;
+GRANT SELECT ON index_worker.login_tenants TO agent_index_owner;
+-- SELECT FOR SHARE 需要欄位 UPDATE 權限；執行登入不取得此權限。
+GRANT UPDATE (login_oid) ON index_worker.login_tenants TO agent_index_owner;
+
+ALTER TABLE public.document_index_jobs
+  ADD COLUMN lease_token uuid,
+  ADD COLUMN lease_generation uuid,
+  ADD COLUMN lease_expires_at timestamptz,
+  ADD COLUMN error_code text,
+  ADD COLUMN completion_hash text,
+  ADD COLUMN next_attempt_at timestamptz,
+  ADD CONSTRAINT ck_index_job_lease CHECK (
+    (status = 'processing' AND lease_token IS NOT NULL AND lease_generation IS NOT NULL AND lease_expires_at IS NOT NULL)
+    OR (status = 'completed' AND lease_token IS NOT NULL AND lease_generation IS NOT NULL AND lease_expires_at IS NOT NULL)
+    OR (status IN ('pending', 'failed') AND lease_token IS NULL AND lease_generation IS NULL AND lease_expires_at IS NULL)
+  );
+
+CREATE TABLE public.document_chunks (
+  namespace text GENERATED ALWAYS AS ('documents'::text) STORED,
+  tenant_id uuid NOT NULL,
+  document_id uuid NOT NULL,
+  document_version_id uuid NOT NULL,
+  generation uuid NOT NULL,
+  chunk_index integer NOT NULL CHECK (chunk_index BETWEEN 0 AND 999),
+  page_start integer NOT NULL CHECK (page_start BETWEEN 1 AND 100),
+  page_end integer NOT NULL CHECK (page_end BETWEEN page_start AND 100),
+  content text NOT NULL CHECK (length(btrim(content)) > 0 AND octet_length(content) <= 16384),
+  content_hash text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  parser_version text NOT NULL CHECK (length(parser_version) BETWEEN 1 AND 128),
+  chunker_version text NOT NULL CHECK (length(chunker_version) BETWEEN 1 AND 128),
+  PRIMARY KEY (tenant_id, document_version_id, chunk_index),
+  FOREIGN KEY (tenant_id, document_id, document_version_id)
+    REFERENCES public.document_versions (tenant_id, document_id, id),
+  FOREIGN KEY (namespace, tenant_id, document_id, document_version_id, generation)
+    REFERENCES public.document_storage_keys (namespace, tenant_id, document_id, document_version_id, generation)
+);
+REVOKE ALL ON public.document_chunks FROM PUBLIC, agent_runtime, agent_index_runtime;
+
+GRANT SELECT ON public.users, public.tenants, public.memberships, public.documents,
+  public.document_user_acl, public.document_versions, public.document_storage_keys,
+  public.document_index_jobs, upload_recovery.attempts TO agent_index_owner;
+GRANT UPDATE (status) ON public.users, public.tenants, public.documents TO agent_index_owner;
+GRANT UPDATE (role) ON public.memberships TO agent_index_owner;
+GRANT UPDATE (user_id) ON public.document_user_acl TO agent_index_owner;
+GRANT UPDATE (storage_status) ON public.document_versions TO agent_index_owner;
+GRANT UPDATE (state) ON public.document_storage_keys TO agent_index_owner;
+GRANT UPDATE (state) ON upload_recovery.attempts TO agent_index_owner;
+GRANT UPDATE (status, attempt_count, lease_token, lease_generation, lease_expires_at, error_code, completion_hash, next_attempt_at)
+  ON public.document_index_jobs TO agent_index_owner;
+GRANT INSERT ON public.document_chunks TO agent_index_owner;
+
+CREATE FUNCTION index_worker.scope() RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE t uuid;
+BEGIN
+  -- 此 gate 必須在讀取映射與業務表之前取得，與 0012／升級維持共同鎖序。
+  PERFORM pg_advisory_xact_lock_shared(1201201);
+  IF current_setting('transaction_isolation') <> 'read committed'
+     OR NOT pg_has_role(session_user, 'agent_index_runtime', 'USAGE')
+     OR pg_has_role(session_user, 'agent_index_owner', 'MEMBER')
+     OR pg_has_role(session_user, 'agent_runtime', 'MEMBER')
+     OR EXISTS (SELECT FROM pg_roles WHERE rolname = session_user AND
+       (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication))
+     OR has_table_privilege(session_user, 'public.document_chunks', 'SELECT,INSERT,UPDATE,DELETE')
+     OR has_column_privilege(session_user, 'public.document_versions', 'active_storage_key', 'SELECT')
+     OR has_any_column_privilege(session_user, 'public.document_index_jobs', 'UPDATE')
+     OR EXISTS (
+       SELECT FROM unnest(ARRAY['public.users'::regclass, 'public.tenants'::regclass,
+         'public.memberships'::regclass, 'public.documents'::regclass,
+         'public.document_user_acl'::regclass, 'public.document_versions'::regclass,
+         'public.document_storage_keys'::regclass, 'public.document_index_jobs'::regclass,
+         'public.document_chunks'::regclass, 'upload_recovery.attempts'::regclass,
+         'index_worker.login_tenants'::regclass]) AS tab(oid)
+       WHERE has_table_privilege(session_user, tab.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          OR has_any_column_privilege(session_user, tab.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+     ) OR has_schema_privilege(session_user, 'public', 'CREATE')
+       OR has_schema_privilege(session_user, 'index_worker', 'CREATE')
+       OR has_schema_privilege(session_user, 'upload_recovery', 'CREATE') THEN
+    RAISE EXCEPTION '索引服務登入權限不符合隔離條件' USING ERRCODE = '42501';
+  END IF;
+  SELECT m.tenant_id INTO t FROM index_worker.login_tenants m
+    JOIN pg_roles r ON r.oid = m.login_oid AND r.rolname = m.login_name
+    WHERE r.rolname = session_user FOR SHARE OF m;
+  IF t IS NULL THEN RAISE EXCEPTION '索引服務登入未綁定租戶' USING ERRCODE = '42501'; END IF;
+  RETURN t;
+END $$;
+
+-- 此函式依上傳共同鎖序取得並重驗資料，呼叫者不得先鎖工作列。
+CREATE FUNCTION index_worker.lock_source(t uuid, j uuid)
+RETURNS TABLE (document_id uuid, version_id uuid, generation uuid, storage_key text,
+               digest text, expected_size integer)
+-- 必須使用 INVOKER：即使錯誤授予 EXECUTE，也不得透過此內部函式取得 owner 權限。
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE hint record; v public.document_versions; size_bytes integer;
+BEGIN
+  SELECT d.id AS doc, d.owner_id AS owner_id, dv.id AS ver INTO hint
+    FROM public.document_index_jobs ij JOIN public.document_versions dv
+      ON (dv.tenant_id, dv.id) = (ij.tenant_id, ij.document_version_id)
+    JOIN public.documents d ON (d.tenant_id, d.id) = (dv.tenant_id, dv.document_id)
+    WHERE (ij.tenant_id, ij.id) = (t, j);
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM FROM public.users WHERE id = hint.owner_id AND status = 'active' FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM FROM public.tenants WHERE id = t AND status = 'active' FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM FROM public.memberships WHERE (tenant_id, user_id) = (t, hint.owner_id)
+    AND role IN ('admin', 'manager', 'staff') FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM FROM public.documents WHERE (tenant_id, id, owner_id, status) = (t, hint.doc, hint.owner_id, 'active') FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM FROM public.document_user_acl acl WHERE (acl.tenant_id, acl.document_id, acl.user_id) = (t, hint.doc, hint.owner_id) FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  SELECT dv.* INTO v FROM public.document_versions dv WHERE (dv.tenant_id, dv.document_id, dv.id) = (t, hint.doc, hint.ver) FOR UPDATE;
+  IF NOT FOUND OR v.storage_status <> 'stored' THEN RETURN; END IF;
+  PERFORM FROM public.document_storage_keys k WHERE
+    (k.namespace, k.storage_key, k.tenant_id, k.document_id, k.document_version_id, k.generation, k.state) =
+    (v.storage_namespace, v.active_storage_key, t, hint.doc, v.id, v.storage_generation, 'live') FOR SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
+  IF v.recovery_managed THEN
+    SELECT a.expected_size INTO size_bytes FROM upload_recovery.attempts a WHERE
+      (a.tenant_id, a.document_id, a.version_id, a.generation, a.storage_key, a.actor_id, a.state) =
+      (t, hint.doc, v.id, v.storage_generation, v.active_storage_key, hint.owner_id, 'stored') FOR SHARE;
+    IF NOT FOUND THEN RETURN; END IF;
+  END IF;
+  RETURN QUERY SELECT hint.doc, v.id, v.storage_generation, v.active_storage_key, v.sha256::text, size_bytes;
+END $$;
+
+-- 提示不構成授權，呼叫 claim 後仍須依共同鎖序重驗。
+CREATE FUNCTION index_worker.candidates() RETURNS TABLE (job_id uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE t uuid;
+BEGIN
+  t := index_worker.scope();
+  RETURN QUERY SELECT ij.id FROM public.document_index_jobs ij
+    WHERE ij.tenant_id = t AND ((ij.status = 'pending' AND
+      (ij.next_attempt_at IS NULL OR ij.next_attempt_at <= clock_timestamp())) OR
+      (ij.status = 'processing' AND ij.lease_expires_at <= clock_timestamp()))
+    ORDER BY ij.created_at, ij.id LIMIT 100;
+END $$;
+
+CREATE FUNCTION index_worker.claim(j uuid)
+RETURNS TABLE (job_id uuid, document_id uuid, version_id uuid, generation uuid, storage_key text,
+               digest text, expected_size integer, token uuid, expires_at timestamptz)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE t uuid; src record; work public.document_index_jobs; tok uuid; expiry timestamptz;
+BEGIN
+  t := index_worker.scope();
+  SELECT * INTO src FROM index_worker.lock_source(t, j);
+  SELECT * INTO work FROM public.document_index_jobs WHERE (tenant_id, id) = (t, j) FOR UPDATE;
+  IF NOT FOUND OR work.status IN ('completed', 'failed') OR
+     (work.status = 'pending' AND work.next_attempt_at > clock_timestamp()) OR
+     (work.status = 'processing' AND work.lease_expires_at > clock_timestamp()) THEN RETURN; END IF;
+  IF src.version_id IS NULL OR work.attempt_count >= 3 THEN
+    UPDATE public.document_index_jobs SET status = 'failed', lease_token = NULL,
+      lease_generation = NULL, lease_expires_at = NULL, error_code = 'unavailable_or_exhausted'
+      WHERE id = j AND tenant_id = t;
+    RETURN;
+  END IF;
+  tok := gen_random_uuid(); expiry := clock_timestamp() + interval '2 minutes';
+  UPDATE public.document_index_jobs SET status = 'processing', attempt_count = attempt_count + 1,
+    lease_token = tok, lease_generation = src.generation, lease_expires_at = expiry, error_code = NULL,
+    next_attempt_at = NULL
+    WHERE id = j AND tenant_id = t;
+  RETURN QUERY SELECT j, src.document_id, src.version_id, src.generation, src.storage_key,
+    src.digest, src.expected_size, tok, expiry;
+END $$;
+
+CREATE FUNCTION index_worker.finish(j uuid, token uuid, gen uuid, chunks jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE t uuid; src record; work public.document_index_jobs; c jsonb; n integer := 0;
+BEGIN
+  t := index_worker.scope();
+  SELECT * INTO src FROM index_worker.lock_source(t, j);
+  SELECT * INTO work FROM public.document_index_jobs WHERE (tenant_id, id) = (t, j) FOR UPDATE;
+  IF NOT FOUND OR src.version_id IS NULL OR work.lease_token IS DISTINCT FROM token
+     OR work.lease_generation IS DISTINCT FROM gen OR src.generation IS DISTINCT FROM gen THEN
+    RAISE EXCEPTION '工作授權或世代不符' USING ERRCODE = '42501';
+  END IF;
+  IF chunks IS NULL OR jsonb_typeof(chunks) <> 'array' OR jsonb_array_length(chunks) NOT BETWEEN 1 AND 1000
+     OR octet_length(chunks::text) > 2097152 THEN RAISE EXCEPTION '區塊超出限制' USING ERRCODE = '22023'; END IF;
+  -- COMMIT 回覆遺失時只接受相同租約與相同內容；不同結果不得假稱已提交。
+  IF work.status = 'completed' THEN
+    IF work.completion_hash IS DISTINCT FROM encode(sha256(convert_to(chunks::text,'UTF8')), 'hex') THEN
+      RAISE EXCEPTION '重播結果不一致' USING ERRCODE = '22023';
+    END IF;
+    RETURN;
+  END IF;
+  IF work.status <> 'processing' OR work.lease_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION '租約已失效' USING ERRCODE = '42501';
+  END IF;
+  FOR c IN SELECT value FROM jsonb_array_elements(chunks) LOOP
+    IF jsonb_typeof(c) <> 'object' OR jsonb_typeof(c->'content') <> 'string'
+      OR jsonb_typeof(c->'parser_version') <> 'string' OR jsonb_typeof(c->'chunker_version') <> 'string'
+      OR jsonb_typeof(c->'page_start') <> 'number' OR jsonb_typeof(c->'page_end') <> 'number' THEN
+      RAISE EXCEPTION '區塊結構無效' USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO public.document_chunks (tenant_id, document_id, document_version_id, generation,
+      chunk_index, page_start, page_end, content, content_hash, parser_version, chunker_version)
+      VALUES (t, src.document_id, src.version_id, gen, n, (c->>'page_start')::integer,
+        (c->>'page_end')::integer, c->>'content', encode(sha256(convert_to(c->>'content','UTF8')), 'hex'),
+        c->>'parser_version', c->>'chunker_version');
+    n := n + 1;
+  END LOOP;
+  IF work.lease_expires_at <= clock_timestamp() THEN
+    RAISE EXCEPTION '租約於寫入期間到期' USING ERRCODE = '42501';
+  END IF;
+  UPDATE public.document_index_jobs SET status = 'completed', error_code = NULL,
+    completion_hash = encode(sha256(convert_to(chunks::text,'UTF8')), 'hex') WHERE id = j AND tenant_id = t;
+END $$;
+
+CREATE FUNCTION index_worker.fail(j uuid, token uuid, gen uuid, reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE t uuid; src record; work public.document_index_jobs;
+BEGIN
+  t := index_worker.scope();
+  SELECT * INTO src FROM index_worker.lock_source(t, j);
+  SELECT * INTO work FROM public.document_index_jobs WHERE (tenant_id, id) = (t, j) FOR UPDATE;
+  IF NOT FOUND OR src.version_id IS NULL OR work.status <> 'processing'
+    OR work.lease_token IS DISTINCT FROM token OR work.lease_generation IS DISTINCT FROM gen
+    OR src.generation IS DISTINCT FROM gen OR work.lease_expires_at <= clock_timestamp()
+    OR reason IS NULL OR reason NOT IN ('invalid_pdf', 'no_text', 'limit', 'transient') THEN
+    RAISE EXCEPTION '工作失敗回報無效' USING ERRCODE = '42501';
+  END IF;
+  UPDATE public.document_index_jobs SET status = CASE WHEN reason = 'transient' AND attempt_count < 3
+    THEN 'pending' ELSE 'failed' END, lease_token = NULL, lease_generation = NULL,
+    lease_expires_at = NULL, error_code = reason,
+    next_attempt_at = CASE WHEN reason = 'transient' AND attempt_count < 3
+      THEN clock_timestamp() + make_interval(secs => 5 * attempt_count) ELSE NULL END
+    WHERE id = j AND tenant_id = t;
+END $$;
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA index_worker FROM PUBLIC;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA index_worker TO agent_index_owner;
+ALTER FUNCTION index_worker.scope() OWNER TO agent_index_owner;
+ALTER FUNCTION index_worker.lock_source(uuid, uuid) OWNER TO agent_index_owner;
+ALTER FUNCTION index_worker.candidates() OWNER TO agent_index_owner;
+ALTER FUNCTION index_worker.claim(uuid) OWNER TO agent_index_owner;
+ALTER FUNCTION index_worker.finish(uuid, uuid, uuid, jsonb) OWNER TO agent_index_owner;
+ALTER FUNCTION index_worker.fail(uuid, uuid, uuid, text) OWNER TO agent_index_owner;
+GRANT EXECUTE ON FUNCTION index_worker.candidates(), index_worker.claim(uuid), index_worker.finish(uuid, uuid, uuid, jsonb),
+  index_worker.fail(uuid, uuid, uuid, text) TO agent_index_runtime;
+REVOKE CREATE ON SCHEMA index_worker FROM agent_index_owner;

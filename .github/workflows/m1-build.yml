@@ -62,6 +62,7 @@ jobs:
         run: dotnet build apps/demo-erp/EnterpriseDemoErp.csproj -c Release
       - name: 驗證 EF Core Migration 與模型一致
         env:
+          # 僅供 dotnet-ef 靜態比對模型與 Migration，實際不建立資料庫連線。
           ConnectionStrings__ErpDb: Host=localhost;Database=demo_erp;Username=unused;Password=unused
         run: |
           dotnet tool install --tool-path "$RUNNER_TEMP/dotnet-tools" dotnet-ef --version 10.0.13
@@ -111,6 +112,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: 驗證 Compose 設定
         run: |
+          # 僅在 CI 暫時複製範例檔，供 docker compose config 驗證變數展開。
           cp .env.example .env
           docker compose config --quiet
       - name: 驗證 MinIO 映像可取得

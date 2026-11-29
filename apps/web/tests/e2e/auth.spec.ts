@@ -6,6 +6,8 @@ function required(name: string): string {
   return value;
 }
 
+// 測試帳號與租戶識別由隔離 E2E 執行器注入：email 屬 tenantA(staff) 與 tenantB(viewer)；
+// otherEmail 僅屬 tenantB；兩者皆不屬 tenantC。
 const email = required('E2E_USER_EMAIL');
 const otherEmail = required('E2E_OTHER_EMAIL');
 const password = required('E2E_USER_PASSWORD');
@@ -63,6 +65,7 @@ test('重新載入收到工作階段失效時才顯示登入畫面', async ({ pa
   await page.getByLabel('密碼').fill(password);
   await page.getByRole('button', { name: '登入', exact: true }).click();
   await expect(page.getByRole('heading', { name: '工作空間', exact: true })).toBeVisible();
+  // 暫時性 503 應保留重試畫面而不清除工作階段，僅 401 才判定失效並退回登入頁。
   await page.route('**/api/v1/auth/me', route => route.fulfill({ status: 503 }));
   await page.reload();
   await expect(page.getByRole('button', { name: '重試' })).toBeVisible();
@@ -83,6 +86,7 @@ test('跨租戶要求由 API 拒絕', async ({ request }) => {
   const tenants = await request.get('/api/v1/tenants', { headers });
   expect(tenants.status()).toBe(200);
   expect((await tenants.json()).items.map((item: { id: string }) => item.id)).toEqual([tenantB]);
+  // 跨租戶存取與不存在租戶統一回傳 404，防止列舉租戶存在性。
   expect((await request.get(`/api/v1/tenants/${tenantA}`, { headers })).status()).toBe(404);
   expect((await request.get('/api/v1/tenants/current', {
     headers: { ...headers, 'X-Tenant-ID': tenantA },

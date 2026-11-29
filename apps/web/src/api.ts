@@ -3,10 +3,12 @@ export type CurrentTenant = Tenant & { permissions: string[] };
 export type User = { id: string; email: string };
 type ApiErrorBody = { error?: { code?: string; message?: string } };
 
+/** 統一保留 HTTP 狀態；0 代表連線失敗，供工作階段恢復流程區分。 */
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
 }
 
+/** 同來源 API 請求；非 GET 帶工作階段標頭，禁止快取並統一轉換錯誤。 */
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.method && init.method !== 'GET') headers.set('X-Session-Request', '1');
@@ -26,6 +28,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return await response.json() as T;
 }
 
+/** 建立瀏覽器 Cookie 工作階段；不在前端保存 JWT。 */
 export function login(email: string, password: string): Promise<void> {
   return request<void>('/auth/session', {
     method: 'POST', body: JSON.stringify({ email, password }),
@@ -33,6 +36,7 @@ export function login(email: string, password: string): Promise<void> {
 }
 
 export const getMe = () => request<User>('/auth/me');
+/** 依後端游標取完可存取租戶；清單本身不代表後續資源已授權。 */
 export async function getTenants(): Promise<Tenant[]> {
   const items: Tenant[] = [];
   let cursor: string | null = null;
@@ -44,6 +48,8 @@ export async function getTenants(): Promise<Tenant[]> {
   } while (cursor);
   return items;
 }
+/** 由後端重新核對指定租戶的成員資格及角色政策。 */
 export const getCurrentTenant = (tenantId: string) =>
   request<CurrentTenant>('/tenants/current', { headers: { 'X-Tenant-ID': tenantId } });
+/** 請求後端撤銷工作階段；呼叫端須依結果更新畫面。 */
 export const logout = () => request<void>('/auth/logout', { method: 'POST' });

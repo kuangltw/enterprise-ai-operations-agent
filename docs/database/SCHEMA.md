@@ -99,7 +99,7 @@ ALTER TABLE membership_warehouse_scopes ADD CONSTRAINT fk_scope_tenant_warehouse
 
 ## 4. Knowledge（文件與索引）
 
-`0006_documents` 已建立下列 `documents`、`document_versions`、`document_acl` 資料表，並以複合外鍵限制版本、ACL 與已選 `current_version` 必須屬於同一租戶及同一文件。`0007_document_upload_state` 新增儲存狀態及租戶內唯一的可選冪等鍵；`0008_document_user_acl` 可授權單一租戶成員，成員資格撤銷時連動移除；`0009_document_index_jobs` 登錄每版本唯一的待索引工作。`document_chunks` 仍為規劃中。下列 DDL 為設計摘要；實際約束以 Migration 為準。
+`0006_documents` 已建立下列 `documents`、`document_versions`、`document_acl` 資料表，並以複合外鍵限制版本、ACL 與已選 `current_version` 必須屬於同一租戶及同一文件。`0007_document_upload_state` 新增儲存狀態及租戶內唯一的可選冪等鍵；`0008_document_user_acl` 可授權單一租戶成員，成員資格撤銷時連動移除；`0009_document_index_jobs` 登錄每版本唯一的待索引工作。`public.document_chunks` 已由第 10 節 `0015_index_auth_consume` 正式建立（實際欄位含 `page_start`、`page_end`、`parser_version`、`chunker_version`、`content`；下方 `vector_point_id` 等向量檢索欄位屬 M2-03 設計規劃）。下列 DDL 為設計摘要；實際約束以 Migration 為準。
 
 ```sql
 CREATE TABLE documents (
@@ -366,7 +366,16 @@ ERP 端使用 PostgreSQL Transaction（交易）與 Unique Constraint（唯一�
 - 受控函式先重驗工作階段、成員與 ACL，再依共同鎖序讀取當前世代。原 attempt ID 作為換代條件。新鍵登錄、版本切換、舊鍵退役及新 attempt 一筆提交。完成只有在當前世代與 attempt 相符時才原子更新 `stored` 並新增唯一索引工作。
 - 執行角色只有文件中繼資料欄位及受控函式的權限。獨立管理角色負責 DDL 與受限登入布建。既有資料保持原始世代，舊未完成上傳暫不自動輪替。0012 拒絕降版。 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md)
 
-## 10. 待實作營運資料表與 Migration 限制
+## 10. 授權世代、入隊授權、雙角色索引消費與租約隔離取消（Migration `0013`–`0016`）
+
+本節已正式納入前向 Alembic Migration（`0013_index_auth_epoch` → `0014_index_auth_grant` → `0015_index_auth_consume` → `0016_index_cancel_lease`）；四者均於維護窗口單一超級使用者連線執行，且均明確拒絕降版（`0016` 亦禁用 `offline_mode`）。歷史草稿 `0013_index_worker.sql.draft` 與 `0016_index_cancel_lease.*.draft` 已由正式版取代，不得手動套用。
+
+- **`0013_index_auth_epoch`**：建立獨立 `NOLOGIN` 角色 `agent_auth_epoch_owner` 與 `index_auth_epoch.history`／`values_seq`，為 `users`、`tenants`、`memberships`、`documents`、`document_user_acl` 新增不可為空的 `auth_epoch` 欄位與 `ENABLE ALWAYS` `BEFORE INSERT OR UPDATE` 觸發器 `assign_epoch()`；任何授權相關變動均強制換代。
+- **`0014_index_auth_grant`**：驗證 `assign_epoch()` 的 SHA-256 指紋與權限邊界後，建立不可變的 `index_auth_grant.accepted` 表，並更新 `upload_recovery.finish(...)` 於確認 `stored` 與建立索引工作同一交易內寫入含來源、儲存鍵與當時 5 維 `auth_epoch` 的不可變 grant（同鍵重播不刷新或另建 grant）。
+- **`0015_index_auth_consume`**：建立雙角色隔離機制（`agent_index_broker` 負責 `claim`、`issue_stage_permit`、`renew_stage_permit`、`fail`、`cancel_job`；`agent_index_writer` 負責 `finish` 與無原文 `reconcile_completion`）、`index_worker.broker_login_identities`／`broker_bindings` 單租戶登入綁定、`index_worker.stage_permits` 短期階段許可狀態機，以及 `public.document_chunks` 切分區塊表。所有核心函式採用 15 步共同線性鎖序、單次 `clock_timestamp()` 期限判定與 3VL 安全之 `compute_completion_hash`。既有未帶 grant 之 `0012` 工作保持隔離 fail closed；Cleaner `DELETE` 持續禁止，待獨立安全審查後方可另案評估。
+- **`0016_index_cancel_lease`**：新增 `index_worker.cancel_lease(j, tok, gen, binding, reason)`，強制於交易鎖下核對四維租約身分、活躍 `scope('index_broker')` 綁定與不可變 `index_auth_grant.accepted`，僅撤銷對應租約之 active `stage_permits`；同時撤銷 `agent_index_broker` 對 `index_worker.cancel_job(uuid, text)` 之 `EXECUTE` 權限，防止舊持有者影響新接手之租約與許可。
+
+## 11. 待實作營運資料表與 Migration 限制
 
 `background_jobs`、`audit_logs`、`llm_usage`、`erp_tool_calls` 用於工作、稽核、成本與工具歷程。所有 Tenant 資料需補齊複合 `(tenant_id,id)` FK 或等效強制不變條件，並評估 PostgreSQL RLS（資料列層級安全）。
 

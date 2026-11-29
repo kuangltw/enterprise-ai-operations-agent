@@ -57,6 +57,11 @@ class ChangeRoleRequest(BaseModel):
 
 
 def require_tenant_admin(tenant_id: UUID, principal: Principal, db: Session) -> None:
+    """驗證操作者為指定啟用租戶的管理員；無權時拋出 404 或 403 `AuthError`。
+
+    呼叫端須維持同一交易至異動提交。
+    """
+    # 以 FOR UPDATE 鎖定操作者成員資格，避免異動期間權限被同時撤銷。
     membership = db.execute(text("""
         SELECT m.role FROM memberships AS m
         JOIN tenants AS t ON t.id = m.tenant_id
@@ -72,6 +77,8 @@ def require_tenant_admin(tenant_id: UUID, principal: Principal, db: Session) -> 
 
 
 def get_managed_member(tenant_id: UUID, user_id: UUID, db: Session) -> dict:
+    """取得同租戶的可管理目標成員；不存在回 404，管理員資格回 403 禁止修改。"""
+    # 以 FOR UPDATE 鎖定目標成員列，確保與同時進行的角色或停權異動序列化。
     row = db.execute(text("""
         SELECT u.email, m.role FROM memberships AS m
         JOIN users AS u ON u.id = m.user_id
@@ -87,6 +94,8 @@ def get_managed_member(tenant_id: UUID, user_id: UUID, db: Session) -> dict:
 
 
 def require_member(tenant_id: UUID, user_id: UUID, db: Session) -> None:
+    """確認指定使用者為該租戶成員；不存在時拋出 404 `AuthError`。"""
+    # 以 FOR UPDATE 鎖定成員列，避免倉庫授權異動與成員移除發生競態。
     found = db.execute(text("""
         SELECT 1 FROM memberships
         WHERE tenant_id = :tenant_id AND user_id = :user_id FOR UPDATE
@@ -102,6 +111,7 @@ def list_tenants(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TenantList:
+    # 依已登入使用者篩選啟用租戶，以 UUID 游標每頁回傳最多 50 筆。
     query = """
         SELECT t.id, t.name, m.role FROM memberships AS m
         JOIN tenants AS t ON t.id = m.tenant_id
@@ -121,6 +131,7 @@ def list_tenants(
 def get_current_tenant(
     context: TenantContext = Depends(require_permission("tenant.read")),
 ) -> CurrentTenant:
+    # 由可信租戶上下文回傳角色政策；資源範圍仍須另行查核。
     return CurrentTenant(id=context.tenant_id, name=context.name, role=context.role,
                          permissions=role_permissions(context.role))
 
@@ -131,6 +142,7 @@ def get_current_warehouse_scopes(
     context: TenantContext = Depends(require_permission("inventory.read")),
     db: Session = Depends(get_db),
 ) -> WarehouseScopeList:
+    # 僅列出目前租戶與使用者的倉庫授權範圍。
     items, next_cursor = list_warehouse_codes(context, db, cursor)
     return WarehouseScopeList(items=items, next_cursor=next_cursor)
 
@@ -141,6 +153,7 @@ def get_current_warehouse_scope(
     context: TenantContext = Depends(require_permission("inventory.read")),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    # 查核指定倉庫是否在目前使用者的授權範圍。
     return {"warehouse_code": require_warehouse_code(context, warehouse_code, db)}
 
 
@@ -150,6 +163,7 @@ def get_tenant(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TenantItem:
+    # 依登入身分查核指定啟用租戶的成員資格；不可存取時回 404。
     row = db.execute(text("""
         SELECT t.id, t.name, m.role FROM memberships AS m
         JOIN tenants AS t ON t.id = m.tenant_id
@@ -169,6 +183,7 @@ def create_member(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MemberCreated:
+    # 在管理權限鎖定的交易內建立新帳號及成員資格；衝突時回滾兩者。
     require_tenant_admin(tenant_id, principal, db)
     try:
         email = normalize_email(body.email)
@@ -204,6 +219,7 @@ def change_member_role(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MemberCreated:
+    # 同一交易鎖定操作者與目標成員後更新角色，不允許修改管理員資格。
     require_tenant_admin(tenant_id, principal, db)
     member = get_managed_member(tenant_id, user_id, db)
     db.execute(text("""
@@ -223,6 +239,7 @@ def revoke_membership(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
+    # 同一交易確認管理權限及目標成員後移除指定租戶資格。
     require_tenant_admin(tenant_id, principal, db)
     get_managed_member(tenant_id, user_id, db)
     db.execute(text("""
@@ -239,6 +256,7 @@ def grant_warehouse_scope(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    # 查核管理權限、成員資格及已登錄倉庫；重複授權不新增資料列。
     require_tenant_admin(tenant_id, principal, db)
     require_member(tenant_id, user_id, db)
     if not 1 <= len(warehouse_code) <= 80 or warehouse_code != warehouse_code.strip():
@@ -269,6 +287,7 @@ def revoke_warehouse_scope(
     principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
+    # 在管理權限及成員資格查核後移除指定倉庫授權。
     require_tenant_admin(tenant_id, principal, db)
     require_member(tenant_id, user_id, db)
     db.execute(text("""

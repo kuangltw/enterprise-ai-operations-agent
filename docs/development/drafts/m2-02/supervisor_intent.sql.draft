@@ -1,0 +1,54 @@
+-- 僅供一次性隔離資料庫測試；不是 Migration，不可套用至正式環境。
+-- 未提供任何 runtime 權限、lease/permit 綁定、授權重驗或 claim/finish fence。
+-- 無可用結案路徑：unknown 永久封閉；其餘狀態也不可藉此草稿結案。
+-- 依賴可信 PostgreSQL 擁有者及已確認提交不會在故障切換後遺失；尚未驗證。
+CREATE SCHEMA supervisor_intent_draft;
+REVOKE ALL ON SCHEMA supervisor_intent_draft FROM PUBLIC;
+
+CREATE TABLE supervisor_intent_draft.intent (
+    intent_id uuid PRIMARY KEY,
+    job_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    state text NOT NULL DEFAULT 'prepared'
+      CHECK (state IN ('prepared', 'create_submitted', 'ready', 'active', 'unknown')),
+    -- 不能因租約過期或撤銷而移除永久工作關聯。
+    FOREIGN KEY (job_id, tenant_id, version_id)
+      REFERENCES public.document_index_jobs (id, tenant_id, document_version_id)
+      ON DELETE RESTRICT,
+    -- 此封閉原型沒有結案功能，所有意圖均為未結案。
+    UNIQUE (job_id)
+);
+REVOKE ALL ON supervisor_intent_draft.intent FROM PUBLIC;
+
+CREATE FUNCTION supervisor_intent_draft.guard_intent() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+        RAISE EXCEPTION 'intent removal forbidden' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.state <> 'prepared' THEN
+            RAISE EXCEPTION 'intent must begin prepared' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF (NEW.intent_id, NEW.job_id, NEW.tenant_id, NEW.version_id)
+       IS DISTINCT FROM (OLD.intent_id, OLD.job_id, OLD.tenant_id, OLD.version_id) THEN
+        RAISE EXCEPTION 'intent identity immutable' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.state = OLD.state OR NEW.state = 'unknown'
+       OR (OLD.state = 'prepared' AND NEW.state = 'create_submitted')
+       OR (OLD.state = 'create_submitted' AND NEW.state = 'ready')
+       OR (OLD.state = 'ready' AND NEW.state = 'active') THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'intent transition forbidden' USING ERRCODE = '23514';
+END $$;
+REVOKE ALL ON FUNCTION supervisor_intent_draft.guard_intent() FROM PUBLIC;
+
+CREATE TRIGGER intent_guard BEFORE INSERT OR UPDATE OR DELETE
+  ON supervisor_intent_draft.intent FOR EACH ROW
+  EXECUTE FUNCTION supervisor_intent_draft.guard_intent();
+CREATE TRIGGER intent_no_truncate BEFORE TRUNCATE ON supervisor_intent_draft.intent
+  FOR EACH STATEMENT EXECUTE FUNCTION supervisor_intent_draft.guard_intent();

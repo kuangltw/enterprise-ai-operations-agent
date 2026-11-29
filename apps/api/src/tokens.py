@@ -13,12 +13,16 @@ _LIFETIME = timedelta(minutes=15)
 
 @dataclass(frozen=True)
 class IssuedToken:
+    """簽發結果與到期時間；憑證須依機密資料處理。"""
+
     token: str
     expires_at: datetime
 
 
 @dataclass(frozen=True)
 class TokenClaims:
+    """已通過 JWT 驗證的宣告；尚須查核資料庫工作階段。"""
+
     user_id: UUID
     session_id: UUID
     expires_at: datetime

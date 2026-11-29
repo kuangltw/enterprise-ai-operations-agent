@@ -78,6 +78,7 @@ def upgrade() -> None:
             (substring(storage_key from '([^/]+)\\.pdf$')::uuid) STORED,
           ADD COLUMN storage_key_state text GENERATED ALWAYS AS ('live'::text) STORED
     """)
+    # 採 DEFERRABLE INITIALLY DEFERRED，允許同一交易內換鍵的過渡態在 COMMIT 時再驗證。
     op.execute("""
         ALTER TABLE document_versions
           ALTER COLUMN storage_namespace SET NOT NULL,

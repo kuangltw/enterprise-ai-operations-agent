@@ -13,6 +13,7 @@ def register_warehouse(connection: Connection, tenant_id: UUID, warehouse_code: 
     code = warehouse_code.strip()
     if not 1 <= len(code) <= 80 or code != warehouse_code:
         raise ValueError("倉庫代碼長度或格式不符規定")
+    # 在登錄前鎖定啟用租戶；ERP 實際倉庫歸屬仍由操作員核對。
     active = connection.execute(text("""
         SELECT 1 FROM tenants WHERE id = :tenant_id AND status = 'active' FOR UPDATE
     """), {"tenant_id": str(tenant_id)}).scalar_one_or_none()

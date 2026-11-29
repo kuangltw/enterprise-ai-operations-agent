@@ -2,15 +2,15 @@
 
 日期：2026-11-16
 
-狀態：**設計提案；尚未實作或安全驗收**
+狀態：**已採用，Linux systemd 路徑已通過本機隔離驗收。** 正式部署與 `main` 整合條件見 [M2-02 驗收紀錄](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
 
 ## 背景
 
-`0012_upload_recovery` 在使用者的有效 Session（工作階段）、租戶成員資格及文件 ACL 驗證通過後，於同一交易確認原始 PDF 已儲存並建立索引工作。工作可能在該 Session 結束之後執行。現行工作表不保存 Session；`0013` 草稿檢查文件 owner、成員資格及直接 ACL，但尚未建立完整的授權生命週期或受信任的 Parser 執行邊界。
+`0012_upload_recovery` 在使用者的有效 Session（工作階段）、租戶成員資格及文件 ACL 驗證通過後，於同一交易確認原始 PDF 已儲存並建立索引工作。工作可能在該 Session 結束之後執行。工作表不保存 Session。早期 `0013` 草稿僅檢查文件 owner、成員資格及直接 ACL，後續由前向 Migration 建立完整授權生命週期。
 
 ## 決策
 
-本提案採用**單租戶 Service Identity（服務身分）執行、持續驗證原發起者目前權限**。只在 0012 的上傳完成交易成功提交後，視為接受該筆索引工作。接受前，原始 Session 必須符合 0012 的檢查；之後，登出或 Session 自然到期不取消已接受的工作，也不授予任何額外資源存取權。工作不是以另一個 Session 重新授權。
+M2-02 採用**單租戶 Service Identity（服務身分）執行、持續驗證原發起者目前權限**。只在 0012 的上傳完成交易成功提交後，視為接受該筆索引工作。接受前，原始 Session 必須符合 0012 的檢查；之後，登出或 Session 自然到期不取消已接受的工作，也不授予任何額外資源存取權。工作不是以另一個 Session 重新授權。
 
 受管上傳的不可變 grant 必須由 0012 `finish` 在鎖定並驗證當前 attempt 時建立，包含可信 `actor_id`、attempt ID、namespace、租戶、文件、版本、儲存鍵及世代，並與 attempt 轉為 `stored`、版本儲存確認及工作建立同交易提交。此處指透過前向 Migration 更換受控函式，不能修改已發布的 0012 檔案。同鍵同版本重播僅確認原有已接受工作，不刷新或另建 grant，也不重建已撤銷工作。不得事後以可變 owner、Worker 請求或文件內容推導。若無法建立可信原發起者，包含無法安全歸屬的舊工作，須 fail closed（拒絕處理）並等待受控對帳；不得猜測或自動換用其他使用者。
 
@@ -40,10 +40,10 @@ ACL 或 Membership（成員資格）撤銷、角色降為無上傳權限、原�
 
 僅以 Service Identity 執行而不重驗原發起者權限，會讓服務在成員資格或 ACL 撤銷後繼續產生結果，故不採用。僅在領用與完成時各做一次現況查詢，亦不足以限制在途工作或偵測撤銷後再授權。
 
-## 對現有草稿的影響與放行條件
+## 實作狀態與放行條件
 
 - 0012 已以有效 Session 驗證入隊，但不保存 Session；採本決策不需要事後綁定原 Session。仍須以新前向 Migration／受控函式在可信入隊交易原子建立綁定來源與授權世代的 grant，保留 0011／0012 不變條件，不修改已發布 Migration。既有工作預設隔離待對帳；即使能找到 stored attempt，也不能證明過去未發生撤權後重授。任何舊工作再核准都須採另行審查的受控流程，不能自行回填目前 owner 或任意 Session。
-- `0013` 草稿目前依可變 owner 查詢，尚無授權世代、處理階段許可、受限取消／排空及可信寫回邊界；寫入後再檢查租約仍不能保證提交早於期限。草稿不得正式套用。
-- `document_index_worker.py` 的 `run_job` 保持停用；下載監督原型沒有在途撤權驗證，Parser 實驗沒有正式可信啟動器與完整清理證據。
-- 須在隔離 PostgreSQL／MinIO 以合成資料測試登出及到期、ACL／Membership／角色／租戶撤權、撤權後重授 ABA、每個階段的取消、在途 GET／Parser、資料庫失聯、租約期限及 commit／rollback／結果不明交錯。須測試真實 Parser 隔離、程序與資源清理、跨工作隔離及各層文件原文日誌保護。
-- 此決策與實作需獨立 Sol High Security Review；通過完整安全驗收前不啟用 Worker、不正式化 0013，不實作 Cleaner DELETE。
+- 授權世代、入隊授權及雙角色索引消費由正式前向 Migration `0013_index_auth_epoch`、`0014_index_auth_grant`、`0015_index_auth_consume` 實作。`0016_index_cancel_lease` 以 job、token、generation 與 binding 隔離新舊租約持有者，並對 `agent_index_broker` 撤銷 `cancel_job` 權限。`0013_index_worker.sql.draft` 為廢棄歷史草稿。
+- `run_job(job_id, deployment=...)` 接受可信部署層提供的單租戶設定，正式 Parser 由 Linux systemd system manager 直接監督。Docker Parser 僅供隔離回歸。既有許可、硬截止、隔離及未知回收契約照常適用。[整合決策](../development/M2-02-COMPOSE-INTEGRATION.md)
+- 隔離測試涵蓋真實 PostgreSQL／MinIO、授權與撤權、租約及結果對帳、Parser 隔離與資源回收。各案例、歷史限制與適用版本見 [驗收證據](../development/TEST_EVIDENCE.md)及[開發進度](../development/PROGRESS.md)。
+- 2026-11-30 完成雙 Sol High 最終覆核與正式 systemd 隔離回歸，涵蓋 `0016`、租約取消接線、Parser 監督與 AGY 修正。目標環境的角色、遷移、隔離與回收仍須驗證。版本發布與 Cleaner `DELETE` 各自適用其驗收與授權契約。[覆核與合併條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)

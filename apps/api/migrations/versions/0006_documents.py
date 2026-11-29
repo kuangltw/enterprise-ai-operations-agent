@@ -61,6 +61,7 @@ def upgrade() -> None:
         sa.CheckConstraint("indexing_status IN ('pending','processing','ready','failed')",
                            name="ck_document_versions_indexing_status"),
     )
+    # 以複合外鍵強制 current_version 必屬同租戶與同文件；NULL 代表尚未發布。
     op.create_foreign_key(
         "fk_documents_current_version", "documents", "document_versions",
         ["tenant_id", "id", "current_version"],

@@ -21,6 +21,7 @@ def upgrade() -> None:
         sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False,
                   server_default=sa.func.now()),
+        # 確保同一租戶的單一文件版本最多對應一筆持久索引工作。
         sa.UniqueConstraint("tenant_id", "document_version_id",
                             name="uq_document_index_jobs_version"),
         sa.ForeignKeyConstraint(

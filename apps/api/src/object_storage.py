@@ -31,6 +31,8 @@ class StoredPdfMismatch(ValueError):
 
 @dataclass(frozen=True)
 class StoredPdf:
+    """PUT 呼叫返回後的物件識別與摘要；是否已發布仍由資料庫交易決定。"""
+
     key: str
     sha256: str
     size: int
@@ -38,6 +40,8 @@ class StoredPdf:
 
 @dataclass(frozen=True)
 class PreparedPdf:
+    """已檢查大小與檔頭的原始位元組；不是完整 PDF 解析或掃描結果。"""
+
     data: bytes
     sha256: str
     size: int
@@ -50,6 +54,7 @@ def reserve_pdf_key(tenant_id: UUID, document_id: UUID, version_id: UUID) -> str
 
 def _validate_key(key: str, tenant_id: UUID, document_id: UUID,
                   version_id: UUID) -> None:
+    # 物件鍵必須與可信租戶、文件及版本完全對應，不能直接採用使用者提供的路徑。
     prefix = f"{tenant_id}/{document_id}/{version_id}/"
     if (not key.startswith(prefix) or len(key) != len(prefix) + 40
             or not key.endswith(".pdf")):

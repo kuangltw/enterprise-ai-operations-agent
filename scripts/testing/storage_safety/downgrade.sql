@@ -1,5 +1,5 @@
--- One statement keeps the guard and drop atomic even under autocommit.
--- Only the disposable proof schema may be removed.
+-- 以單一 DO 區塊在 autocommit 下維持鎖定與檢查的原子性；keys 非空時拒絕降版。
+-- 僅允許移除此一次性證明 Schema。
 DO $$
 BEGIN
     IF current_setting('transaction_isolation') <> 'read committed' THEN

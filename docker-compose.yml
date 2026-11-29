@@ -10,6 +10,7 @@ services:
         condition: service_healthy
     networks: [internal]
 
+  # Agent 與 ERP 各自持久化資料，避免兩個應用共用資料庫登入。
   agent-db:
     image: postgres:16-alpine
     environment:
@@ -58,6 +59,7 @@ services:
       - qdrant_data:/qdrant/storage
     networks: [internal]
 
+  # 物件資料使用持久化 Volume；Bucket 與應用帳號權限須另行設定。
   minio:
     image: public.ecr.aws/y9w4h2u9/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     command: server /data --console-address ":9001"
@@ -68,6 +70,7 @@ services:
       - minio_data:/data
     networks: [internal]
 
+  # 遷移服務一次性執行；API 必須等待遷移成功，並使用獨立受限登入。
   agent-migrate:
     build:
       context: ./apps/api
@@ -80,6 +83,7 @@ services:
     restart: "no"
     networks: [internal]
 
+  # 目前僅定義 API，尚未整合正式索引 Worker／Broker／Supervisor。
   api:
     build:
       context: ./apps/api

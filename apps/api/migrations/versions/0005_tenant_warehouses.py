@@ -24,6 +24,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("warehouse_code", name="uq_tenant_warehouses_code"),
         sa.CheckConstraint("length(trim(warehouse_code)) > 0", name="ck_tenant_warehouse_code_not_blank"),
     )
+    # 以 (tenant_id, warehouse_code) 複合外鍵強制成員僅能取得同租戶的倉庫授權。
     op.create_foreign_key(
         "fk_scope_tenant_warehouse", "membership_warehouse_scopes", "tenant_warehouses",
         ["tenant_id", "warehouse_code"], ["tenant_id", "warehouse_code"],

@@ -1,5 +1,6 @@
 #!/bin/sh
 # M1 開發環境：提交前必須掃描 Git 暫存區，不可略過。
+# 本機啟用前須先執行 `git config core.hooksPath .githooks`，並依賴 scripts/security/check_staged_secrets.py。
 set -eu
 if command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
   python scripts/security/check_staged_secrets.py

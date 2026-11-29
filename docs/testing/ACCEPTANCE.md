@@ -1,6 +1,6 @@
 # Acceptance Tests（驗收測試）與 Release Gate（發布門檻）v0.1
 
-> **下列 RAG、ERP 業務、採購、監控、效能及發布案例仍為規劃項目。** M1 身分驗證與租戶隔離的本機測試結果見第 9 節；M1-01 環境驗證另見[本機驗證紀錄](../development/M1-01-VERIFICATION.md)。
+> RAG 產品、ERP 業務、採購、監控、效能與發布仍依各節驗收。M1 的本機結果見第 9 節，M2-02 的本機隔離驗收見第 10 節。M1-01 環境驗證另見[本機驗證紀錄](../development/M1-01-VERIFICATION.md)。
 
 ## 1. 測試層級
 
@@ -13,7 +13,7 @@
 
 ## 2. SOP Knowledge（知識問答）
 
-M2 已實作文件中繼資料與狀態查詢，以及 PDF 上傳與 PostgreSQL 索引工作持久登錄。工作消費、惡意檔掃描、清理與索引發布仍待完成，下列 RAG-T01–T10 仍未完成驗收。
+M2 已在本機隔離環境驗證 PDF 上傳、工作入隊、授權領用、解析與區塊寫回。RAG-T01 的上傳與入隊已有本機證據，完整 RAG 產品仍依下表驗收。惡意檔掃描、正式物件刪除、向量索引及發布仍待完成。
 
 | ID | 測試情境 | 預期結果 |
 |---|---|---|
@@ -127,3 +127,25 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 本次核對：本機 `HEAD` 與 GitHub `main` 同為 `66aabc9`，開始時工作目錄乾淨。[最新 M1 CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43320328553)的 Python（含 Alembic Migration、測試）、dotnet（含 EF Core Migration 模型檢查）、frontend（含 npm audit）、compose、e2e 五項 Job 均成功；[最新 Gitleaks](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43320328556)成功。本機最後一次隔離完整 E2E 為 4 passed；新增的 SQLite 再次登出測試為 7 passed。既有本機 PostgreSQL 整合測試曾為 39 passed、1 skipped；新增的 PostgreSQL 再次登出斷言尚未於 CI 執行。M1-01 的環境啟動、Alembic／EF Core Migration、健康檢查已有驗證紀錄；新建隔離資料庫的 E2E 也已套用 Alembic。
 
 截至本次調查，沒有可重現的 HTTP 500、Session 撤銷缺陷、跨租戶洩漏或失敗的必要 M1 測試。登出曾有單次 500，根因未確認，**不宣稱已修復**；列為[獨立待追蹤 Known Issue](../development/issues/LOGOUT-500.md)。若符合該紀錄的重新開啟條件，恢復 Blocker。合成密碼及金鑰不提交 Git，也不輸出至公開 Log；隔離測試只清理該次容器與網路。
+
+## 10. M2-02 索引 Worker 與 PDF 解析驗收（2026-11-29）
+
+**2026-11-30 判定為 Linux systemd 本機隔離驗收 PASS，`main` 合併準備 CONDITIONAL PASS。** 功能基準 `b0a54d1`（含 AGY 修正 `574c3e1`），以 WSL Ubuntu x86-64、systemd 255、cgroup v2 與一次性 PostgreSQL／MinIO 執行。驗收涵蓋單租戶可信部署入口，交付至含頁碼、文件版本與儲存世代的區塊寫回。
+
+| 驗收項目 | 結果 |
+|---|---|
+| `run_job()` 與授權生命週期 | 可信設定才可領用，實測上傳、MinIO 下載、隔離解析、區塊寫回，以及 READY 後撤權時零 PDF 傳輸 |
+| 硬截止、程序與資源回收 | 實測啟動失敗、期限不足拒絕放行、放行後撤權、真實硬截止、仍 active 的 Parser 遭 Broker 逾期終止、放行前後 Broker 死亡、查核失聯、跨重啟封鎖與精確 cgroup 回收。Linux 核心期限另以無 manager 的情境驗證 |
+| 執行隔離、交易與測試 | 目標隔離 E2E 2 項先通過，完整隔離 E2E 19 項通過。0016 租約取消 29 項、受影響單元 65 項、Linux 核心防護 3 項及 Git Hook 6 項沿用同產品差異的已驗證結果。另沿用實際單元權限、namespace、唯讀根目錄與資源上限的既有觀察。[驗收證據](../development/TEST_EVIDENCE.md) |
+| 獨立最終覆核 | Architect 與 Security Reviewer 皆以 `gpt-6.1-sol / high` 覆核高風險差異。初審條件已由最終測試差異複驗及正式 systemd 實測滿足。AGY P2 已結案，P3-2b／P3-3 維持技術債。[逐項結果](../development/PROGRESS.md#2026-11-30-m2-02-sol-high-最終覆核與合併準備) |
+
+### `main` 合併條件
+
+- 主人已授權推送最新 `dev/m2-02-wip`、建立指向 `main` 的 PR，並於核對最新 `main`、最終 PR 差異與候選提交的 M1 CI、Key Registry 專項驗證及 Gitleaks 後合併。若高風險差異改變，依 AGENTS.md 複驗受影響部分。
+- 確認已合併後才從最新 `main` 建立 `dev/m2-03`。
+
+### 正式部署待驗
+
+- 在目標 Linux 主機核對專用 Worker 帳號、固定 sudo helper、不可變唯讀 rootfs、實際 namespace 與 cgroup 限制，以及 Worker 至 Compose 服務的私網端點。驗證分權 PostgreSQL 帳號、單租戶唯讀 MinIO 權限和日誌脫敏。
+- 在維護窗口驗證目標資料庫 `0016` 遷移及受限權限，核對單機的持久封鎖目錄與跨重啟行為，演練故障後的權威對帳及解封。當前證據含 Broker 管理查核失聯與獨立核心強殺，未停宿主 PID 1。
+- Cleaner `DELETE`、發布文件版本及產品發布各自依其授權與驗收契約，詳見 [Linux 部署邊界](../development/M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界)。

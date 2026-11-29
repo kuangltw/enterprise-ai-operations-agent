@@ -12,6 +12,7 @@ Permission = Literal[
     "purchase.draft.create", "purchase.approve",
 ]
 
+# 此清單只描述角色層級的操作資格；實際功能是否啟用及資源授權須另外判定。
 _ALLOWED: dict[str, frozenset[str]] = {
     "admin": frozenset({"tenant.read", "member.manage", "knowledge.ask", "document.upload", "inventory.read",
                         "purchase.draft.create", "purchase.approve"}),

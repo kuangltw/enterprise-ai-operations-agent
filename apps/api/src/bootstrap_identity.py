@@ -20,6 +20,7 @@ def create_initial_admin(connection: Connection, email: str, password: str, tena
     validate_new_password(password)
     password_hash = hash_password(password)
 
+    # 初始化資格查核與建立管理員須序列化，避免兩個操作員同時通過空白資料庫檢查。
     connection.execute(text("SELECT pg_advisory_xact_lock(934814)"))
     existing = connection.execute(text("""
         SELECT EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM tenants)

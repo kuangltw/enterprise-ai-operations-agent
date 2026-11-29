@@ -1,4 +1,4 @@
--- Disposable proof schema. Never run against an application database.
+-- 一次性證明 Schema，嚴禁在應用程式資料庫執行。
 CREATE ROLE proof_runtime NOLOGIN;
 CREATE SCHEMA storage_proof;
 SET search_path = storage_proof, pg_catalog;
@@ -53,6 +53,7 @@ CREATE TABLE reconciliation (
         REFERENCES keys (namespace, object_key, tenant, document, version, generation)
 );
 
+-- 禁止刪除或 TRUNCATE 儲存鍵登錄，且僅允許 live 單向轉為 retired。
 CREATE FUNCTION guard_key() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'UPDATE' THEN
@@ -72,8 +73,9 @@ CREATE TRIGGER guard_key_row BEFORE UPDATE OR DELETE ON keys
 CREATE TRIGGER guard_key_truncate BEFORE TRUNCATE ON keys
     FOR EACH STATEMENT EXECUTE FUNCTION guard_key();
 
--- Proof runtime is one trusted synthetic service role. It does not model tenant authentication.
--- Both operations use gate -> operation (if any) -> version -> key/work. No storage I/O.
+-- proof_runtime 為單一受信任的合成服務角色，不模擬租戶身分驗證。
+-- 兩項操作皆遵循固定鎖序（gate -> operation -> version -> key/work），不執行實際儲存 I/O。
+-- 以 740101（shared gate lock）與 740102（operation advisory lock）配合 reconciliation 表實現冪等重播。
 CREATE FUNCTION rotate(
     op uuid, ns text, t uuid, d uuid, v uuid, expected_generation integer
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
@@ -122,6 +124,7 @@ BEGIN
 END
 $$;
 
+-- 須在 version 鎖下同時比對 (generation, object_key, status)，防止過期上傳完成新世代。
 CREATE FUNCTION finish(
     ns text, t uuid, d uuid, v uuid, expected_generation integer, expected_key text
 ) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
