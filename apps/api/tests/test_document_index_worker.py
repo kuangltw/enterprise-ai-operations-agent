@@ -85,8 +85,12 @@ class WorkerBoundaryTests(unittest.TestCase):
                     validate_pdf(lease, data)
 
     def test_entry_fails_closed_without_supervised_runtime(self):
-        with self.assertRaises(UnsafeWorkerConfiguration):
-            run_job(self.lease.job_id)
+        with patch("src.document_index_worker.execute_configured_index_job") as execute:
+            with self.assertRaises(UnsafeWorkerConfiguration):
+                run_job(self.lease.job_id)
+            with self.assertRaises(UnsafeWorkerConfiguration):
+                run_job(self.lease.job_id, deployment={"tenant_id": self.tenant})
+            execute.assert_not_called()
 
     def test_configured_execution_rejects_invalid_identity_before_starting_dependencies(self):
         config = StorageConfig("localhost:9000", "synthetic", "access", "secret")

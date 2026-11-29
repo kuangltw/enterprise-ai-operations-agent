@@ -42,7 +42,9 @@ from src.document_index_launchers import (
     create_docker_parser_launcher,
     create_minio_fetch_launcher,
 )
-from src.document_index_worker import StorageConfig, create_index_engine, execute_configured_index_job
+from src.document_index_worker import (
+    IndexWorkerDeployment, StorageConfig, create_index_engine, execute_configured_index_job, run_job,
+)
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_INDEX_E2E_ISOLATED_TESTS") != "1",
@@ -376,6 +378,13 @@ def _upload_and_accept_pdf(env, pdf_bytes: bytes, *, override_digest: str | None
     return job_id, row["version_id"], key
 
 
+def _systemd_deployment(e2e_env) -> IndexWorkerDeployment:
+    return IndexWorkerDeployment(
+        broker_engine=e2e_env["b_engine"], writer_engine=e2e_env["w_engine"],
+        storage_config=e2e_env["storage_cfg"], tenant_id=e2e_env["tenant_a"],
+    )
+
+
 def test_e2e_upload_fetch_networkless_parse_writer_and_server_log_redaction(e2e_env) -> None:
     """完整 E2E：Upload → MinIO 唯讀 GET → 無網路 Parser 容器 → PostgreSQL 寫回與伺服器端日誌脫敏。"""
     admin = e2e_env["admin"]
@@ -401,12 +410,14 @@ def test_e2e_upload_fetch_networkless_parse_writer_and_server_log_redaction(e2e_
     sa_logger.addHandler(handler)
     sa_logger.setLevel(logging.INFO)
     try:
-        result = execute_configured_index_job(
-            broker_engine=e2e_env["b_engine"], writer_engine=e2e_env["w_engine"],
-            storage_config=e2e_env["storage_cfg"], tenant_id=e2e_env["tenant_a"],
-            job_id=job_id, parser_image=e2e_env["parser_img"],
-            docker_context=e2e_env["docker_ctx"],
-        )
+        if os.environ.get("E2E_SYSTEMD_PARSER") == "1":
+            result = run_job(job_id, deployment=_systemd_deployment(e2e_env))
+        else:
+            result = execute_configured_index_job(
+                broker_engine=e2e_env["b_engine"], writer_engine=e2e_env["w_engine"],
+                storage_config=e2e_env["storage_cfg"], tenant_id=e2e_env["tenant_a"],
+                job_id=job_id, parser_image=e2e_env["parser_img"], docker_context=e2e_env["docker_ctx"],
+            )
         assert isinstance(result, str) and len(result) == 64
     finally:
         sa_logger.removeHandler(handler)
@@ -764,6 +775,150 @@ def test_e2e_fetch_revocation_after_ready_delivers_no_credentials_or_get(e2e_env
         assert db.scalar(text(
             "SELECT count(*) FROM index_worker.stage_permits WHERE job_id = :j AND state = 'active'",
         ), {"j": job}) == 0
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_revocation_after_ready_sends_no_pdf(e2e_env, monkeypatch) -> None:
+    """檢查正式 Parser READY 與資料放行間的撤權、程序回收及資料庫結果。"""
+    from src.index_systemd_parser import _SystemdParser, _manager_state
+
+    job_id, version_id, _ = _upload_and_accept_pdf(e2e_env, _make_pdf(["synthetic parser gate"]))
+    original_ready = _SystemdParser.wait_ready
+    observed = []
+
+    def revoke_after_ready(handle, remaining):
+        original_ready(handle, remaining)
+        observed.append(handle)
+        with e2e_env["admin"].begin() as db:
+            outcome = db.execute(text(
+                "DELETE FROM public.document_user_acl WHERE document_id = "
+                "(SELECT document_id FROM public.document_versions WHERE id = :version) AND user_id = :user"
+            ), {"version": version_id, "user": e2e_env["user_a"]})
+            assert outcome.rowcount == 1
+
+    monkeypatch.setattr(_SystemdParser, "wait_ready", revoke_after_ready)
+    with pytest.raises(WorkerAuthorizationError):
+        run_job(job_id, deployment=_systemd_deployment(e2e_env))
+    (handle,) = observed
+    assert handle.sent == 0 and handle.channel is None and not handle.pending
+    assert handle.process.poll() is not None
+    state = _manager_state(handle.unit, 3)
+    assert state["ActiveState"] == "inactive" and not state["Job"] and not state["ControlGroup"]
+    with e2e_env["admin"].connect() as db:
+        assert tuple(db.execute(text(
+            "SELECT status, error_code FROM public.document_index_jobs WHERE id = :job"
+        ), {"job": job_id}).one()) == ("failed", "authorization_revoked")
+        assert db.scalar(text(
+            "SELECT count(*) FROM public.document_chunks WHERE document_version_id = :version"
+        ), {"version": version_id}) == 0
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_rejects_start_that_cannot_fit_original_deadline(tmp_path, monkeypatch) -> None:
+    """真實 systemd unit 即使已有 READY，啟動剩餘時間不足仍不得放行。"""
+    import time
+    from src import index_systemd_parser
+
+    tmp_path.chmod(0o700)
+    (tmp_path / "worker.lock").touch(mode=0o600)
+    monkeypatch.setattr(index_systemd_parser, "_STATE", tmp_path)
+    with index_systemd_parser.systemd_parser_launcher(uuid4()) as launcher:
+        handle = launcher(_make_pdf(["synthetic late parser"]), time.monotonic() + 5)
+        try:
+            with pytest.raises(TimeoutError, match="runtime exceeds permit"):
+                handle.wait_ready(5)
+            with pytest.raises(RuntimeError, match="activation rejected"):
+                handle.activate()
+            assert handle.sent == 0
+        finally:
+            assert handle.kill_and_reap(5)
+            handle.discard()
+    assert not (tmp_path / "parser.pending").exists()
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_broker_death_blocks_fresh_worker(tmp_path, monkeypatch) -> None:
+    """真實 Broker 程序死亡後，新 Worker 不得略過舊的啟動紀錄。"""
+    import sys
+    from src import index_systemd_parser
+    from src.document_index_worker import UnsafeWorkerConfiguration
+
+    tmp_path.chmod(0o700)
+    (tmp_path / "worker.lock").touch(mode=0o600)
+    script = """
+import signal
+import sys
+import time
+from pathlib import Path
+from uuid import uuid4
+from src import index_systemd_parser as parser
+
+parser._STATE = Path(sys.argv[1])
+with parser.systemd_parser_launcher(uuid4()) as launch:
+    handle = launch(b'%PDF-unreleased', time.monotonic() + 28)
+    handle.wait_ready(5)
+    print(handle.instance, flush=True)
+    signal.pause()
+"""
+    process = subprocess.Popen([sys.executable, "-c", script, str(tmp_path)],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    instance = None
+    try:
+        assert select.select([process.stdout], [], [], 8)[0]
+        instance = process.stdout.readline(33).decode("ascii").strip()
+        assert len(instance) == 32 and UUID(hex=instance).hex == instance
+        process.kill()
+        process.wait(timeout=5)
+        assert (tmp_path / "parser.pending").is_file()
+        monkeypatch.setattr(index_systemd_parser, "_STATE", tmp_path)
+        with pytest.raises(UnsafeWorkerConfiguration, match="previous parser cleanup unconfirmed"):
+            with index_systemd_parser.systemd_parser_launcher(uuid4()):
+                pytest.fail("fresh worker must not claim")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+        process.stdout.close()
+        if instance and len(instance) == 32:
+            subprocess.run(["/usr/bin/sudo", "-n", "--", index_systemd_parser._LAUNCHER, "stop", instance],
+                           capture_output=True, timeout=5, check=True)
+            subprocess.run(["/usr/bin/sudo", "-n", "--", index_systemd_parser._LAUNCHER, "check-empty", instance],
+                           capture_output=True, timeout=5, check=True)
+
+
+@pytest.mark.skipif(os.environ.get("E2E_SYSTEMD_PARSER") != "1", reason="requires systemd Parser deployment")
+def test_e2e_systemd_parser_observation_lost_preserves_unknown(tmp_path, monkeypatch) -> None:
+    """真實 Parser 已啟動，但 Broker 失去管理查核時必須保持零 PDF 及領用封鎖。"""
+    from src import index_systemd_parser
+    from src.document_index_worker import UnsafeWorkerConfiguration
+
+    tmp_path.chmod(0o700)
+    (tmp_path / "worker.lock").touch(mode=0o600)
+    monkeypatch.setattr(index_systemd_parser, "_STATE", tmp_path)
+
+    def unavailable(*args):
+        raise OSError("isolated manager observation unavailable")
+
+    with index_systemd_parser.systemd_parser_launcher(uuid4()) as launch:
+        handle = launch(_make_pdf(["synthetic unconfirmed parser"]), time.monotonic() + 28)
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(index_systemd_parser, "_manager_state", unavailable)
+                with pytest.raises(OSError, match="isolated manager observation unavailable"):
+                    handle.wait_ready(5)
+                assert not handle.kill_and_reap(2)
+            assert handle.sent == 0 and handle.channel is None and handle.pending
+            with pytest.raises(RuntimeError, match="activation rejected"):
+                handle.activate()
+        finally:
+            for action in ("stop", "check-empty"):
+                subprocess.run(["/usr/bin/sudo", "-n", "--", index_systemd_parser._LAUNCHER,
+                                action, handle.instance], capture_output=True, timeout=5, check=True)
+            handle.process.wait(timeout=5)
+            handle.discard()
+    with pytest.raises(UnsafeWorkerConfiguration, match="previous parser cleanup unconfirmed"):
+        with index_systemd_parser.systemd_parser_launcher(uuid4()):
+            pytest.fail("worker must not claim without the original start evidence")
 
 
 def test_e2e_in_flight_revocation_and_watchdog_timeout_kill_real_container(e2e_env) -> None:

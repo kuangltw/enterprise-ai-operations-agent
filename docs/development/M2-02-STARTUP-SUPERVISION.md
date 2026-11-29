@@ -2,6 +2,8 @@
 
 > **狀態：設計提案，尚未實作、尚未驗收、不得放行。** 本文件整理啟動前置設計與驗收條件，不授權啟動 Worker、MinIO 下載或 PDF Parser，也不代表目前的 Broker 已具備持久監督能力。
 
+2026-11-29 正式路徑選擇由 Linux systemd 直接管理實際 Parser。下方的 Docker 與通用 Supervisor 提案保留作為歷史資料。現行方案及適用證據見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
+
 ## 範圍與目前 P1
 
 目前 `run_with_stage_watchdog` 先執行 `handle = launcher(hard_deadline)`，之後才進入 `try` 與監督迴圈（[document_index_broker.py](../../apps/api/src/document_index_broker.py#L593)）。目前 MinIO launcher 建立 handle 時就呼叫 `Process.start()`（[document_index_launchers.py](../../apps/api/src/document_index_launchers.py#L139)）；其子程序可能立即對儲存服務發出 GET。Parser handle 在建構時同步呼叫 Docker CLI 的 `Popen`，並啟動 stdin 執行緒寫入 PDF（[document_index_launchers.py](../../apps/api/src/document_index_launchers.py#L421)）。

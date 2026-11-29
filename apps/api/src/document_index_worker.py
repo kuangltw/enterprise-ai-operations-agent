@@ -1,7 +1,7 @@
-"""索引工作來源驗證；工作執行入口待隔離執行環境完成後才可啟用。
+"""索引工作來源驗證及 Linux systemd 受控執行入口。
 
 Lease 必須由受限資料庫登入的 claim 交易取得並確認提交；本模組的
-執行入口尚未開啟。資料庫須使用此模組建立的專用 engine，並在
+執行入口須由可信部署層提供設定。資料庫須使用此模組建立的專用 engine，並在
 伺服器端停用 SQL bind／錯誤 DETAIL 中的文件文字記錄。部署應檢查
 `log_parameter_max_length=0`、`log_parameter_max_length_on_error=0`、
 `log_error_verbosity=terse`，並檢查 SQL statement、代理及其他擴充套件
@@ -16,7 +16,11 @@ import json
 import logging
 import multiprocessing
 import re
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
 
 MAX_PDF_BYTES = 10 * 1024 * 1024
 
@@ -254,32 +258,53 @@ def validate_pdf(lease: Lease, data: bytes) -> bytes:
     return data
 
 
-def run_job(job_id: UUID) -> None:
-    """目前禁止執行：未整合可證明隔離的解析及受總時間限制的下載。"""
-    raise UnsafeWorkerConfiguration("index worker sandbox and supervised download unavailable")
+@dataclass(frozen=True)
+class IndexWorkerDeployment:
+    """可信部署層提供的單租戶工作設定，佇列只提供工作 ID。"""
+
+    broker_engine: "Engine" = field(repr=False)
+    writer_engine: "Engine" = field(repr=False)
+    storage_config: StorageConfig = field(repr=False)
+    tenant_id: UUID
+
+
+def run_job(job_id: UUID, *, deployment: IndexWorkerDeployment | None = None) -> str | None:
+    """以部署層的 Linux systemd 組態處理工作，成功時回傳完成雜湊。"""
+    if not isinstance(deployment, IndexWorkerDeployment):
+        raise UnsafeWorkerConfiguration("trusted index worker deployment required")
+    return execute_configured_index_job(
+        broker_engine=deployment.broker_engine, writer_engine=deployment.writer_engine,
+        storage_config=deployment.storage_config, tenant_id=deployment.tenant_id, job_id=job_id,
+    )
 
 
 def execute_configured_index_job(
     *, broker_engine, writer_engine, storage_config: StorageConfig, tenant_id: UUID,
-    job_id: UUID, parser_image: str, docker_context: str | None = None,
+    job_id: UUID, parser_image: str | None = None, docker_context: str | None = None,
 ) -> str | None:
-    """組裝受控 Broker 的依賴；目前僅供隔離驗證，不能視為正式啟用授權。
+    """組裝受控 Broker。Linux 正式路徑在領用前查核 systemd 的持久回收封鎖。
 
-    呼叫端必須提供隔離測試環境及受限租戶身分；此函式不驗證部署環境是否隔離。
-    Parser 啟動監督尚未完成，因此正式排程入口仍須維持停用。
+    隔離回歸可明確指定既有 Docker 映像。部署層使用固定 systemd 路徑的 run_job。
     """
     if not isinstance(tenant_id, UUID) or not isinstance(job_id, UUID):
         raise ValueError("valid tenant and job UUIDs required")
     if not isinstance(storage_config, StorageConfig):
         raise ValueError("valid storage configuration required")
+    from contextlib import nullcontext
     from sqlalchemy.orm import Session
     from src.document_index_broker import (
         SqlBrokerDatabase, SqlWriterDatabase, _BrokerSessionOwner, execute_supervised_index_job,
     )
     from src.document_index_launchers import create_docker_parser_launcher, create_minio_fetch_launcher
+    from src.index_systemd_parser import systemd_parser_launcher
 
     fetch_launcher = create_minio_fetch_launcher(storage_config, tenant_id)
-    parse_launcher = create_docker_parser_launcher(parser_image, docker_context=docker_context)
+    if parser_image is None:
+        if docker_context is not None:
+            raise ValueError("Docker context requires an isolated parser image")
+        parser = systemd_parser_launcher(job_id)
+    else:
+        parser = nullcontext(create_docker_parser_launcher(parser_image, docker_context=docker_context))
 
     def reconcile_factory():
         """建立獨立寫回 Session 供結果對帳，避免沿用結果不明的連線。"""
@@ -290,24 +315,25 @@ def execute_configured_index_job(
             session.close()
             raise
 
-    broker_session = Session(broker_engine)
-    owner = _BrokerSessionOwner(broker_session)
-    try:
-        with Session(writer_engine) as writer_session:
-            def broker_factory():
-                broker_db = SqlBrokerDatabase(broker_session)
-                broker_db._session_owner = owner
-                return broker_db
+    with parser as parse_launcher:
+        broker_session = Session(broker_engine)
+        owner = _BrokerSessionOwner(broker_session)
+        try:
+            with Session(writer_engine) as writer_session:
+                def broker_factory():
+                    broker_db = SqlBrokerDatabase(broker_session)
+                    broker_db._session_owner = owner
+                    return broker_db
 
-            return execute_supervised_index_job(
-                broker_db_factory=broker_factory,
-                writer_db_factory=lambda: SqlWriterDatabase(writer_session),
-                reconcile_db_factory=reconcile_factory,
-                expected_tenant_id=tenant_id,
-                job_id=job_id,
-                fetch_launcher=fetch_launcher,
-                parse_launcher=parse_launcher,
-            )
-    finally:
-        # 續租可能仍佔用 Session；不可在硬截止路徑等待或並行 close。
-        owner.request_close()
+                return execute_supervised_index_job(
+                    broker_db_factory=broker_factory,
+                    writer_db_factory=lambda: SqlWriterDatabase(writer_session),
+                    reconcile_db_factory=reconcile_factory,
+                    expected_tenant_id=tenant_id,
+                    job_id=job_id,
+                    fetch_launcher=fetch_launcher,
+                    parse_launcher=parse_launcher,
+                )
+        finally:
+            # 續租可能仍佔用 Session；不可在硬截止路徑等待或並行 close。
+            owner.request_close()

@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-29 M2-02 Linux systemd 正式入口隔離驗收
+
+- 範圍為 Parser 監督可行性決策、固定 systemd 啟動器、原絕對截止、跨 Worker 重啟的回收封鎖及可信 `run_job` 入口。主人核准 Linux systemd 部署範圍，原安全契約照常適用。正式整合沿用 Broker 的重驗與 Writer 對帳，無新增 Migration、API 或通用 Supervisor。
+- 初評與差異複評命中安全架構、授權、並行與復原強制升級。涉及至少三個模組（+2），部署及失聯語意需複核（+2），合計 4 分。主代理執行實作與驗收，Architect／Security Reviewer 前置與最終程式差異複驗均完成，最終均 PASS。兩角色核對執行紀錄均為 `gpt-6.1-sol / high`。
+- 完整隔離 E2E **12 passed**，另有 Linux 核心防護 **3 passed**、Windows 相關回歸 **56 passed、1 skipped**，並核對真實 systemd 單元的隔離與資源限制。首次整合發現 systemd 255 不接受 transient `JobTimeoutSec`，及 Parser 匯入時呼叫 `socket` 被外層直接終止。分別移除不適用的設定、改為封鎖並回傳 EPERM，另外從核心停用 Parser 傾印。最終結果、故障驗收範圍及未驗證事項見 [驗收證據](TEST_EVIDENCE.md)。
+- 選定的 Linux systemd 路徑完成本機隔離驗收。隔離測試沒停止宿主 PID 1，正式部署、發布及 Cleaner DELETE 各自依契約處理。
+
 - 正式 MinIO 啟動授權已接入現有 Broker。Linux 固定子程序以空環境及單次私有 socket 啟動，READY 後以原租約與 permit 的受控 DB 交易重驗；憑證只傳一次，未確認不重送，父子共同採同一原硬截止。初評及差異複評命中安全架構、租戶授權、並行與復原強制升級，跨 Broker、Launcher、子程序與測試 +2，未改 Migration 或外部 API。規範與正負測試證據見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
 
 - 2026-11-28 接續 GitHub `700d641` 並讀取新版規範。隔離 E2E 選擇工具 `6e26359` 驗證通過，包含指定、零匹配與預設完整模式；精確差異已執行正常 Hook 與 Gitleaks。詳見 [驗收證據索引](TEST_EVIDENCE.md)。範圍僅測試 CLI，未改安全架構、交易、相依服務或公開 API，初評及差異重評 0 分。

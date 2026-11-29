@@ -92,7 +92,7 @@ Demo ERP 使用 **C# + ASP.NET Core Web API**，以 REST／OpenAPI（開放 API 
 
 ## 7. 部署與品質策略
 
-開發環境預定以 Docker Compose 啟動 React、FastAPI、Worker、ASP.NET Core Demo ERP、PostgreSQL、Redis、Qdrant、MinIO 與可選的 Observability Collector（監控收集器）。
+開發環境以 Docker Compose 啟動 React、FastAPI、ASP.NET Core Demo ERP、PostgreSQL、Redis、Qdrant、MinIO 與可選的 Observability Collector（監控收集器）。M2-02 的單租戶索引 Worker 與 Parser 共用 Linux 主機及時鐘域。Parser 由 systemd system manager 管理，Worker 僅透過本機或私網連往所需的 Compose 服務。[M2-02 整合決策](../development/M2-02-COMPOSE-INTEGRATION.md)
 
 只對外公開必要 API；內部 ERP 與資料庫使用隔離網路與最小權限憑證。測試依 [驗收規格](../testing/ACCEPTANCE.md) 執行。**目前所有 SLO（服務水準目標）只是預設目標，尚未實測。**
 

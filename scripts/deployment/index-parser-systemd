@@ -1,0 +1,68 @@
+#!/bin/sh
+# 由具名 Worker 帳號以受限 sudo 呼叫。安裝路徑與本檔必須由 root 擁有。
+set -eu
+
+[ "$#" -ge 2 ] || exit 2
+command=$1
+instance=$2
+case "$instance" in *[!0-9a-f]*) exit 2;; esac
+[ "${#instance}" -eq 32 ] || exit 2
+unit="eaia-index-parser-$instance.service"
+export PATH=/usr/bin:/bin LC_ALL=C
+
+case "$command" in
+    check-empty)
+        [ "$#" -eq 2 ] || exit 2
+        # PID 1 的檔案系統視角才是 system manager 的權威 cgroup 根目錄。
+        anchor=/proc/1/root/sys/fs/cgroup
+        [ "$(stat -f -c %T "$anchor")" = cgroup2fs ] || exit 2
+        [ -r "$anchor/system.slice/cgroup.events" ] || exit 2
+        group="$anchor/system.slice/$unit"
+        [ -e "$group" ] || exit 0
+        exec grep -Fxq 'populated 0' "$group/cgroup.events"
+        ;;
+    stop)
+        [ "$#" -eq 2 ] || exit 2
+        /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/systemctl --system stop "$unit"
+        state=$(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/systemctl --system show -p ActiveState --value "$unit")
+        if [ "$state" = failed ]; then
+            exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/systemctl --system reset-failed "$unit"
+        fi
+        [ "$state" = inactive ]
+        exit
+        ;;
+    start)
+        [ "$#" -eq 5 ] || exit 2
+        deadline=$3
+        boot=$4
+        clock_inode=$5
+        case "$deadline" in ''|*[!0-9]*) exit 2;; esac
+        case "$boot" in *[!0-9a-f-]*) exit 2;; esac
+        case "$clock_inode" in ''|*[!0-9]*) exit 2;; esac
+        [ "${#deadline}" -le 19 ] && [ "${#boot}" -eq 36 ] && [ "${#clock_inode}" -le 19 ] || exit 2
+        ;;
+    *) exit 2;;
+esac
+
+# --pipe 只傳入私有 stdio，不從 Worker 繼承環境或其他檔案描述元。
+exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/systemd-run \
+    --system --wait --pipe --quiet --unit="$unit" --service-type=exec \
+    --property=RootDirectory=/usr/local/lib/eaia-index-parser/rootfs \
+    --property=WorkingDirectory=/opt --property=DynamicUser=yes \
+    --property=PrivateNetwork=yes --property=PrivateIPC=yes --property=PrivateDevices=yes \
+    --property=ProtectSystem=strict --property=ProtectHome=yes --property=ProtectProc=invisible \
+    --property=MountAPIVFS=yes --property=PrivateMounts=yes \
+    --property=ProtectKernelTunables=yes --property=ProtectKernelModules=yes \
+    --property=ProtectControlGroups=yes --property=ProtectKernelLogs=yes \
+    --property=NoNewPrivileges=yes --property=CapabilityBoundingSet= \
+    --property=RestrictNamespaces=yes --property=RestrictSUIDSGID=yes \
+    --property=SystemCallArchitectures=native --property=MemoryDenyWriteExecute=yes \
+    --property='SystemCallFilter=~@mount @reboot @swap @raw-io @debug socket socketpair' \
+    --property=SystemCallErrorNumber=EPERM \
+    --property=TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=16M \
+    --property=MemoryMax=256M --property=MemorySwapMax=0 --property=CPUQuota=100% \
+    --property=TasksMax=32 --property=LimitCORE=0 --property=UMask=0077 \
+    --property=Restart=no --property=TimeoutStartSec=5s \
+    --property=RuntimeMaxSec=20s --property=RuntimeRandomizedExtraSec=0 \
+    --property=KillMode=control-group --property=KillSignal=SIGKILL --property=TimeoutStopSec=2s \
+    /usr/local/bin/python -IB /opt/pdf_parser_sandbox.py --systemd "$deadline" "$boot" "$clock_inode"

@@ -2,8 +2,7 @@
 
 本模組提供受控的雙資料庫角色適配器（SqlBrokerDatabase / SqlWriterDatabase）、
 單調時鐘 Watchdog 階段許可重驗與硬截止終止，以及無原文完成對帳。
-注意：在正式無網路 Parser 容器沙箱與端到端驗收完成前，
-document_index_worker.run_job() 必須持續維持停用（UnsafeWorkerConfiguration）。
+正式入口須提供可信的單租戶 IndexWorkerDeployment，並由 systemd 監督 Parser。
 """
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError

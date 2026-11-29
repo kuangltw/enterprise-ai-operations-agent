@@ -124,6 +124,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="一次性隔離索引 E2E 測試")
     parser.add_argument("-k", dest="expression", metavar="EXPR",
                         help="pytest 案例名稱選擇式；指定時僅屬局部驗證")
+    parser.add_argument("--systemd-parser", action="store_true",
+                        help="驗證 Linux systemd Parser 路徑，須先安裝隔離測試用執行根目錄")
     args = parser.parse_args(argv)
     if args.expression is not None and (
         not args.expression.strip() or args.expression.lstrip().startswith("-")
@@ -253,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
                 "E2E_MINIO_ROOT_USER": minio_root,
                 "E2E_MINIO_ROOT_PASSWORD": minio_pw,
                 "E2E_PARSER_IMAGE_ID": parser_image_id,
+                "E2E_SYSTEMD_PARSER": "1" if args.systemd_parser else "0",
             })
 
             # 5. 執行正式 alembic upgrade head（升至 0015_index_auth_consume）並測試重複升級冪等

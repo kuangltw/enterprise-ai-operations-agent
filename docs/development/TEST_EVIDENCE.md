@@ -1,5 +1,12 @@
 # 驗收證據索引
 
+## 2026-11-29 正式 systemd Parser 與 Worker 入口
+
+- WSL Ubuntu x86-64、systemd `255.4-1ubuntu8.18`、cgroup v2、Docker `29.9.3`。`python3 -B scripts/testing/run_index_e2e_isolated.py --systemd-parser` **12 passed**，實測空白 PostgreSQL 升級至 `0016` 與重跑冪等、合成 MinIO 及 `run_job()` 寫回含頁碼的 Chunk。測試另涵蓋 READY 後撤權零 PDF、啟動後剩餘期不足拒絕、Broker 真實 SIGKILL 後新 Worker 封鎖、管理觀察遺失後保留 unknown 及精確程序群回收。原 Docker 專用案例留作回歸。
+- Linux guard 單元 **3 passed**，涵蓋核心 `SIGKILL` 期限、已逾期拒絕，及 fork、exec、timer 變更與傾印設定的拒絕。Windows Broker／Launcher／Worker 單元 **56 passed、1 skipped**，含無部署組態與錯誤型別在領用前拒絕。
+- 實際單元在 READY、未放行 PDF 時，獨立從 `/proc` 與 cgroup 觀察到一個非特權 task、無 capabilities、`NoNewPrivs`、seccomp、獨立 net／mount／IPC namespace、唯讀根目錄、僅三個 stdio fd、無 Docker／systemd 管理 socket 或 Worker 狀態目錄。`memory.max` 為 256 MiB，`memory.swap.max` 為 0，`pids.max` 為 32，`cpu.max` 為單核等效上限。固定 helper 及執行根目錄的父路徑由 root 擁有且群組／其他人無寫入權。
+- Manager 故障測試切斷 Broker 的查核，核心期限另在無 manager 的單元測試中驗證。沒有停止宿主 PID 1，也未動用目標正式環境或其服務帳號。
+
 ## 2026-11-28 Worker 組態與 MinIO 父程序防護
 
 - MinIO 閘門已提交 `0dd4120`，正式 Worker 未啟用。Linux 子程序防護測試 10 項通過，含真實父程序死亡；Windows 10 項測試中 9 項通過、Linux 專用 1 項略過。Broker 單元 11 項通過。架構與安全獨立審查限定此增量可提交；Python 啟動及設定訊號前建立執行緒退出仍未受此增量保證。
