@@ -22,4 +22,4 @@ PostgreSQL 保存文件權限、版本、來源 Chunk（區塊）與索引狀態
 
 需要設計索引一致性、重建、版本發布機制。檢索前套用 Tenant／ACL Filter（篩選），回答前再次依 PostgreSQL 驗證權限。
 
-M2 已新增 `document_index_jobs` 持久工作登錄表：原始檔經 MinIO 讀回核對後，`storage_status = stored` 與每版本唯一的 `pending` 工作在同一 PostgreSQL 交易提交。這避免儲存完成卻遺漏索引工作登錄；Redis／Celery 發送、Worker 消費、重試上限、Qdrant 寫入與 `ready` 後發布仍未實作，因此本 ADR 仍為 Proposed（提案），不得將工作登錄視為索引已完成。
+M2 已新增 `document_index_jobs` 持久工作登錄表：原始檔經 MinIO 讀回核對後，`storage_status = stored` 與每版本唯一的 `pending` 工作在同一 PostgreSQL 交易提交。M2-02 已實作受控 Worker 領用、隔離解析與 Chunk 寫回；其工作完成不代表向量完成。M2-03 的 Qdrant 寫入、向量復原與安全發布仍待實作和驗收，設計進度見 [工作計畫](../development/M2-03-PLAN.md)。本 ADR 維持 Proposed（提案），不得將工作登錄或 Chunk 完成視為可查詢索引已完成。

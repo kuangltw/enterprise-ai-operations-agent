@@ -1,5 +1,13 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-11-30 M2-03 啟動與前置設計
+
+- 工作樹原先乾淨；本機 `main`、既有 `dev/m2-03` 及實際查詢的遠端 `main` 均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，已切換至 `dev/m2-03`。Gitleaks 8.30.1 可執行且本機 Hook 指向 `.githooks`。官方五小時視窗開始時剩餘 98%。
+- 已建立 [驗收清單及風險初評](M2-03-PLAN.md)，並安排 Architect 與 Security Reviewer 進行獨立前置設計。既有工作 `completed` 僅代表 Chunk 寫回；不得由 Qdrant 成功推論版本可發布。安全掃描與發布仍依原契約處理。
+- WSL 在沙箱回報存取遭拒，文件改以 UTF-8 PowerShell 讀取；Docker 在沙箱內無法連線，授權後唯讀 `docker info` 顯示服務版本 29.9.3。M2-03 整體實作尚未完成。
+- Sol High 前置審查與執行紀錄見工作計畫；目前僅放行純模型規格、向量及 manifest，資料庫／外部 I/O 的具體契約尚待補齊。新增無 I/O 的 Provider 介面、fake、模型規格雜湊與清單驗證；暫存目錄安裝 pytest 後，在 `apps/api` 執行 `python -m pytest tests/test_embedding_provider.py tests/test_vector_manifest.py -q -p no:cacheprovider`：**22 passed、17 subtests passed**。獨立覆核指出來源集合、維度、來源追溯及極小數正規化缺陷，修正後 Architect 與 Security Reviewer 的相關差異複驗均 **PASS**。未執行整合或 E2E。
+- WSL 以授權方式可啟動且 systemd 為 running；WSL 已有 Ollama，但未列出 BGE-M3。共用 Ollama HTTP 尚未證明符合原在途終止與可確認回收契約。Qdrant `prw` 可刪同租戶索引是記錄中的權限風險；受限 gateway 屬非阻塞強化，仍須實測 collection 隔離。
+
 ## 2026-11-30 M2-02 Sol High 最終覆核與合併準備
 
 - 起點 `dev/m2-02-wip` 為 `b0a54d1`，工作樹乾淨，與 GitHub 同名分支一致。GitHub `main` 為 `1a2175f`，是候選祖先，候選原先領先 95 筆，無待推送提交。GitHub 未有該來源至 `main` 的開放 PR，該遠端提交回報 0 項 Check Run。正式產品程式基準含 `01c4c79` 與 AGY 修正 `574c3e1`。

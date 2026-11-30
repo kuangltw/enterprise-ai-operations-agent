@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-11-30）：M1 已有條件驗收，M2-01 文件上傳與安全恢復核心已實作，M2-02 已完成 Sol High 最終覆核與 Linux systemd 本機隔離驗收。** M2-03 以 M2-02 合併至 `main` 為開發前提。歷史登出 500 保留為[已知問題](docs/development/issues/LOGOUT-500.md)。
+> **目前階段（2026-11-30）：M1 已有條件驗收，M2-01 文件上傳與安全恢復核心已實作，M2-02 已完成 Sol High 最終覆核及 Linux systemd 本機隔離驗收，並合併至 `main`。** M2-03 已啟動，向量索引尚未完成。歷史登出 500 保留為[已知問題](docs/development/issues/LOGOUT-500.md)。
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -21,8 +21,8 @@
 |---|---|---|
 | **M1：基礎平台** | React／FastAPI／Demo ERP 基礎、登入、JWT、Tenant、ACL 與 CI 已有實作；**有條件驗收** | 歷史登出 500 追蹤與正式環境驗證 |
 | **M2-01：文件上傳** | PDF 上傳至 MinIO、文件版本、ACL、Idempotency（冪等性）、Storage Key Registry（儲存鍵登錄）、持久化 Upload Attempt（上傳嘗試）、同版本安全換鍵與索引工作登錄已實作 | 正式部署角色／憑證切換及故障還原驗證；Cleaner DELETE 尚未放行 |
-| **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 依驗收門檻核對候選 PR，另須驗證目標部署環境 |
-| **M2-03：Embedding 與向量索引** | M2-02 合併至 `main` 後啟動 | 產生向量、寫入 Qdrant、索引狀態與重試 |
+| **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成，PR #2 已合併**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 驗證目標部署環境 |
+| **M2-03：Embedding 與向量索引** | 已啟動；驗收與設計見 [工作計畫](docs/development/M2-03-PLAN.md) | 真實模型、Qdrant、索引狀態、重試及完整驗收 |
 | **M2-04：SOP 檢索與問答** | **尚未完成** | 受 ACL 限制的檢索、LLM 回答、文件版本與頁碼引用、評估測試 |
 | **M3～M6：ERP Agent、採購核准、監控與公開 Demo** | **依里程碑持續開發** | 端到端業務整合、治理及產品驗收 |
 
