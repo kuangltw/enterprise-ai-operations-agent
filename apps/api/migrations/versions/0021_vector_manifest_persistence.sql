@@ -733,8 +733,12 @@ BEGIN
     SELECT count(*)::integer INTO mismatch_cnt
       FROM unnest(p_chunk_indices, p_page_starts, p_page_ends, p_content_hashes, p_point_ids, p_vectors_f32)
         AS u(chunk_index, page_start, page_end, content_hash, point_id, vector_f32)
-      FULL OUTER JOIN vector_index.manifest_chunks mc
-        ON mc.tenant_id = sc.tenant_id AND mc.build_id = curr_build.id AND mc.chunk_index = u.chunk_index
+      FULL OUTER JOIN (
+        SELECT mc0.chunk_index, mc0.page_start, mc0.page_end, mc0.content_hash, mc0.point_id, mc0.vector_f32
+          FROM vector_index.manifest_chunks mc0
+         WHERE mc0.tenant_id = sc.tenant_id AND mc0.build_id = curr_build.id
+      ) mc
+        ON mc.chunk_index = u.chunk_index
       WHERE mc.chunk_index IS NULL OR u.chunk_index IS NULL
          OR (mc.page_start, mc.page_end, mc.content_hash, mc.point_id, mc.vector_f32)
             IS DISTINCT FROM (u.page_start, u.page_end, u.content_hash, u.point_id, u.vector_f32);

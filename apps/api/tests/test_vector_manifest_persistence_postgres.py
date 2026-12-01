@@ -20,9 +20,10 @@ from test_vector_worker_claim_postgres import _accept_job, _expect_sqlstate, _re
 
 from src.document_index_worker import UnsafeWorkerConfiguration
 from src.embedding_provider import ModelSpec
-from src.index_systemd_embedding import SystemdEmbeddingDeployment
-from src.qdrant_vector_store import QdrantCollectionConfig, QdrantVectorStore
+from src.index_systemd_embedding import EmbeddingCleanupUnconfirmed, SystemdEmbeddingDeployment
+from src.qdrant_vector_store import QdrantCollectionConfig, QdrantVectorStore, QdrantWriteUnknownError
 from src.vector_index_worker import VectorIndexWorker
+from src.vector_manifest import Chunk, build_manifest
 
 
 _MODEL_DIR = Path("/tmp/eaia-models/bge-m3-5617a9f6")
@@ -552,6 +553,378 @@ def test_0021_security_closure_model_registry_claim_and_expired_permit_recovery(
         assert claimed_none is None
     with admin.connect() as db:
         assert db.scalar(text("SELECT status FROM vector_index.jobs WHERE id=:j"), {"j": job_rev}) == "revoked"
+
+    worker_engine.dispose()
+    admin.dispose()
+
+
+def test_manifest_replay_with_cross_tenant_and_other_build_chunks(completed_source) -> None:
+    """重現並驗證 0021 record_manifest_with_chunks 在多租戶／多 Build 下之合法重播與衝突拒斥。"""
+    from test_index_auth_consume_postgres import _create_accepted_job, _create_service_login
+
+    db_url = os.environ["DATABASE_URL"]
+    admin = create_engine(db_url)
+    spec = _bge_m3_spec()
+    rt_role = f"rt_rep_{secrets.token_hex(4)}"
+    rt_b_role = f"rt_repb_{secrets.token_hex(4)}"
+    vw_a = f"vw_repa_{secrets.token_hex(4)}"
+    vw_b = f"vw_repb_{secrets.token_hex(4)}"
+    p_b = {key: uuid4() for key in ("tenant", "user", "session", "request")}
+    p_b["email"] = f"{p_b['user']}@example.invalid"
+    sess_a2 = uuid4()
+
+    with admin.begin() as db:
+        _insert_chunks(db, completed_source, 2)
+        db.execute(text("INSERT INTO tenants(id, name) VALUES (:tenant, 'Tenant B')"), p_b)
+        db.execute(text("INSERT INTO users(id, email, password_hash) VALUES (:user, :email, 'synthetic')"), p_b)
+        db.execute(text("INSERT INTO memberships(tenant_id, user_id, role) VALUES (:tenant, :user, 'staff')"), p_b)
+        db.execute(
+            text(
+                "INSERT INTO sessions(id, user_id, expires_at) "
+                "VALUES (:session, :user, clock_timestamp() + interval '1 hour')"
+            ),
+            p_b,
+        )
+        db.execute(
+            text(
+                "INSERT INTO sessions(id, user_id, expires_at) "
+                "VALUES (:sa, :ua, clock_timestamp() + interval '1 hour')"
+            ),
+            {"sa": sess_a2, "ua": completed_source["actor_id"]},
+        )
+        db.execute(text(f"CREATE ROLE {rt_b_role} LOGIN PASSWORD 'probe-password' IN ROLE agent_runtime"))
+        _, _, binding_b = _create_service_login(db, p_b["tenant"], "index_broker")
+
+    rt_b_eng = create_engine(admin.url.set(username=rt_b_role, password="probe-password"))
+    job_b_parse = _create_accepted_job(admin, rt_b_eng, p_b)
+    rt_b_eng.dispose()
+
+    with admin.begin() as db:
+        db.execute(
+            text(
+                "UPDATE public.document_index_jobs SET status='completed', "
+                "lease_token=:token, lease_generation=:generation, lease_binding_id=:binding, "
+                "lease_expires_at=clock_timestamp()+interval '1 hour', completion_hash=:digest "
+                "WHERE id=:job"
+            ),
+            {
+                "token": uuid4(),
+                "generation": uuid4(),
+                "binding": binding_b,
+                "digest": "b" * 64,
+                "job": job_b_parse["job_id"],
+            },
+        )
+        src_b = dict(
+            db.execute(
+                text("SELECT * FROM index_auth_grant.accepted WHERE job_id=:job"),
+                {"job": job_b_parse["job_id"]},
+            ).mappings().one()
+        )
+        _insert_chunks(db, src_b, 1)
+
+        db.execute(text(f"CREATE ROLE {rt_role} LOGIN PASSWORD 'probe-password'"))
+        db.execute(text(f"GRANT agent_runtime TO {rt_role}"))
+        _register_worker(db, vw_a, completed_source["tenant_id"])
+        _register_worker(db, vw_b, p_b["tenant"])
+
+        _, job_a1, _, _ = _accept_job(db, rt_role, completed_source, kind="initial", model_hash=spec.spec_hash)
+        _, job_a2, _, _ = _accept_job(
+            db, rt_role, completed_source, kind="rebuild", model_hash=spec.spec_hash, session=sess_a2
+        )
+        _, job_b1, _, _ = _accept_job(db, rt_role, src_b, kind="initial", model_hash=spec.spec_hash)
+
+    eng_a = create_engine(admin.url.set(username=vw_a, password="probe-password"), hide_parameters=True)
+    eng_b = create_engine(admin.url.set(username=vw_b, password="probe-password"), hide_parameters=True)
+
+    def _freeze_job(eng, job_id, source, chunk_count: int):
+        with eng.begin() as db:
+            c = db.execute(
+                text("SELECT * FROM vector_index.claim(:j, :n, 120, :mh)"),
+                {"j": job_id, "n": uuid4(), "mh": spec.spec_hash},
+            ).one()
+            p = db.execute(
+                text("SELECT * FROM vector_index.issue_stage_permit(:j, :tok, :bld, :gen, 'embed', 0, :be, 30)"),
+                {
+                    "j": c.job_id,
+                    "tok": c.lease_token,
+                    "bld": c.build_id,
+                    "gen": c.source_generation,
+                    "be": chunk_count - 1,
+                },
+            ).one()
+            rows = db.execute(
+                text("SELECT * FROM vector_index.read_chunk_batch(:j, :tok, :bld, :gen, :pid)"),
+                {
+                    "j": c.job_id,
+                    "tok": c.lease_token,
+                    "bld": c.build_id,
+                    "gen": c.source_generation,
+                    "pid": p.permit_id,
+                },
+            ).all()
+        chunks = [
+            Chunk(
+                index=r.chunk_index,
+                page_start=r.page_start,
+                page_end=r.page_end,
+                content_hash=r.content_hash,
+                vector=[1.0 if i == 0 else 0.0 for i in range(1024)],
+            )
+            for r in rows
+        ]
+        manifest = build_manifest(
+            c.build_id,
+            tenant_id=str(source["tenant_id"]),
+            document_id=str(c.document_id),
+            version_id=str(c.version_id),
+            storage_generation=str(c.source_generation),
+            model_spec=spec,
+            source_completion_hash=c.source_completion_hash,
+            parser_version="pypdf-1",
+            chunker_version="chunker-1",
+            expected_indices=list(range(len(chunks))),
+            chunks=chunks,
+        )
+        params = {
+            "j": c.job_id,
+            "tok": c.lease_token,
+            "bld": c.build_id,
+            "gen": c.source_generation,
+            "mh": manifest.manifest_hash,
+            "cnt": len(manifest.chunks),
+            "pv": manifest.parser_version,
+            "cv": manifest.chunker_version,
+            "idxs": [x.index for x in manifest.chunks],
+            "ps": [x.page_start for x in manifest.chunks],
+            "pe": [x.page_end for x in manifest.chunks],
+            "chs": [x.content_hash for x in manifest.chunks],
+            "pids": [x.point_id for x in manifest.chunks],
+            "vecs": [x.vector_bytes for x in manifest.chunks],
+        }
+        sql = text(
+            "SELECT * FROM vector_index.record_manifest_with_chunks("
+            ":j, :tok, :bld, :gen, :mh, :cnt, :pv, :cv, :idxs, :ps, :pe, :chs, :pids, :vecs)"
+        )
+        with eng.begin() as db:
+            first = db.execute(sql, params).one()
+            assert first.outcome == "frozen"
+        return c, manifest, params, sql
+
+    # 1. 同租戶 A 先建立 job_a1，再建立 job_a2（同租戶不同 build）並驗證 job_a1 合法重播必須成功
+    _, _, params_a1, sql = _freeze_job(eng_a, job_a1, completed_source, 2)
+    _freeze_job(eng_a, job_a2, completed_source, 2)
+    with eng_a.begin() as db:
+        rep_a1 = db.execute(sql, params_a1).one()
+        assert rep_a1.outcome == "replayed"
+
+    # 2. 不同租戶 B 建立 job_b1 後，租戶 A 與租戶 B 的合法重播都必須維持冪等且不互相干擾
+    _, manifest_b1, params_b1, _ = _freeze_job(eng_b, job_b1, src_b, 1)
+    with eng_a.begin() as db:
+        assert db.execute(sql, params_a1).one().outcome == "replayed"
+    with eng_b.begin() as db:
+        assert db.execute(sql, params_b1).one().outcome == "replayed"
+
+    # 3. 任何受保護欄位變更（point_id、vector_f32、content_hash、manifest_hash）重播仍必須拋出 22023
+    bad_pid = dict(params_b1, pids=[uuid4()])
+    with pytest.raises(DBAPIError) as exc1:
+        with eng_b.begin() as db:
+            db.execute(sql, bad_pid)
+    assert getattr(exc1.value.orig, "sqlstate", None) == "22023"
+
+    tampered_vec = bytearray(manifest_b1.chunks[0].vector_bytes)
+    tampered_vec[0] ^= 0xFF
+    bad_vec = dict(params_b1, vecs=[bytes(tampered_vec)])
+    with pytest.raises(DBAPIError) as exc2:
+        with eng_b.begin() as db:
+            db.execute(sql, bad_vec)
+    assert getattr(exc2.value.orig, "sqlstate", None) == "22023"
+
+    bad_hash = dict(params_b1, mh="f" * 64)
+    with pytest.raises(DBAPIError) as exc3:
+        with eng_b.begin() as db:
+            db.execute(sql, bad_hash)
+    assert getattr(exc3.value.orig, "sqlstate", None) == "22023"
+
+    eng_a.dispose()
+    eng_b.dispose()
+    admin.dispose()
+
+
+def test_transient_db_fault_injection_across_write_phases(completed_source, tmp_path: Path) -> None:
+    """真實 PostgreSQL 連線故障注入：驗證寫入前、寫入後與完成階段不明時不誤殺為永久 revoked，且 42501/55000 不被遮蔽。"""
+    db_url = os.environ["DATABASE_URL"]
+    qdrant_url = os.environ["QDRANT_URL"].rstrip("/")
+    qdrant_admin_key = os.environ["QDRANT_ADMIN_KEY"]
+    admin = create_engine(db_url)
+    spec = _bge_m3_spec()
+    col = f"vec_{str(completed_source['tenant_id']).replace('-', '')}_{spec.spec_hash[:12]}"
+    store = QdrantVectorStore(
+        base_url=qdrant_url,
+        api_token=_mint_scoped_jwt(qdrant_admin_key, col),
+        config=QdrantCollectionConfig(col, str(completed_source["tenant_id"]), spec.spec_hash, 1024, "Dot"),
+    )
+    QdrantVectorStore(
+        base_url=qdrant_url,
+        api_token=qdrant_admin_key,
+        config=QdrantCollectionConfig(col, str(completed_source["tenant_id"]), spec.spec_hash, 1024, "Dot"),
+    ).ensure_collection_verified(create_if_missing=True)
+
+    rt_role = f"rt_flt_{secrets.token_hex(4)}"
+    vw_role = f"vw_flt_{secrets.token_hex(4)}"
+    sess2 = uuid4()
+    sess3 = uuid4()
+    with admin.begin() as db:
+        _insert_chunks(db, completed_source, 2)
+        db.execute(text(f"CREATE ROLE {rt_role} LOGIN PASSWORD 'probe-password'"))
+        db.execute(text(f"GRANT agent_runtime TO {rt_role}"))
+        _register_worker(db, vw_role, completed_source["tenant_id"])
+        db.execute(
+            text(
+                "INSERT INTO public.sessions(id, user_id, expires_at) "
+                "VALUES (:s2, :u, clock_timestamp() + interval '1 hour'), "
+                "(:s3, :u, clock_timestamp() + interval '1 hour')"
+            ),
+            {"s2": sess2, "s3": sess3, "u": completed_source["actor_id"]},
+        )
+        _, job_pre, _, _ = _accept_job(db, rt_role, completed_source, kind="initial", model_hash=spec.spec_hash)
+
+    state_dir = _make_state_dir(tmp_path)
+    deployment = SystemdEmbeddingDeployment(
+        mode="user",
+        allow_user_mode_for_tests=True,
+        state_dir=state_dir,
+        model_dir=str(_MODEL_DIR),
+        manifest_path=str(_MANIFEST),
+        guard_so=str(_GUARD_SO),
+    )
+    worker_engine = create_engine(admin.url.set(username=vw_role, password="probe-password"), hide_parameters=True)
+    worker = VectorIndexWorker(
+        db_engine=worker_engine,
+        model_spec=spec,
+        systemd_deployment=deployment,
+        qdrant_store=store,
+        allow_user_mode_for_tests=True,
+    )
+
+    # 1. 外部 Qdrant 寫入前（record_manifest_with_chunks 遇真實 PG 55P03/OperationalError）必須進入 retry_wait 而非 revoked
+    from sqlalchemy import event
+
+    fault_rule: dict[str, tuple[str, Exception] | None] = {"active": None}
+
+    def _inject_sql_fault(conn, cursor, statement, parameters, context, executemany):
+        rule = fault_rule["active"]
+        if rule is not None and rule[0] in statement:
+            fault_rule["active"] = None
+            raise rule[1]
+
+    event.listen(worker_engine, "before_cursor_execute", _inject_sql_fault)
+
+    fault_rule["active"] = (
+        "record_manifest_with_chunks",
+        OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "55P03"})()),
+    )
+    with pytest.raises(OperationalError):
+        worker.process_job(job_pre)
+
+    with admin.connect() as db:
+        assert db.scalar(text("SELECT status FROM vector_index.jobs WHERE id=:j"), {"j": job_pre}) == "retry_wait"
+    time.sleep(5.2)
+
+    # 2. 外部 Qdrant 寫入後（upsert 後、reconcile_qdrant_operation(..., :st, :ro, ...) 遇 08006 斷線）
+    #    必須保留 processing + frozen，不進入 retry_wait 也不轉 revoked，並由 reconcile_unfinished_operation 完成
+    fault_rule["active"] = (
+        "%(vh)s",
+        OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "08006"})()),
+    )
+    with pytest.raises(OperationalError):
+        worker.process_job(job_pre)
+
+    with admin.connect() as db:
+        row_mid = db.execute(
+            text(
+                "SELECT j.status, b.state AS build_state, l.lease_token, l.build_id, l.source_generation "
+                "FROM vector_index.jobs j "
+                "JOIN vector_index.leases l ON l.lease_id = j.current_lease_id "
+                "JOIN vector_index.builds b ON b.id = j.current_build_id "
+                "WHERE j.id=:j"
+            ),
+            {"j": job_pre},
+        ).one()
+        assert row_mid.status == "processing"
+        assert row_mid.build_state == "frozen"
+
+    # 3. 完成建置階段：放行入口 reconcile_build，待 complete_build 遇 57014 後，緊接 _complete_build_with_reconcile 內之 reconcile_build 亦遇 08006 時，保留 processing 不轉 revoked；恢復後完成
+    seen_double_fault = {"complete": False, "reconcile_after_complete": False}
+
+    def _inject_double_complete_fault(conn, cursor, statement, parameters, context, executemany):
+        if "vector_index.complete_build(" in statement:
+            seen_double_fault["complete"] = True
+            raise OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "57014"})())
+        if seen_double_fault["complete"] and "vector_index.reconcile_build(" in statement:
+            seen_double_fault["reconcile_after_complete"] = True
+            raise OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "08006"})())
+
+    event.listen(worker_engine, "before_cursor_execute", _inject_double_complete_fault)
+    try:
+        with pytest.raises(OperationalError):
+            worker.reconcile_unfinished_operation(
+                job_id=job_pre,
+                lease_token=row_mid.lease_token,
+                build_id=row_mid.build_id,
+                source_generation=row_mid.source_generation,
+            )
+    finally:
+        event.remove(worker_engine, "before_cursor_execute", _inject_double_complete_fault)
+
+    assert seen_double_fault["complete"] is True
+    assert seen_double_fault["reconcile_after_complete"] is True
+
+    with admin.connect() as db:
+        assert db.scalar(text("SELECT status FROM vector_index.jobs WHERE id=:j"), {"j": job_pre}) == "processing"
+
+    res_ok = worker.reconcile_unfinished_operation(
+        job_id=job_pre,
+        lease_token=row_mid.lease_token,
+        build_id=row_mid.build_id,
+        source_generation=row_mid.source_generation,
+    )
+    assert res_ok.status == "completed"
+
+    # 4. complete_build 遇 42501（即使包於 OperationalError）必走 authorization_revoked 轉 revoked；55000 必轉 failed/permanent_error
+    with admin.begin() as db:
+        _, job_42501, _, _ = _accept_job(db, rt_role, completed_source, kind="rebuild", model_hash=spec.spec_hash, session=sess2)
+        _, job_55000, _, _ = _accept_job(db, rt_role, completed_source, kind="rebuild", model_hash=spec.spec_hash, session=sess3)
+
+    fault_rule["active"] = (
+        "vector_index.complete_build(",
+        OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "42501"})()),
+    )
+    with pytest.raises(OperationalError):
+        worker.process_job(job_42501)
+    with admin.connect() as db:
+        row_42 = db.execute(
+            text("SELECT status, revoke_reason FROM vector_index.jobs WHERE id=:j"),
+            {"j": job_42501},
+        ).one()
+        assert row_42.status == "revoked"
+        assert row_42.revoke_reason == "authorization_revoked"
+
+    fault_rule["active"] = (
+        "vector_index.record_manifest_with_chunks(",
+        OperationalError("SELECT 1", {}, type("Orig", (), {"sqlstate": "55000"})()),
+    )
+    with pytest.raises(OperationalError):
+        worker.process_job(job_55000)
+    with admin.connect() as db:
+        row_55 = db.execute(
+            text("SELECT status, error_code FROM vector_index.jobs WHERE id=:j"),
+            {"j": job_55000},
+        ).one()
+        assert row_55.status == "failed"
+        assert row_55.error_code == "permanent_error"
+
+    event.remove(worker_engine, "before_cursor_execute", _inject_sql_fault)
 
     worker_engine.dispose()
     admin.dispose()

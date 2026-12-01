@@ -21,7 +21,7 @@ from .index_systemd_embedding import (
     SystemdEmbeddingDeployment,
     systemd_embedding_launcher,
 )
-from .qdrant_vector_store import QdrantVectorStore, QdrantWriteUnknownError
+from .qdrant_vector_store import QdrantCollectionMismatchError, QdrantVectorStore, QdrantWriteUnknownError
 from .vector_embedding_runner import MAX_BATCH_CHUNKS
 from .vector_manifest import (
     Chunk,
@@ -30,6 +30,35 @@ from .vector_manifest import (
     build_manifest,
     rebuild_manifest_from_persisted,
 )
+
+
+_TRANSIENT_SQLSTATES = frozenset({"40001", "40P01", "55P03", "57014", "57P01", "57P02", "57P03"})
+
+
+def _extract_sqlstate(exc: BaseException) -> str | None:
+    """從 SQLAlchemy 或驅動例外中萃取 PostgreSQL SQLSTATE。"""
+    orig = getattr(exc, "orig", None)
+    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or getattr(exc, "sqlstate", None)
+
+
+def _classify_worker_exception(exc: BaseException) -> str:
+    """依安全契約將 Worker 執行期間的例外分類，嚴禁將撤權或資料錯誤誤判為暫時性錯誤。"""
+    if isinstance(exc, EmbeddingCleanupUnconfirmed):
+        return "cleanup_unconfirmed"
+    sqlstate = _extract_sqlstate(exc)
+    if sqlstate == "42501" or isinstance(exc, PermissionError):
+        return "authorization_revoked"
+    if isinstance(exc, (TimeoutError, StageStartupExpired)):
+        return "watchdog_timeout"
+    if isinstance(exc, UnsafeWorkerConfiguration):
+        return "unsafe_config"
+    if isinstance(exc, (OperationalError, InterfaceError)) and (
+        sqlstate is None or sqlstate[:2] in {"08", "53"} or sqlstate in _TRANSIENT_SQLSTATES
+    ):
+        return "transient_db"
+    if isinstance(exc, QdrantWriteUnknownError) and not isinstance(exc, QdrantCollectionMismatchError):
+        return "transient_external"
+    return "permanent"
 
 
 @dataclass(frozen=True)
@@ -149,12 +178,11 @@ class VectorIndexWorker:
         return binding
 
     def _cancel_lease_best_effort(self, *, job_id: UUID, lease_token: UUID, build_id: UUID, source_generation: UUID, binding_id: UUID, exc: BaseException) -> None:
-        """失敗或撤權時以符合 0019 契約的原因呼叫 cancel_lease，避免工作懸置於 processing。"""
-        orig = getattr(exc, "orig", None)
-        sqlstate = getattr(orig, "sqlstate", None)
-        if sqlstate == "42501" or isinstance(exc, PermissionError):
+        """授權撤銷或逾時時以符合 0019/0020 契約的原因呼叫 cancel_lease，避免工作懸置於 processing。"""
+        kind = _classify_worker_exception(exc)
+        if kind == "authorization_revoked":
             reason = "authorization_revoked"
-        elif isinstance(exc, (TimeoutError, StageStartupExpired)):
+        elif kind == "watchdog_timeout":
             reason = "watchdog_timeout"
         else:
             reason = "cancelled"
@@ -173,6 +201,74 @@ class VectorIndexWorker:
                 )
         except DBAPIError:
             pass
+
+    def _retry_job_best_effort(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+        reason: str,
+    ) -> None:
+        """以 best-effort 呼叫 retry_job 收斂暫時或永久失敗；DB 失敗時絕不 fallback 取消租約為 revoked。"""
+        try:
+            with self.db_engine.begin() as db:
+                db.execute(
+                    text("SELECT * FROM vector_index.retry_job(:j, :tok, :bld, :gen, :r)"),
+                    {
+                        "j": job_id,
+                        "tok": lease_token,
+                        "bld": build_id,
+                        "gen": source_generation,
+                        "r": reason,
+                    },
+                )
+        except DBAPIError:
+            pass
+
+    def _handle_worker_exception(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+        binding_id: UUID,
+        exc: BaseException,
+        external_write_started: bool,
+    ) -> None:
+        """依例外類別與是否已進入外部 Qdrant 寫入階段，決定撤權、保留對帳、重試或永久失敗。"""
+        kind = _classify_worker_exception(exc)
+        if kind == "cleanup_unconfirmed":
+            return
+        if kind in {"authorization_revoked", "watchdog_timeout"}:
+            self._cancel_lease_best_effort(
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+                binding_id=binding_id,
+                exc=exc,
+            )
+            return
+        if kind in {"transient_db", "transient_external"}:
+            if not external_write_started:
+                self._retry_job_best_effort(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    build_id=build_id,
+                    source_generation=source_generation,
+                    reason="transient_error",
+                )
+            return
+        self._retry_job_best_effort(
+            job_id=job_id,
+            lease_token=lease_token,
+            build_id=build_id,
+            source_generation=source_generation,
+            reason="permanent_error",
+        )
 
     def _run_embedding_batches(self, claimed: Any, executor: Any) -> tuple[list[Chunk], int]:
         manifest_chunks: list[Chunk] = []
@@ -244,19 +340,22 @@ class VectorIndexWorker:
                 )
             except EmbeddingCleanupUnconfirmed as exc:
                 unit_name = exc.unit_name or unit_holder[0] or f"unassigned-{claimed.build_id}"
-                with self.db_engine.begin() as db:
-                    db.execute(
-                        text(
-                            "SELECT * FROM vector_index.block_execution(:j, :bld, :gen, :tok, 'resource', 'embedding_runner', 'cleanup_unknown', :u)"
-                        ),
-                        {
-                            "j": claimed.job_id,
-                            "bld": claimed.build_id,
-                            "gen": claimed.source_generation,
-                            "tok": claimed.lease_token,
-                            "u": unit_name,
-                        },
-                    )
+                try:
+                    with self.db_engine.begin() as db:
+                        db.execute(
+                            text(
+                                "SELECT * FROM vector_index.block_execution(:j, :bld, :gen, :tok, 'resource', 'embedding_runner', 'cleanup_unknown', :u)"
+                            ),
+                            {
+                                "j": claimed.job_id,
+                                "bld": claimed.build_id,
+                                "gen": claimed.source_generation,
+                                "tok": claimed.lease_token,
+                                "u": unit_name,
+                            },
+                        )
+                except DBAPIError:
+                    pass
                 raise
             permit = permit_holder[0]
             rows = rows_holder
@@ -305,7 +404,7 @@ class VectorIndexWorker:
                 },
             ).one()
 
-    def _execute_qdrant_write_and_reconcile(
+    def _prepare_qdrant_operation(
         self,
         *,
         job_id: UUID,
@@ -316,8 +415,8 @@ class VectorIndexWorker:
         existing_permit_id: UUID | None = None,
         batch_start: int = 0,
         batch_end: int | None = None,
-    ) -> tuple[UUID, str]:
-        """取得／重用 Qdrant 寫入許可、建立或延續 operation、寫入並讀回對帳。回傳 `(q_permit_id, next_state)`。"""
+    ) -> tuple[UUID, UUID, int]:
+        """在外部寫入前取得／重用 Qdrant 寫入許可、建立 operation 並標記 submitted。"""
         total_chunks = len(manifest.chunks)
         resolved_end = total_chunks - 1 if batch_end is None else batch_end
         with self.db_engine.begin() as db:
@@ -365,7 +464,22 @@ class VectorIndexWorker:
                     "oid": op.operation_id,
                 },
             )
+        return q_permit_id, op.operation_id, resolved_end
 
+    def _execute_prepared_qdrant_write(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+        manifest: Manifest,
+        q_permit_id: UUID,
+        operation_id: UUID,
+        batch_start: int,
+        resolved_end: int,
+    ) -> tuple[UUID, str]:
+        """於已建立之 operation 上執行外部 Qdrant 寫入與全量讀回對帳。"""
         try:
             self.qdrant_store.upsert_manifest_batch(manifest, batch_start, resolved_end)
         except QdrantWriteUnknownError:
@@ -382,7 +496,7 @@ class VectorIndexWorker:
                     "tok": lease_token,
                     "bld": build_id,
                     "gen": source_generation,
-                    "oid": op.operation_id,
+                    "oid": operation_id,
                     "st": rec.next_state,
                     "ro": rec.readback_outcome,
                     "vc": rec.verified_point_count,
@@ -403,6 +517,41 @@ class VectorIndexWorker:
                 )
         return q_permit_id, rec.next_state
 
+    def _execute_qdrant_write_and_reconcile(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+        manifest: Manifest,
+        existing_permit_id: UUID | None = None,
+        batch_start: int = 0,
+        batch_end: int | None = None,
+    ) -> tuple[UUID, str]:
+        """取得／重用 Qdrant 寫入許可、建立或延續 operation、寫入並讀回對帳。回傳 `(q_permit_id, next_state)`。"""
+        q_permit_id, operation_id, resolved_end = self._prepare_qdrant_operation(
+            job_id=job_id,
+            lease_token=lease_token,
+            build_id=build_id,
+            source_generation=source_generation,
+            manifest=manifest,
+            existing_permit_id=existing_permit_id,
+            batch_start=batch_start,
+            batch_end=batch_end,
+        )
+        return self._execute_prepared_qdrant_write(
+            job_id=job_id,
+            lease_token=lease_token,
+            build_id=build_id,
+            source_generation=source_generation,
+            manifest=manifest,
+            q_permit_id=q_permit_id,
+            operation_id=operation_id,
+            batch_start=batch_start,
+            resolved_end=resolved_end,
+        )
+
     def _complete_build_with_reconcile(
         self,
         *,
@@ -414,7 +563,7 @@ class VectorIndexWorker:
         q_permit_id: UUID,
         manifest_hash: str,
     ) -> VectorJobResult:
-        """執行 complete_build，若提交結果不明（OperationalError/InterfaceError）則以新連線對帳。"""
+        """執行 complete_build；僅當為白名單暫時性 DB 錯誤（非 42501/55000）時以新連線對帳。"""
         try:
             with self.db_engine.begin() as db:
                 done = db.execute(
@@ -435,17 +584,52 @@ class VectorIndexWorker:
                     head_version=done.head_version,
                     manifest_hash=done.manifest_hash,
                 )
-        except (OperationalError, InterfaceError):
-            with self.db_engine.connect() as fresh_db:
-                reconciled = fresh_db.execute(
-                    text("SELECT * FROM vector_index.reconcile_build(:j, :tok, :bld, :gen)"),
-                    {
-                        "j": job_id,
-                        "tok": lease_token,
-                        "bld": build_id,
-                        "gen": source_generation,
-                    },
-                ).one()
+        except Exception as exc:
+            kind = _classify_worker_exception(exc)
+            if kind in {"authorization_revoked", "watchdog_timeout"}:
+                self._cancel_lease_best_effort(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    build_id=build_id,
+                    source_generation=source_generation,
+                    binding_id=binding_id,
+                    exc=exc,
+                )
+                raise
+            if kind != "transient_db":
+                self._retry_job_best_effort(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    build_id=build_id,
+                    source_generation=source_generation,
+                    reason="permanent_error",
+                )
+                raise
+
+            try:
+                with self.db_engine.connect() as fresh_db:
+                    reconciled = fresh_db.execute(
+                        text("SELECT * FROM vector_index.reconcile_build(:j, :tok, :bld, :gen)"),
+                        {
+                            "j": job_id,
+                            "tok": lease_token,
+                            "bld": build_id,
+                            "gen": source_generation,
+                        },
+                    ).one()
+            except Exception as rec_exc:
+                rec_kind = _classify_worker_exception(rec_exc)
+                if rec_kind in {"authorization_revoked", "watchdog_timeout"}:
+                    self._cancel_lease_best_effort(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        binding_id=binding_id,
+                        exc=rec_exc,
+                    )
+                raise
+
             if (
                 reconciled.lease_found
                 and reconciled.job_status == "completed"
@@ -463,24 +647,16 @@ class VectorIndexWorker:
                     manifest_hash=reconciled.manifest_hash,
                 )
             if not reconciled.is_blocked and reconciled.job_status == "processing":
-                with self.db_engine.begin() as db:
-                    db.execute(
-                        text("SELECT * FROM vector_index.retry_job(:j, :tok, :bld, :gen, 'transient_error')"),
-                        {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation},
-                    )
+                self._retry_job_best_effort(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    build_id=build_id,
+                    source_generation=source_generation,
+                    reason="transient_error",
+                )
             raise RuntimeError(
                 f"complete_build reconciliation failed: status={reconciled.job_status}, state={reconciled.build_state}"
             )
-        except Exception as exc:
-            self._cancel_lease_best_effort(
-                job_id=job_id,
-                lease_token=lease_token,
-                build_id=build_id,
-                source_generation=source_generation,
-                binding_id=binding_id,
-                exc=exc,
-            )
-            raise
 
     def process_job(
         self,
@@ -515,20 +691,19 @@ class VectorIndexWorker:
             # 1. 分批執行強制 systemd 隔離 Embedding
             try:
                 manifest_chunks, total_chunks = self._run_embedding_batches(claimed, executor)
-            except EmbeddingCleanupUnconfirmed:
-                raise
             except Exception as exc:
-                self._cancel_lease_best_effort(
+                self._handle_worker_exception(
                     job_id=claimed.job_id,
                     lease_token=claimed.lease_token,
                     build_id=claimed.build_id,
                     source_generation=claimed.source_generation,
                     binding_id=claimed.binding_id,
                     exc=exc,
+                    external_write_started=False,
                 )
                 raise
 
-        # 2. 建立並原子持久化完整 Manifest 與 float32 區塊（於任何 Qdrant 寫入前完成）
+        # 2. 建立並原子持久化完整 Manifest、驗證集合並準備 operation（外部 Qdrant 寫入前）
         try:
             manifest = build_manifest(
                 claimed.build_id,
@@ -544,15 +719,38 @@ class VectorIndexWorker:
                 chunks=manifest_chunks,
             )
             self._persist_full_manifest(claimed, manifest)
-
-            # 3. 確認 Qdrant collection 設定，寫入並全量讀回對帳
             self.qdrant_store.ensure_collection_verified(create_if_missing=True)
-            q_permit_id, next_state = self._execute_qdrant_write_and_reconcile(
+            q_permit_id, operation_id, resolved_end = self._prepare_qdrant_operation(
                 job_id=claimed.job_id,
                 lease_token=claimed.lease_token,
                 build_id=claimed.build_id,
                 source_generation=claimed.source_generation,
                 manifest=manifest,
+            )
+        except Exception as exc:
+            self._handle_worker_exception(
+                job_id=claimed.job_id,
+                lease_token=claimed.lease_token,
+                build_id=claimed.build_id,
+                source_generation=claimed.source_generation,
+                binding_id=claimed.binding_id,
+                exc=exc,
+                external_write_started=False,
+            )
+            raise
+
+        # 3. 外部 Qdrant 寫入與全量讀回對帳（此階段遇暫時性錯誤絕不放棄 build 或撤銷租約）
+        try:
+            q_permit_id, next_state = self._execute_prepared_qdrant_write(
+                job_id=claimed.job_id,
+                lease_token=claimed.lease_token,
+                build_id=claimed.build_id,
+                source_generation=claimed.source_generation,
+                manifest=manifest,
+                q_permit_id=q_permit_id,
+                operation_id=operation_id,
+                batch_start=0,
+                resolved_end=resolved_end,
             )
             if next_state != "reconciled":
                 return VectorJobResult(
@@ -563,13 +761,14 @@ class VectorIndexWorker:
                     manifest.manifest_hash,
                 )
         except Exception as exc:
-            self._cancel_lease_best_effort(
+            self._handle_worker_exception(
                 job_id=claimed.job_id,
                 lease_token=claimed.lease_token,
                 build_id=claimed.build_id,
                 source_generation=claimed.source_generation,
                 binding_id=claimed.binding_id,
                 exc=exc,
+                external_write_started=True,
             )
             raise
 
@@ -584,38 +783,15 @@ class VectorIndexWorker:
             manifest_hash=manifest.manifest_hash,
         )
 
-    def reconcile_unfinished_operation(
+    def _reconcile_unfinished_body(
         self,
         *,
+        binding: Any,
         job_id: UUID,
         lease_token: UUID,
         build_id: UUID,
         source_generation: UUID,
-    ) -> VectorJobResult:
-        """程序於 Qdrant 階段中斷重啟後，依持久化完整 Manifest 與葉節點操作精確重建並對帳同一 operation。"""
-        binding = self._verify_runtime_binding()
-        with systemd_embedding_launcher(self.systemd_deployment):
-            pass  # 僅於確認本機無殘留 embedding.pending 與未釋放鎖後才續行對帳
-
-        with self.db_engine.connect() as db:
-            rec_b = db.execute(
-                text("SELECT * FROM vector_index.reconcile_build(:j, :tok, :bld, :gen)"),
-                {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation},
-            ).one()
-        if (
-            rec_b.lease_found
-            and rec_b.job_status == "completed"
-            and rec_b.build_state == "verified"
-            and rec_b.completed_build_id == build_id
-            and not rec_b.is_blocked
-            and rec_b.unresolved_op_count == 0
-        ):
-            return VectorJobResult(job_id, build_id, rec_b.job_status, None, rec_b.manifest_hash)
-        if not rec_b.lease_found or rec_b.is_blocked or rec_b.job_status != "processing":
-            raise RuntimeError(
-                f"build not recoverable: lease_found={rec_b.lease_found}, status={rec_b.job_status}, blocked={rec_b.is_blocked}"
-            )
-
+    ) -> tuple[Manifest, UUID] | VectorJobResult:
         with self.db_engine.connect() as db:
             rows = db.execute(
                 text("SELECT * FROM vector_index.load_manifest_for_reconcile(:j, :tok, :bld, :gen)"),
@@ -768,6 +944,80 @@ class VectorIndexWorker:
                         {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation, "be": len(manifest.chunks) - 1},
                     ).one()
                     q_permit_id = qp.permit_id
+
+        return manifest, q_permit_id
+
+    def reconcile_unfinished_operation(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+    ) -> VectorJobResult:
+        """程序於 Qdrant 階段中斷重啟後，依持久化完整 Manifest 與葉節點操作精確重建並對帳同一 operation。"""
+        binding = self._verify_runtime_binding()
+        with systemd_embedding_launcher(self.systemd_deployment):
+            pass  # 僅於確認本機無殘留 embedding.pending 與未釋放鎖後才續行對帳
+
+        try:
+            with self.db_engine.connect() as db:
+                rec_b = db.execute(
+                    text("SELECT * FROM vector_index.reconcile_build(:j, :tok, :bld, :gen)"),
+                    {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation},
+                ).one()
+        except Exception as exc:
+            kind = _classify_worker_exception(exc)
+            if kind in {"authorization_revoked", "watchdog_timeout"}:
+                self._cancel_lease_best_effort(
+                    job_id=job_id,
+                    lease_token=lease_token,
+                    build_id=build_id,
+                    source_generation=source_generation,
+                    binding_id=binding.binding_id,
+                    exc=exc,
+                )
+            raise
+
+        if (
+            rec_b.lease_found
+            and rec_b.job_status == "completed"
+            and rec_b.build_state == "verified"
+            and rec_b.completed_build_id == build_id
+            and not rec_b.is_blocked
+            and rec_b.unresolved_op_count == 0
+        ):
+            return VectorJobResult(job_id, build_id, rec_b.job_status, None, rec_b.manifest_hash)
+        if not rec_b.lease_found or rec_b.is_blocked or rec_b.job_status != "processing":
+            raise RuntimeError(
+                f"build not recoverable: lease_found={rec_b.lease_found}, status={rec_b.job_status}, blocked={rec_b.is_blocked}"
+            )
+
+        try:
+            outcome = self._reconcile_unfinished_body(
+                binding=binding,
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+            )
+        except Exception as exc:
+            if str(exc) == "no persisted manifest chunks found for build":
+                raise
+            self._handle_worker_exception(
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+                binding_id=binding.binding_id,
+                exc=exc,
+                external_write_started=True,
+            )
+            raise
+
+        if isinstance(outcome, VectorJobResult):
+            return outcome
+        manifest, q_permit_id = outcome
 
         return self._complete_build_with_reconcile(
             job_id=job_id,

@@ -1,5 +1,14 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 第二輪覆核修正實測（Manifest 重播 + 暫時性 DB 故障注入）
+
+- **乾淨升級與降版保護（`task-1110`）**：一次性 PostgreSQL 16 容器執行 `alembic upgrade 0020_vector_processing && alembic upgrade head (0021) && (! alembic downgrade -1)` 通過，拒絕降版且資料表／權限閉包完整。
+- **0021 隔離整合、故障注入與完整 E2E（`task-1110`）**：於真實 PostgreSQL 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ 真實 `BAAI/bge-m3` ONNX 執行 `PYTHONPATH=.:tests pytest -v tests/test_vector_manifest_persistence_postgres.py tests/test_vector_e2e_real_bge_m3.py tests/test_vector_e2e_postgres_qdrant.py` → **12 passed**（`80.95s`）：
+  - `test_manifest_replay_with_cross_tenant_and_other_build_chunks`：驗證同租戶不同 Build 及不同租戶已有 `manifest_chunks` 時合法重播均回傳 `replayed`，且竄改 `point_id`、`vector_f32`、`manifest_hash` 皆拋 `22023`。
+  - `test_transient_db_fault_injection_across_write_phases`：以 `before_cursor_execute` 注入真實 SQL 故障，驗證寫入前 `55P03` 轉 `retry_wait`、寫入後 `08006` 保留 `processing + frozen`、完成建置階段 `complete_build` `57014` + `reconcile_build` `08006` 雙重故障（含 `seen_double_fault` 命中斷言）保留 `processing` 後經 `reconcile_unfinished_operation` 恢復完成、以及包於 `OperationalError` 之 `42501` 必轉 `revoked/authorization_revoked`、`55000` 必轉 `failed/permanent_error`。
+- **單元與 `systemd --user` 隔離回歸（`task-1096`）**：於 `apps/api` 執行 `PYTHONPATH=.:tests pytest -q tests/test_index_systemd_embedding.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_document_index_broker.py` → **53 passed, 33 subtests passed**（`22.03s`，0 skipped）。
+- **雙角色覆核與未實測限制**：AGY `pro` 唯讀 `architect`（`db060ed5`）與 `security-reviewer`（`8c7ae49d`）皆判定 **CONDITIONAL PASS**。未實測項目（不得宣稱通過）：(1) 正式 `mode="system"` + `RootDirectory` + `MemoryDenyWriteExecute=yes`（WSL 無 passwordless `sudo`）；(2) 官方 `FlagEmbedding` / PyTorch dense 向量數值一致性對照；(3) Codex `gpt-6.1-sol / high` 獨立覆核紀錄。
+
 ## 2026-12-01 M2-03 0021 覆核修正實測（PostgreSQL 16 + Qdrant v1.13.6 + BGE-M3 + systemd --user）
 
 - **Migration 0021 與降版保護（`task-905`）**：一次性 PostgreSQL 16 容器內執行 `alembic upgrade head`（升至 `0021_vector_manifest_persistence`）成功，且 `(! alembic downgrade -1)` 驗證拋出 `向量模型綁定與完整清單持久化禁止降版` 並拒絕降版。
