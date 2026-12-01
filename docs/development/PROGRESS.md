@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 剩餘環境驗收準備與真實 OS／PG 故障復原驗證
+
+- **正式 `systemd --system` 驗收腳本準備**：確認 WSL `systemd` 為 `running`、`/sys/fs/cgroup` 為 `cgroup2`，惟缺 `sudo` 部署路徑；撰寫 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh)（涵蓋建置匯出 `rootfs`、`RootDirectory`、`MemoryDenyWriteExecute=yes`、真實 BGE-M3 載入推論、核心硬截止 `SIGKILL`、`cgroup v2 populated 0` 與持久 Fence，不修改 `sudoers` 並於結束後自動清理）。**狀態：NOT TESTED（待人工授權 `sudo` 執行）**。
+- **官方 `FlagEmbedding` / PyTorch 數值對照腳本準備**：撰寫 [verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py)，固定 `FlagEmbedding==1.3.4`、`torch==2.5.1`、`transformers==4.46.3`、`BAAI/bge-m3` (`5617a9f61b028005a4858fdac845db406aefb181`)、6 筆確定性文句、CLS pooling + float32 L2 與事前誤差門檻（`cos >= 0.9999`、`l2_diff <= 0.015`、`max_abs_diff <= 0.005`）。**狀態：BLOCKED（待人工授權於獨立 venv 安裝套件與權重）**。
+- **真實 OS 程序 `SIGKILL` 與真實 PG 斷線復原實測**：新增 [vector_worker_fault_harness.py](../../apps/api/tests/vector_worker_fault_harness.py) 與 [test_vector_os_fault_recovery_postgres.py](../../apps/api/tests/test_vector_os_fault_recovery_postgres.py)，實測：`test_real_os_sigkill_after_qdrant_write_and_cross_process_reconcile`（獨立 OS 子程序於 Qdrant 寫入後遭 `os.kill(SIGKILL)`，由全新獨立 OS 子程序精確對帳同一 `operation_id` 完成）、`test_real_pg_terminate_backend_before_and_after_qdrant_write`（PG 端 `pg_terminate_backend` 真實 `57P01` 斷線於寫入前轉 `retry_wait`、寫入後保留 `processing + frozen` 並跨程序完成）、`test_real_control_plane_loss_sigkill_and_persistent_fence_blocks_restart`（Embedding 執行中遭 `SIGKILL` 後 `embedding.pending` 持久 Fence 阻擋重啟）。實測結果：`task-1180` **3 passed**（`24.05s`）。**狀態：PASS**。
+
 ## 2026-12-01 M2-03 第二輪覆核修正（Manifest 重播、暫時性 DB 錯誤與 Migration 適用邊界）
 
 - **Manifest 合法重播修正**：先於 [test_vector_manifest_persistence_postgres.py](../../apps/api/tests/test_vector_manifest_persistence_postgres.py) 建立真實 PostgreSQL 重現測試（同租戶不同 Build 與跨租戶），重現 `已凍結清單區塊內容重播衝突`（`22023`）；再於 [0021_vector_manifest_persistence.sql](../../apps/api/migrations/versions/0021_vector_manifest_persistence.sql) 將 `mc0.tenant_id = sc.tenant_id AND mc0.build_id = curr_build.id` 下推至子查詢後執行 `FULL OUTER JOIN`。驗證雙租戶雙 Build 重播回傳 `replayed`，竄改 `point_id`/`vector_f32`/`manifest_hash` 仍拋 `22023`。

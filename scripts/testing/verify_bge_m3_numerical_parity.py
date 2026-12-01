@@ -1,0 +1,115 @@
+"""BAAI/bge-m3 官方 FlagEmbedding / PyTorch 與 OnnxBgeM3Provider 數值一致性對照驗證腳本。
+
+執行前提（須人工授權建立獨立 venv，不污染正式執行環境）：
+  python3 -m venv /tmp/eaia-flagembedding-venv
+  /tmp/eaia-flagembedding-venv/bin/pip install --upgrade pip
+  /tmp/eaia-flagembedding-venv/bin/pip install torch==2.5.1 transformers==4.46.3 FlagEmbedding==1.3.4 numpy==2.4.4
+
+模型版本與誤差容許標準（事前固定，不得事後放寬）：
+  - 模型與固定版本：BAAI/bge-m3 (revision: 5617a9f61b028005a4858fdac845db406aefb181)
+  - Pooling / Normalization：CLS pooling + float32 L2 normalization (use_fp16=False)
+  - 容許標準依據：float32 ONNX 推論與 PyTorch fp32 參考實作在矩陣乘積／LayerNorm 實作差異之累積誤差上界：
+      cosine_similarity >= 0.9999
+      l2_diff <= 0.015  (對應 cos >= 0.9999 時之單位向量弦長 sqrt(2*(1-0.9999)) ~= 0.01414)
+      max_abs_diff <= 0.005
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import sys
+
+MODEL_ID = "BAAI/bge-m3"
+MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+ONNX_DIR = Path("/tmp/eaia-models/bge-m3-5617a9f6")
+ONNX_MANIFEST = Path("/tmp/eaia-models/bge-m3-5617a9f6.manifest.json")
+
+MIN_COSINE_SIMILARITY = 0.9999
+MAX_L2_DIFF = 0.015
+MAX_ABS_DIFF = 0.005
+
+DETERMINISTIC_TEXTS = [
+    "企業採購單核准前須確認即時庫存與倉庫範圍權限。",
+    "Tenant membership and RBAC boundaries must never be bypassed by an agent.",
+    "Qdrant collection isolation uses tenant ID and model specification hash prefix.",
+    "2026-12-01 PO-2026-0001: SKU-A100 qty=25 unit_price=1200.50 TWD.",
+    "系統異常終止後必須依持久化完整 Manifest 與 operation_id 進行冪等對帳。",
+    "Short text.",
+]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _l2_diff(a: list[float], b: list[float]) -> float:
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=True)))
+
+
+def _max_abs_diff(a: list[float], b: list[float]) -> float:
+    return max(abs(x - y) for x, y in zip(a, b, strict=True))
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(repo_root / "apps" / "api"))
+
+    try:
+        from FlagEmbedding import BGEM3FlagModel  # type: ignore[import-not-found]
+        import torch  # type: ignore[import-not-found]
+    except ImportError as exc:
+        print(f"BLOCKED: 缺少官方對照套件 ({exc})。請先於獨立測試 venv 安裝固定版本後再執行。", file=sys.stderr)
+        return 2
+
+    from src.embedding_provider import ModelSpec, OnnxBgeM3Provider
+
+    spec = ModelSpec(
+        provider="onnx-local",
+        model=MODEL_ID,
+        revision=MODEL_REVISION,
+        dimensions=1024,
+        input_policy="reject_over_limit",
+        normalization="l2-float32",
+    )
+    onnx_provider = OnnxBgeM3Provider(
+        spec=spec,
+        model_dir=ONNX_DIR,
+        manifest_path=ONNX_MANIFEST,
+    )
+    onnx_vecs = onnx_provider.embed_texts(DETERMINISTIC_TEXTS)
+
+    # 單筆推論以避免不同長度批次 padding 影響 CLS 數值，並固定 use_fp16=False 與 fp32 參考基準對齊
+    ref_model = BGEM3FlagModel(MODEL_ID, use_fp16=False, device="cpu")
+    report = {
+        "flag_embedding_module": getattr(BGEM3FlagModel, "__module__", ""),
+        "torch_version": torch.__version__,
+        "model_id": MODEL_ID,
+        "revision": MODEL_REVISION,
+        "thresholds": {
+            "min_cosine_similarity": MIN_COSINE_SIMILARITY,
+            "max_l2_diff": MAX_L2_DIFF,
+            "max_abs_diff": MAX_ABS_DIFF,
+        },
+        "cases": [],
+    }
+
+    for idx, text in enumerate(DETERMINISTIC_TEXTS):
+        out = ref_model.encode([text], batch_size=1, max_length=512)["dense_vecs"][0]
+        ref_vec = [float(x) for x in out.tolist()]
+        onnx_vec = onnx_vecs[idx]
+        cos = _cosine(onnx_vec, ref_vec)
+        l2 = _l2_diff(onnx_vec, ref_vec)
+        mad = _max_abs_diff(onnx_vec, ref_vec)
+        report["cases"].append({"index": idx, "cosine": cos, "l2_diff": l2, "max_abs_diff": mad})
+        if cos < MIN_COSINE_SIMILARITY or l2 > MAX_L2_DIFF or mad > MAX_ABS_DIFF:
+            print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
+            raise AssertionError(f"數值一致性超標 (case={idx}): cos={cos}, l2={l2}, max_abs={mad}")
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,5 +1,15 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 真實 OS 故障復原、剩餘驗收準備與環境狀態分類
+
+- **真實 OS 程序 `SIGKILL`、真實 PG `pg_terminate_backend` 與管理面失聯測試（`task-1180` — PASS）**：於真實 PostgreSQL 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ `systemd --user` + 真實 `BAAI/bge-m3` ONNX 執行 `PYTHONPATH=.:tests pytest -v tests/test_vector_os_fault_recovery_postgres.py` → **3 passed**（`24.05s`）：
+  - **真實 OS `SIGKILL` + 跨程序復原**：獨立 Worker OS 子程序於 `upsert_manifest_batch` 後遭 `os.kill(SIGKILL)`（`rc=-9`），另起全新獨立 OS Worker 子程序呼叫 `reconcile_unfinished_operation` 精確對帳同一 `operation_id` 並完成 `completed`（`current_version` 仍為 `NULL`）。
+  - **真實 PostgreSQL 連線中斷（`pg_terminate_backend`，SQLSTATE `57P01`）**：區別於 `test_transient_db_fault_injection_across_write_phases` 的 `before_cursor_execute` SQLSTATE 模擬，本測試於 PostgreSQL 伺服器端執行 `SELECT pg_terminate_backend(pid)` 真實切斷 Worker 連線，驗證寫入前斷線進入 `retry_wait`、寫入後斷線保留 `processing + frozen` 並跨程序完成。
+  - **真實管理面失聯持久 Fence**：`systemd --user` Embedding 執行中遭 `SIGKILL` Worker 父程序後，`embedding.pending` 阻擋獨立重啟子程序（`previous embedding cleanup unconfirmed`）。
+- **已備妥待授權項目**：
+  - **NOT TESTED（待人工授權 `sudo`）**：[run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 已完成語法檢查（`bash -n` 通過），待管理員以 `sudo` 執行驗證 `systemd --system`、`RootDirectory`、`MemoryDenyWriteExecute=yes` 與 `cgroup v2 populated 0`。
+  - **BLOCKED（待人工授權下載官方套件／權重）**：[verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py) 已完成語法與 `BLOCKED` 門檻檢查（缺 `FlagEmbedding` 時回傳退出碼 `2`），待於獨立測試 venv 安裝 `torch==2.5.1`、`transformers==4.46.3`、`FlagEmbedding==1.3.4` 後實跑數值對照。
+
 ## 2026-12-01 M2-03 第二輪覆核修正實測（Manifest 重播 + 暫時性 DB 故障注入）
 
 - **乾淨升級與降版保護（`task-1110`）**：一次性 PostgreSQL 16 容器執行 `alembic upgrade 0020_vector_processing && alembic upgrade head (0021) && (! alembic downgrade -1)` 通過，拒絕降版且資料表／權限閉包完整。
