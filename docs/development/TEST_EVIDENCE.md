@@ -1,5 +1,12 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 單租戶 Worker 領用（0019）
+
+- 一次性 PostgreSQL，自空庫升至 `0018_vector_admission` 後執行 `tests/test_vector_worker_claim_postgres.py`：基本／權限閉包／雙向角色互斥／OID 綁定／非空 `0018` 升級／`cancel_lease` 三原因收斂／五維 Epoch 與 ABA／`claim_nonce` 跨 binding／完整重試上限測試 **18 passed、3 deselected**（`4.45s`）。
+- 另一次性資料庫執行並發與鎖序測試（雙 Worker `Barrier(2)` 競爭 `claim`、TTL=1s 逾期接手與舊持有人隔離、`claim` 與撤權雙向鎖等待）：**3 passed、18 deselected**（`2.29s`）。
+- 另一次一次性資料庫檢查 `0018 -> ! alembic upgrade head --sql -> alembic upgrade head (0019) -> ! alembic downgrade -1` 退出 0。SQL SHA-256 `2db406eca55722851d6c4a43e3d994aec79a672daa00e0aaeb1e897c7fded6a2`，測試 SHA-256 `d16c15d5bf1d594072955ee0df69d5dcfd8fc303330e0b60c4ccc4458877df54`。
+- 此證據只涵蓋 `0019` 單租戶 Worker metadata 領用、租約、有限重試與精確取消，不含 Chunk 文字讀取、處理 permit、本機 Embedding 模型、Qdrant 寫入或版本發布；執行器清理其一次性資源。
+
 ## 2026-12-01 M2-03 受控接受
 
 - 一次性 PostgreSQL，自空庫升至 0017 後執行 `tests/test_vector_admission_postgres.py`：**15 passed、6 skipped**；另一次性資料庫升至 0018，選取並行及等待期限案例：**6 passed、15 deselected**。被略過的並行案例由第二組執行，測試使用合成資料。

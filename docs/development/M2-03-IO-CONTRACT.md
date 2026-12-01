@@ -110,12 +110,10 @@
 
 相同 tenant/request 只有 kind、source job 與 model hash 全相符才回傳原結果，不刷新 epoch 或重試狀態；缺 admission 的靜態列拒絕採認。不同 request 對同來源／模型重複 initial 拒絕，重新授權使用新 rebuild 請求。公開函式 `SECURITY DEFINER`、固定 `search_path=pg_catalog,pg_temp`；私有 helper 不授予 runtime。錯誤不含原文、儲存鍵或敏感參數。詳細角色閉包與測試需依最終 Migration 驗證；此設計不放行資料讀取、模型或 Qdrant。
 
-### 0019 Worker 領用前置安全設計（候選）
+### 0019 Worker 領用機制（已實作並通過 AGY `pro` 雙角色覆驗）
 
-Security Reviewer 對 `108d39a` 的前置結論為 CONDITIONAL PASS，範圍只限 metadata claim／lease／retry／cancel，尚未實作。Worker LOGIN 的 `session_user` 名稱、OID、租戶及用途永久綁定；binding 僅能退休並以新 ID 換代，租戶不得由參數或 GUC 覆寫。封閉角色集合並拒絕額外直接、間接、非繼承及 SET／ADMIN 能力；API runtime 不得 claim，Worker 不得接受 grant 或直接讀來源表。
+已於 [0019_vector_worker_claim.py](../../apps/api/migrations/versions/0019_vector_worker_claim.py) 與 [0019_vector_worker_claim.sql](../../apps/api/migrations/versions/0019_vector_worker_claim.sql) 實作單租戶 Worker metadata `worker_ready`、`candidates`、`claim`、`retry_job`、`cancel_lease` 與唯讀 `reconcile_lease`，範圍不含 Chunk 文字讀取、`storage_key` 揭露、處理 `permit`、模型推論、Qdrant 寫入、`verified`/`completed` 或發布。
 
-Claim 須核對同租戶 admission、來源與 vector grant 的五項當前 epoch；rebuild 使用新 grant 世代，不能套回原解析 grant 的舊 epoch。來源鎖後依 parse job、vector job、build 的固定順序加鎖，最後單次 DB 時鐘判斷；每次領用或接手均有新 token 與 build，後續操作比對 tenant、job、token、build、來源 generation 及 binding。Retry 限固定錯誤碼、次數與 backoff；取消只收斂精確租約，撤權後可取消但不得傷及接手者。不得把租約過期解讀為外部程序已回收，也不得建立可繞過未來持久封鎖的通用解鎖。
-
-必要驗證涵蓋登入／OID 與 binding 換代、跨租戶及角色閉包、無 admission 舊資料拒絕、五項 epoch 撤權與 ABA、雙 claim、逾期接手後舊持有人拒絕、retry 上限與 backoff、取消重播、回覆遺失及 rollback。不得取得 Chunk、物件鍵、permit、verified、head 或發布能力。工程前置設計與最終實作覆核仍待完成。
-
-Architect 在額度停止前提出的未完成候選：永久登入身分與可退休 binding 分開；job 保存 attempt、目前 build 與 backoff，完整 token／binding／expiry／claim nonce 保存於租約歷史，每次新 claim 配新 token 和 build，相同 nonce 對帳原租約。狀態不含 completed／verified。精確簽章、完整鎖序及此資料模型尚未完成前置審查，不可直接視為實作放行。
+- **雙層身分與權限閉包**：`vector_index.worker_login_identities`（不可變 `login_name` / `login_oid` / `tenant_id` / `purpose='vector_worker'`）與 `vector_index.worker_bindings`（單向 `active -> retired`）；`scope('vector_worker')` 強制檢查 `agent_vector_worker` 唯一繼承且 `SET FALSE, ADMIN FALSE`、`role = 'none'`、雙向互斥 `agent_runtime`（同步更新 `accept_internal()`）、阻擋 `pg_read_all_data` / `pg_write_all_data` 及所有敏感表／函式權限。
+- **狀態機與租約歷史**：擴充 `vector_index.jobs`（`pending`/`processing`/`retry_wait`/`failed`/`revoked`，上限 3 次、指數退避 5s/10s）並建立 `vector_index.builds` 與 `vector_index.leases`（`ENABLE ALWAYS` 觸發器保護，`claim_nonce` 綁定 `(tenant_id, job_id, binding_id)`；於授權仍有效時僅對未過期活躍租約唯讀重播，若授權失效則收斂為 `revoked`）。
+- **鎖序與五項 Epoch**：`lock_source` 依共同鎖序 `3..12` 驗證同租戶 `admission`、`initial` 匹配 `ag` 五項 epoch、`rebuild` 匹配 `vg` 新捕捉五項 epoch（不回套 `ag` 舊 epoch）；`jobs -> builds -> leases` 鎖定後以單次 `clock_timestamp()` 判定。`cancel_lease` 以完整四維租約身分與 `binding` 精確收斂舊租約而不傷及接手者。

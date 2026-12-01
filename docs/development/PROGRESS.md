@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 0019 單租戶 Worker 領用實作與測試
+
+- 接續 `6ff7977`，於 AGY 環境由 `architect` 與 `security-reviewer`（`Model: "pro"`、唯讀 `EnableWriteTools: false`）完成 0019 工程與資安前置設計（皆為 CONDITIONAL PASS）。
+- 實作 [0019_vector_worker_claim.py](../../apps/api/migrations/versions/0019_vector_worker_claim.py) 與 [0019_vector_worker_claim.sql](../../apps/api/migrations/versions/0019_vector_worker_claim.sql)，新增 `agent_vector_worker`、`worker_login_identities`、`worker_bindings`、`builds`、`leases`、`scope()`、`lock_source()` 及 `worker_ready` / `candidates` / `claim` / `retry_job` / `cancel_lease` / `reconcile_lease`，並補強 `0018` `accept_internal()` 雙向角色互斥。
+- 一次性 PostgreSQL 隔離測試（[test_vector_worker_claim_postgres.py](../../apps/api/tests/test_vector_worker_claim_postgres.py)）：基本與擴充安全測試 **18 passed、3 deselected**；並發與鎖等待測試 **3 passed、18 deselected**；`0018 -> ! --sql -> 0019 -> ! downgrade -1` 檢查退出 0。AGY `pro` 雙角色二次差異覆驗：`architect` **PASS**、`security-reviewer` **CONDITIONAL PASS**（唯一條件為補齊 `accept_internal` 負向測試避開 `42501` 遮蔽，已修正並重跑 **18 passed, 3 deselected**）。受限於 AGY 環境，本輪無法提供原 Codex `gpt-6.1-sol / high` 獨立覆核證據，列為驗收限制。
+
 ## 2026-12-01 M2-03 第二次額度交接
 
 - 0017 已提交 `316d141`，0018 已提交 `108d39a`；兩者各自的隔離測試、雙 Sol 最終覆核及 Gitleaks 結果見下方及 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
