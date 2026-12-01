@@ -1,5 +1,10 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收通過
+
+- **正式 `systemd --system` 實機隔離驗收**：修正 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 之 `STATE_DIR`（`/var/lib/eaia-embedding-worker`）、`encode_vector`、`SystemdEmbeddingExecutor.run_batch` 呼叫與 `permit_hook` 絕對時間戳後，由專案負責人於本機 WSL2 以 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh` 實測通過（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）：驗證 `systemd --system` + `RootDirectory` + `MemoryDenyWriteExecute=yes` 下真實 `BAAI/bge-m3` ONNX 載入推論與 `cgroup v2 populated 0` 回收、核心硬截止強制終止與回收、持久 Fence 阻擋未知回收狀態啟動及自動清理。**狀態：PASS**。
+- **剩餘限制**：官方 `FlagEmbedding` / PyTorch 數值對照仍待人工授權於獨立 venv 安裝套件與權重（**BLOCKED**）；Codex `gpt-6.1-sol / high` 最終獨立覆核待執行（**NOT TESTED**）。
+
 ## 2026-12-01 M2-03 剩餘環境驗收準備與真實 OS／PG 故障復原驗證
 
 - **正式 `systemd --system` 驗收腳本準備**：確認 WSL `systemd` 為 `running`、`/sys/fs/cgroup` 為 `cgroup2`，惟缺 `sudo` 部署路徑；撰寫 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh)（涵蓋建置匯出 `rootfs`、`RootDirectory`、`MemoryDenyWriteExecute=yes`、真實 BGE-M3 載入推論、核心硬截止 `SIGKILL`、`cgroup v2 populated 0` 與持久 Fence，不修改 `sudoers` 並於結束後自動清理）。**狀態：NOT TESTED（待人工授權 `sudo` 執行）**。

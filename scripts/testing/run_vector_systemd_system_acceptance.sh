@@ -16,7 +16,7 @@ DEPLOYMENT_SCRIPT="$REPO_ROOT/scripts/deployment/vector-embedding-systemd"
 LIBEXEC_DST="/usr/local/libexec/eaia-vector-embedding-systemd"
 ROOTFS_BASE="/usr/local/lib/eaia-vector-embedding"
 ROOTFS_DIR="$ROOTFS_BASE/rootfs"
-STATE_DIR="/var/lib/eaia-vector-worker"
+STATE_DIR="/var/lib/eaia-embedding-worker"
 IMAGE_TAG="eaia-embedding-runner-acceptance:local"
 CID=""
 
@@ -60,49 +60,59 @@ install -o root -g root -m 0600 /dev/null "$STATE_DIR/worker.lock"
 echo "[4/6] 測試 systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 載入與推論..."
 cd "$REPO_ROOT/apps/api"
 PYTHONPATH=. python3 - <<'PY'
-import ctypes
-from datetime import datetime, timedelta, timezone
-import os
 from pathlib import Path
 import time
+from uuid import uuid4
+from src.document_index_worker import UnsafeWorkerConfiguration
+from src.embedding_provider import ModelSpec
 from src.index_systemd_embedding import (
-    EmbeddingCleanupUnconfirmed,
     SystemdEmbeddingDeployment,
     systemd_embedding_launcher,
 )
-from src.document_index_worker import UnsafeWorkerConfiguration
-from src.vector_manifest import l2_normalize_float32
+from src.vector_manifest import encode_vector
 
 cfg = SystemdEmbeddingDeployment(mode="system")
+spec = ModelSpec(
+    provider="onnx-local",
+    model="BAAI/bge-m3",
+    revision="5617a9f61b028005a4858fdac845db406aefb181",
+    dimensions=1024,
+    input_policy="reject_over_limit",
+    normalization="l2-float32",
+)
 
 # A. 正常載入 BGE-M3、ONNX Runtime 與 MemoryDenyWriteExecute=yes 推論 + cgroup v2 populated 0 回收
 with systemd_embedding_launcher(cfg) as executor:
     deadline = time.monotonic() + 25.0
-    vecs = executor.embed_batch(
-        ["企業採購單核准流程與庫存對帳", "BGE-M3 ONNX runtime system isolation test"],
+    vecs = executor.run_batch(
+        job_id=uuid4(),
+        model_spec_hash=spec.spec_hash,
         dimensions=1024,
         deadline=deadline,
-        permit_hook=lambda _u, _i: 20.0,
+        permit_hook=lambda _u, _i: time.monotonic() + 20.0,
+        release_texts_hook=lambda: ["企業採購單核准流程與庫存對帳", "BGE-M3 ONNX runtime system isolation test"],
     )
     assert len(vecs) == 2 and len(vecs[0]) == 1024
-    _ = l2_normalize_float32(vecs[0])
+    assert len(encode_vector(vecs[0])) == 4096
 print("PASS: systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 推論與 cgroup 空檢回收通過")
 
-# B. 核心硬截止 + SIGKILL 驗證（縮短 deadline 觸發 libindex_parser_guard.so 核心計時器 SIGKILL）
+# B. 核心硬截止 + SIGKILL 驗證（於 PREPARED 後透過 permit_hook 給出 0.8s 核心硬截止，通過啟動門檻並觸發 libindex_parser_guard.so SIGKILL）
 try:
     with systemd_embedding_launcher(cfg) as executor:
-        executor.embed_batch(
-            ["trigger kernel monotonic deadline sigkill"] * 64,
+        executor.run_batch(
+            job_id=uuid4(),
+            model_spec_hash=spec.spec_hash,
             dimensions=1024,
-            deadline=time.monotonic() + 0.05,
-            permit_hook=lambda _u, _i: 0.05,
+            deadline=time.monotonic() + 20.0,
+            permit_hook=lambda _u, _i: time.monotonic() + 0.8,
+            release_texts_hook=lambda: ["trigger kernel monotonic deadline sigkill with long payload " * 10] * 64,
         )
     raise AssertionError("預期應觸發核心 SIGKILL 或逾時")
 except Exception as exc:
     print(f"PASS: 核心硬截止強制終止觸發並回收 ({type(exc).__name__}: {exc})")
 
 # C. 未知回收狀態 / 管理面失聯持久 Fence 驗證
-pending = Path("/var/lib/eaia-vector-worker/embedding.pending")
+pending = Path("/var/lib/eaia-embedding-worker/embedding.pending")
 pending.write_text("manual-acceptance-boot\neaia-vector-embedding-00000000000000000000000000000000.service\n0\n", encoding="ascii")
 try:
     with systemd_embedding_launcher(cfg):

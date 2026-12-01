@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收（`sudo` 授權實測）
+
+- **執行指令與結果**：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）全部通過並自動移除臨時部署路徑：
+  - `PASS: systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 推論與 cgroup 空檢回收通過`
+  - `PASS: 核心硬截止強制終止觸發並回收 (TimeoutError: embedding channel read deadline exceeded)`
+  - `PASS: 持久 Fence 阻擋未知回收狀態啟動 (previous embedding cleanup unconfirmed)`
+  - `[5/6]` 確認無遺留 cgroup 或 `embedding.pending`；`[6/6]` 完成清理。
+
 ## 2026-12-01 M2-03 真實 OS 故障復原、剩餘驗收準備與環境狀態分類
 
 - **真實 OS 程序 `SIGKILL`、真實 PG `pg_terminate_backend` 與管理面失聯測試（`task-1180` — PASS）**：於真實 PostgreSQL 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ `systemd --user` + 真實 `BAAI/bge-m3` ONNX 執行 `PYTHONPATH=.:tests pytest -v tests/test_vector_os_fault_recovery_postgres.py` → **3 passed**（`24.05s`）：
