@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 第二次額度交接
+
+- 0017 已提交 `316d141`，0018 已提交 `108d39a`；兩者各自的隔離測試、雙 Sol 最終覆核及 Gitleaks 結果見下方及 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
+- 官方五小時視窗剩餘 15% 時停止啟動新工作。0019 的單租戶 Worker metadata claim／lease／retry／cancel 僅進入前置設計；Security Reviewer 為 CONDITIONAL PASS，必要條件記於 [I/O 契約](M2-03-IO-CONTRACT.md)。Architect 工程契約尚待收斂，未開始 0019 Migration。該契約與本交接更新尚未提交。
+- 本機 BGE-M3 ONNX 模型與執行環境尚未下載或測試；合成資料依賴實驗已取得雙角色前置允許。真實文件處理、Qdrant 寫入／對帳、重建及發布未完成，不得宣稱 M2-03 驗收通過。
+
 ## 2026-12-01 M2-03 受控接受
 
 - 0018 新增不可變 admission 收據及初次／重建受控接受，沿用可信多租戶 API runtime；舊靜態資料不因存在而獲得接受證據。原 Session 結束不撤銷已接受 initial 工作，rebuild 需原 actor 的有效新 Session 及目前授權。
