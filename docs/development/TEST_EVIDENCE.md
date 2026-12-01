@@ -1,5 +1,24 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 靜態 metadata
+
+- WSL Ubuntu 與一次性 PostgreSQL 隔離 runner：空庫升至 0016 後，執行 `tests/test_vector_metadata_postgres.py`，**4 passed**；合成來源的正負約束、租戶、不可變性及 ACL 漂移均在測試範圍內。另一次執行驗證 0017 線上升級、離線升級及降版拒絕，執行器退出 0。
+- `python3 -B scripts/testing/run_index_grant_isolated.py --fenced`：**29 passed、37 deselected**，執行器退出 0；此測試在自身隔離 Migration 流程執行，另檢查 head 升級與重跑，不能推論所有 0017 之後的服務行為。
+- Architect 與 Security Reviewer 的 Sol High 獨立最終差異複驗通過；SQL SHA-256 `9a3709f14f4bc958b9a1fc463a3ef362795279bce3a5a676911dc141759ac928`，測試 SHA-256 `5cc352708b4f674da381c031cd796b6e5ffb98b7a38d52f017b9e7420673b110`。只覆蓋靜態 metadata，未驗證真實向量工作、部署與發布。
+
+## 2026-11-30 M2-03 純資料基礎
+
+基準 `dd25687`，僅涵蓋無 I/O 的模型介面、fake、向量及 manifest，並未建立資料庫、模型服務或 Qdrant 整合。
+
+| 環境及指令（於 `apps/api`） | 結果 | 範圍 |
+|---|---|---|
+| Windows Python 3.12，暫存目錄 pytest 9.2.0，`python -m pytest tests/test_embedding_provider.py tests/test_vector_manifest.py -q -p no:cacheprovider` | **22 passed、17 subtests passed** | 模型規格、fake、維度與有限值、完整來源集合、頁碼／摘要、build 隔離與 float32 正規化。 |
+| WSL Ubuntu，`PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/test_embedding_provider.py tests/test_vector_manifest.py -q -p no:cacheprovider` | **22 passed、17 subtests passed** | 同一提交的 Linux 單元回歸。 |
+
+Architect 與 Security Reviewer 依實際執行紀錄使用 `gpt-6.1-sol / high`，初審發現的完整性與數值問題修正後均複驗通過。證據僅涵蓋純模組；真實 Embedding、Qdrant、租戶隔離、復原及發布仍未驗收。
+
+另由 tester 在 Docker 29.9.3 啟動無持久掛載的 Qdrant `v1.13.6` 臨時容器，以隨機本機埠、合成資料及 collection scoped `prw` JWT 探測：兩租戶各自 point upsert／讀回成功，已測跨租戶 point 讀寫及 collection 刪除為 403；自身 collection 刪除為 403，但自身 point 刪除成功。Dot 向量讀回後轉為 float32 的位元一致。初次以 Python double 直接比較失敗，因 JSON 數字表示差異；另一次錯誤預期 collection 刪除可成功，後續分別確認 point 與 collection 行為。探針從標準輸入執行，未保留腳本；每輪執行容器移除，主代理另以 `docker ps -a --filter name=qdrant-probe --format '{{.Names}}'` 查無該前綴殘留。此探針未涵蓋所有 API、並行、復原或正式部署，不能作為完整隔離驗收。
+
 ## 2026-11-30 M2-02 最終覆核與隔離驗收
 
 產品程式基準為 `b0a54d1`（含 `574c3e1`），本輪只改 E2E 測試及文件。測試使用一次性合成租戶、PostgreSQL 與 MinIO。

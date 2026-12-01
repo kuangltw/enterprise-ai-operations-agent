@@ -99,7 +99,7 @@ ALTER TABLE membership_warehouse_scopes ADD CONSTRAINT fk_scope_tenant_warehouse
 
 ## 4. Knowledge（文件與索引）
 
-`0006_documents` 已建立下列 `documents`、`document_versions`、`document_acl` 資料表，並以複合外鍵限制版本、ACL 與已選 `current_version` 必須屬於同一租戶及同一文件。`0007_document_upload_state` 新增儲存狀態及租戶內唯一的可選冪等鍵；`0008_document_user_acl` 可授權單一租戶成員，成員資格撤銷時連動移除；`0009_document_index_jobs` 登錄每版本唯一的待索引工作。`public.document_chunks` 已由第 10 節 `0015_index_auth_consume` 正式建立（實際欄位含 `page_start`、`page_end`、`parser_version`、`chunker_version`、`content`；下方 `vector_point_id` 等向量檢索欄位屬 M2-03 設計規劃）。下列 DDL 為設計摘要；實際約束以 Migration 為準。
+`0006_documents` 已建立下列 `documents`、`document_versions`、`document_acl` 資料表，並以複合外鍵限制版本、ACL 與已選 `current_version` 必須屬於同一租戶及同一文件。`0007_document_upload_state` 新增儲存狀態及租戶內唯一的可選冪等鍵；`0008_document_user_acl` 可授權單一租戶成員，成員資格撤銷時連動移除；`0009_document_index_jobs` 登錄每版本唯一的待索引工作。`public.document_chunks` 已由第 10 節 `0015_index_auth_consume` 正式建立（實際欄位含 `page_start`、`page_end`、`parser_version`、`chunker_version`、`content`；下方 `vector_point_id` 等向量檢索欄位屬 M2-03 設計規劃）。`0017_vector_metadata` 新增靜態 `vector_index.grants` 與 `jobs`：以複合外鍵綁定同租戶、同版本、已完成解析與完成摘要，授權快照不可改刪，工作僅能由 pending 撤銷。此切片沒有服務權限、領用、文字讀取、向量完成或發布能力；epoch 歷史外鍵不代表目前授權有效。下列 DDL 為設計摘要；實際約束以 Migration 為準。
 
 ```sql
 CREATE TABLE documents (

@@ -1,0 +1,92 @@
+# M2-03 PostgreSQL、模型與 Qdrant I/O 候選契約
+
+> **狀態：供 Architect 與 Security Reviewer 進行 Sol High 前置覆核的候選文件。** 這份文件將既有 M2-03 設計及 0013–0016 授權語意整理成可審查的 I/O 邊界；不是已核准 Migration、SQL 簽章或實作規格。資料欄位、資料庫函式簽章、程序訊息格式和數值容差尚有未定項目。本文未宣稱任何新契約已實作或測試。
+
+## 1. 名詞與身分不可混用
+
+向量處理以獨立身分串接，但每項都有自己的用途及生命週期：
+
+| 身分 | 用途與不變條件 |
+|---|---|
+| `grant` | 可信 API 接受的不可變處理授權快照，綁定租戶、文件／版本、來源解析工作、原發起者、來源儲存世代、授權 epoch 與用途。它不是工作租約或文字放行許可。撤權或 epoch 變更後不得刷新舊 grant。 |
+| `job` | 可重試的向量處理工作，與解析工作的 `completed` 分開。該狀態只表示 Chunk 已寫回 PostgreSQL。 |
+| `lease` | 一次 claim 的持有權，由 token、generation、服務 binding 及到期時間共同識別；過期持有者不可操作接手後的工作。 |
+| `build` | 一次計算世代；每次新 claim 或重新計算均建立新 UUID。只可對同一租約重送已凍結、不可變且已核對的結果。 |
+| `permit` | 一次短期、限階段、限批次的文字放行許可，綁定 grant、完整 lease、build、模型規格及硬期限。許可本身不延長 grant 或 lease。 |
+| `head` | PostgreSQL 管理的候選 build 指標，與已發布、可查詢的文件版本／head 分開。Build 驗證不得自動發布或切換 `current_version`。 |
+| `operation` | 可對帳的外部 I/O 單位，例如批次模型輸出或 Qdrant 寫入；以 build、凍結 manifest hash 與操作識別互相綁定。 |
+
+以上是語意邊界，不預設它們必須各自成表，也不替它們指定欄位或主鍵。所有引用必須可驗證地包含租戶範圍；不可只憑 Qdrant payload 證明隔離。
+
+## 2. 建立授權、claim 與鎖序候選
+
+1. 向量 grant 由受信任入口在資料庫交易中建立，來源必須是已完成 Chunk 寫回的解析工作及其不可變入隊授權。不得由 Worker、模型程序或目前可變 owner 推導 grant。冪等重播不得刷新 grant。
+2. Claim 以單一原子資料庫操作競爭取得可領工作；成功時驗證 tenant/service binding、job、grant、目前 epoch 與來源仍有效，建立新 lease 身分及全新 build UUID。若來源、授權或隔離條件不成立則拒絕。失敗接手重新計算須使用新 build；舊 build 永不成為新 build 的寫入目標。
+3. 所有涉及來源授權的交易沿用 0015 的共同來源鎖序與鎖語意；檢查順序是先取得既有來源授權鎖並驗證 grant／epoch，再依一致次序鎖定向量 job、build/head、permit 或 operation。新鎖只能接在既有來源鎖之後。新函式不得另造反向順序，也不得以稍後讀取取代交易鎖下的檢查。
+4. 已實作的 0016 lease fencing 語意可作參考：變更或取消只能作用於同時符合 job、lease token、generation、binding 的當前持有人，並核對不可變 grant。M2-03 新函式簽章仍待設計，不代表目標部署已驗證。
+5. 發布會改變 document epoch；舊 grant 隨即不可再授權新批次。若發布後需要重建索引，由受控入口重新驗證當前 Session、使用者、租戶、角色、直接 ACL 及既有重建政策，核發新的受控 grant，捕捉當下 epoch。新 grant 的冪等鍵只識別同一請求，不得重新授權舊 grant。Owner 變更後由誰可重建仍待定。
+
+首次接受只可由已完成解析工作與原不可變 grant 推導 actor，並驗證原 epoch；不能接受呼叫端替換 actor。發布後重建候選要求目前 owner 仍為原 actor，否則拒絕；新 grant 檢查沿用 `lock_source` 的鎖序與來源條件，但以新 grant 的 epoch 驗權，原 grant 僅證明來源。新增鎖固定依序為 parse job → vector job → build → permit → operation → candidate head；同類多列依主鍵排序，短路徑不可鎖定新工作後回頭取得來源鎖。外部 I/O 不在交易內，取得所有必要鎖後以一次資料庫時鐘判斷期限。
+
+## 3. Chunk 文字讀取與短期許可
+
+- Chunk 只可由受限資料庫介面讀取指定租戶、指定版本及指定 job/build 批次；不授予一般 broker、writer 或模型程序直接讀取 Chunk 表的權限。現有 Chunk 識別以租戶、版本與 `chunk_index` 為準，不假設有 Chunk UUID。
+- 讀取前及 permit 核發前，依共同鎖序重新驗證 grant、來源 epoch、job/build、lease、服務 binding、permit 用途及剩餘期限。Permit 的資料庫交易提交是該批文字放行的授權線性化點。
+- 僅於隔離模型程序完成初始化並送達可信 READY 後，broker 才重新驗證並以一次性通道交付該批文字。READY 只證明候選執行環境初始化狀態，不能取代授權檢查。傳送後不得宣稱資料庫重驗和通道交付具原子性。
+- 不得跨批次、跨階段或跨 build 重用 permit；撤權提交後不得核發新 permit、續期或把舊 permit 用於下一批。0015 既有契約允許已核發短許可在撤權後啟動；其處理只能持續至原許可硬期限，且須遵守確認終止與回收契約。
+- Permit 到期不得晚於 lease 或原授權硬期限。每批大小、期限預算、permit 資料欄位及 READY 身分驗證格式尚待定義與覆核。
+
+## 4. 凍結、Qdrant 寫入與 unknown 對帳
+
+1. 產生向量後，先持久化完整、不可變 manifest，內容至少可重建預期 point ID、完整 payload、模型及 revision、維度、float32 向量與每個 Chunk 的對應。Manifest 尚未持久確認、欄位不完整或雜湊不符時，不得呼叫 Qdrant。
+   每次初次寫入或重送前，須在共同鎖序下重驗 grant、epoch、完整 lease、服務 binding 與 build，並核發對應階段的短許可；撤權後不得核發新許可或啟動新的跨階段寫入。已核發許可的請求可能晚到，只能影響其舊 build，不能據此發布。
+2. Point ID 必須在租戶、文件版本、Chunk 識別及 build 世代間無碰撞；舊 build 的遲到寫入只可落在自己的舊世代 ID，不能覆寫新世代 point 或改變 head。
+3. Qdrant 目標固定候選為 v1.13.6 的每租戶、每模型實體 collection。Worker 僅取得該 collection scoped `prw` JWT，不取得 admin key。此權限包含讀、寫及刪除；不可稱為 upsert-only，也不可由產品流程呼叫刪除。依既有安全判定，proxy/upsert-only 屬非阻斷強化；必要邊界是實測證明單租戶 collection scope、管理密鑰分離及 PostgreSQL 授權。Cleaner DELETE 指 MinIO 原始物件，仍禁止啟用。
+4. 建立或重用 collection 時讀回確認租戶／模型綁定、向量維度及 Dot 距離設定；不符即停止，禁止自動改寫 collection 設定。候選向量採 float32、L2 正規化、Dot 距離。
+5. Qdrant 寫入逾時、連線中斷或回覆不明時，持久記錄 operation 為結果不明；不得盲目重送或完成工作。先依凍結 manifest 讀回所有預期 point ID，逐項核對 ID、完整 payload 與向量。Count 或 upsert 回覆不足以證明完整性。缺漏、額外不符、讀取失敗或任何差異均保持 `unknown`／`mismatch` 並封鎖完成；只有全數一致才可記錄驗證證據。
+6. 浮點序列化、位元表示或比較容差尚未決定。若採容差，須由覆核確認不會把不同結果視為相同；無法證明相同時不得完成。
+
+對帳發現缺點時，在原租約與授權仍有效的前提下，只能重送已凍結 manifest 的完全相同內容；已存在點不符則標記 mismatch，不自動覆寫。租約失效後重新計算須換 build。PostgreSQL 完成以固定 operation ID、token、build 與 manifest hash 冪等，回覆不明先對帳。
+7. PostgreSQL 完成交易再次鎖定並驗證授權 epoch、grant、完整 lease、build、凍結 manifest 及 Qdrant 全量對帳證據，然後只更新內部候選狀態/head。若 commit 回覆不明，改用新的主庫連線讀回權威狀態與 operation 對帳；尚未讀到完成不是回滾證明，不得盲目重做狀態變更。孤兒 build/point 不自動刪除。
+
+## 5. 模型程序與期限／回收
+
+- 每批使用 systemd 監督的獨立 CPU 模型程序與不可變模型 revision；不在一般 Worker 內載入模型，也不以 Ollama HTTP timeout、socket close 或取消回覆代表運算停止。
+- 模型載入及合成輸入 warmup 完成後，同一推論程序安裝核心 deadline 與 TSYNC seccomp；監督器確認程序身分、隔離設定及期限，只有上述狀態可驗證後才接受 READY。文字只在 READY 後、permit 重驗通過時以一次性通道放行。
+- 父程序和模型程序均受 permit 原期限與核心 deadline 約束；到期強制終止並確認進程與受控執行範圍（含 cgroup）已回收。期限不得因重試、重連或 permit 更新而延長。
+- 管理查核、程序狀態、強制終止或 cgroup 回收任一失聯／不明時，以穩定 job／執行資源身分持久封鎖新 claim、文字放行及完成；封鎖跨 build、新租約、Worker 重啟與 binding 換代。只有可信管理面證明原受控執行範圍已回收才可解除。解除方式、持久狀態位置及核准角色尚待設計，不能以逾時推定已回收。
+- 真實模型 revision、systemd unit／cgroup 配置、硬截止實際值、資源上限、READY 認證及失聯故障復原均未在本文件驗證。
+
+## 6. 狀態隔離及發布界線
+
+候選轉移方向如下，精確狀態名稱與可重試邊界仍待覆核：
+
+| 物件 | 候選狀態／結果 |
+|---|---|
+| Job | `pending → processing → completed`；另有 `retry_wait`、`failed`、`revoked`。Lease 逾期後不可延用舊持有人身分。 |
+| Build | `collecting → frozen → verified`；另有 `write_unknown`、`abandoned`、`mismatch`。重新計算使用新世代。 |
+| Operation | `prepared → submitted/unknown → reconciled`；僅凍結的同一 operation 可安全重送，且須遵守先讀回對帳規則。名稱待定。 |
+| Head | 內部候選 head 僅由已核驗完成交易更新；對外已發布／可查詢 head 僅由既有發布契約更新。 |
+
+任何模型或 Qdrant 成功都不授與查詢權。索引完成不代表文件 `ready`，不移動 `current_version`，也不取代安全掃描、授權證據與發布交易；條件不全或結果不明時保留原可查詢版本。M2-03 不包含 Hybrid Retrieval 或問答。
+
+## 7. 待覆核的 SQL／資料及執行細節
+
+本候選刻意不捏造下列規格，須由前置設計與獨立覆核確定：
+
+- 新增的 Migration 物件、表／欄位／型別、主鍵與外鍵、唯一與檢查約束、索引、保留政策，以及 grant/job/build/head/operation 的實際儲存方式。
+- 所有新增受控 SQL 函式的 schema、精確簽章、參數順序、回傳型別、錯誤碼、owner、`SECURITY DEFINER`／`search_path`、欄位 ACL 及 broker/writer/runtime 權限矩陣；0015／0016 已實作函式提供既有鎖序與安全語意依據，不能代替新函式設計。
+- 向量 grant 的核發身分、冪等 key 持久化、撤銷表示方式、owner 變更後重建資格與文件發布後原掃描證據如何關聯。
+- 索引工作從解析完成到 vector job 的建立／重播規則，lease 長度與接手條件，持久封鎖及人工解除權限。
+- 批次大小、模型輸入上限、預留時間、deadline 數值、float32 manifest 編碼/hash 規格與向量逐項比對標準。
+- Qdrant collection 命名、JWT 建立／輪替／到期／撤銷流程，以及 v1.13.6 對 scoped `prw` 權限的實際隔離行為。
+- systemd READY 訊息認證、cgroup 回收判定、管理面失聯的持久封鎖資料結構及可信解除流程。
+
+若候選方向不可行，須帶具體證據回到審查中調整契約；不得把未定欄位或額外強化逕自轉成阻斷條件。既有授權、撤權、線性化、原硬期限、確認回收、租戶邊界、結果 unknown 不得假定成功等必要條件仍須保留。
+
+## 8. 審查與驗證狀態
+
+- **已存在的前置審查：**M2-03 DESIGN／PLAN 記錄 Architect 與 Security Reviewer 的 Sol High 結果為 CONDITIONAL PASS；範圍只容許純模型規格及向量驗證先行，未涵蓋本文完整 PostgreSQL／Qdrant／模型程序 I/O 契約。本文補上後仍待雙角色各自前置覆核，不能沿用條件式結果視為本文已核准。
+- **本文實作狀態：**僅新增候選文件；沒有改程式、Migration、測試或執行邏輯。
+- **本文測試狀態：**尚未執行測試、資料庫 Migration、Qdrant 整合、模型隔離或 E2E。文件內容與實際部署可行性仍未驗證。
+- **後續驗收：**待雙角色明確核定 I/O 契約範圍後，實作仍須按完整差異重新評分、接受必要獨立覆核，並執行合成資料 PostgreSQL／Qdrant 整合、模型程序期限／回收及授權撤權案例。本文不能替代上述證據。

@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 靜態 metadata 複驗
+
+- 恢復時官方五小時視窗剩餘 99%，工作樹接續前次 0017 草稿。依 Architect 意見補強 request／grant 去重、跨租戶 FK、rebuild、來源受引用保護及不可變測試，兩位 Sol High 對最終差異複驗均通過。
+- 主代理執行一次性 PostgreSQL 隔離測試 **4 passed**；先前執行器驗證線上升級與離線／降版拒絕並退出 0。既有 0016 租約專項 **29 passed、37 deselected**，並檢查 head 升級；詳細適用範圍見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
+- 0017 只建立靜態 metadata 與保護約束，不核發授權、領用、讀取文字、寫入 Qdrant 或發布版本。後續受限工作生命週期、模型硬截止與回收、實際向量寫入／對帳及完整驗收仍待完成。
+
 ## 2026-11-30 M2-03 啟動與前置設計
 
 - 工作樹原先乾淨；本機 `main`、既有 `dev/m2-03` 及實際查詢的遠端 `main` 均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，已切換至 `dev/m2-03`。Gitleaks 8.30.1 可執行且本機 Hook 指向 `.githooks`。官方五小時視窗開始時剩餘 98%。
@@ -7,6 +13,7 @@
 - WSL 在沙箱回報存取遭拒，文件改以 UTF-8 PowerShell 讀取；Docker 在沙箱內無法連線，授權後唯讀 `docker info` 顯示服務版本 29.9.3。M2-03 整體實作尚未完成。
 - Sol High 前置審查與執行紀錄見工作計畫；目前僅放行純模型規格、向量及 manifest，資料庫／外部 I/O 的具體契約尚待補齊。新增無 I/O 的 Provider 介面、fake、模型規格雜湊與清單驗證；暫存目錄安裝 pytest 後，在 `apps/api` 執行 `python -m pytest tests/test_embedding_provider.py tests/test_vector_manifest.py -q -p no:cacheprovider`：**22 passed、17 subtests passed**。獨立覆核指出來源集合、維度、來源追溯及極小數正規化缺陷，修正後 Architect 與 Security Reviewer 的相關差異複驗均 **PASS**。未執行整合或 E2E。
 - WSL 以授權方式可啟動且 systemd 為 running；WSL 已有 Ollama，但未列出 BGE-M3。共用 Ollama HTTP 尚未證明符合原在途終止與可確認回收契約。Qdrant `prw` 可刪同租戶索引是記錄中的權限風險；受限 gateway 屬非阻塞強化，仍須實測 collection 隔離。
+- 額度五小時剩餘 15% 時停止啟動新工作。0017 靜態 metadata 尚未提交：一次性 PostgreSQL 初版 4 passed、線上升級成功且離線／降版拒絕；安全覆核指出兩項負向測試可能被無關約束遮蔽，實作者修正後回報隔離套件 **4 passed**，但主代理尚未重跑且雙角色尚未複驗最終測試差異。SQL 初審未發現阻擋缺陷，不可據此宣稱 0017 驗收或提交。I/O 候選契約及 Qdrant 局部探針見 [契約](M2-03-IO-CONTRACT.md)與 [證據](TEST_EVIDENCE.md)。
 
 ## 2026-11-30 M2-02 Sol High 最終覆核與合併準備
 

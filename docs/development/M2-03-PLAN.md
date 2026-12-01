@@ -26,7 +26,7 @@ Sol High 前置審查補充：接手重新計算也須換世代，或只重送�
 
 模型及 Qdrant 端點由可信部署設定控制，預設拒絕外部服務與自動雲端 fallback。文字在途處理的期限及回收能力須在具體設計與實測中證明：HTTP 逾時不代表 Ollama 已停止處理。內部向量 build 完成與文件發布分離；既有掃描和發布契約未具證據時，保留 `current_version`，不將向量完成直接轉為文件 `ready`。
 
-2026-11-30 前置審查：Architect 與 Security Reviewer 均為 CONDITIONAL PASS，僅允許純模型規格與向量驗證先行；資料庫／外部 I/O 的完整契約及真實模型回收方案仍待補齊並覆核。已核對兩者執行紀錄 `turn_context` 均為 `gpt-6.1-sol / high`，分別為 `01a22d11-1138-74e2-8f69-72ca0e79b674` 與 `01a22d11-248c-7bd3-bf06-638c8717bad1`。此前以預設繼承模式啟動的角色實際為 Terra Medium，其建議未作為規範要求的 Sol High 證據。
+2026-11-30 前置審查：Architect 與 Security Reviewer 均為 CONDITIONAL PASS，純模型規格、向量及 manifest 的差異修正後複驗通過。後續對僅含 grant／job 靜態表、無服務權限或資料放行的 0017 範圍取得雙角色前置放行；真實資料授權、外部 I/O 與模型回收契約仍需具體化並覆核。已核對兩者執行紀錄 `turn_context` 均為 `gpt-6.1-sol / high`，分別為 `01a22d11-1138-74e2-8f69-72ca0e79b674` 與 `01a22d11-248c-7bd3-bf06-638c8717bad1`。此前以預設繼承模式啟動的角色實際為 Terra Medium，其建議未作為規範要求的 Sol High 證據。
 
 ## 模型初選
 

@@ -2,6 +2,8 @@
 
 更新：2026-11-30。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，工作樹乾淨。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
+M2-03 已提交純資料基礎 `dd25687`；0017 靜態 metadata 已通過隔離測試及雙角色最終差異覆核，僅建立受限資料結構，不構成可用處理授權。I/O 候選契約與測試範圍見 [M2-03 工作計畫](M2-03-PLAN.md)及 [驗收證據](TEST_EVIDENCE.md)。恢復時以實際 Git 狀態為準；真實模型、Qdrant 工作流程及發布尚未完成。
+
 ## 狀態及阻礙
 
 - 2026-11-29：主人核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
