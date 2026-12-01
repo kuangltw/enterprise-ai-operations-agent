@@ -1,5 +1,11 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 受控接受
+
+- 一次性 PostgreSQL，自空庫升至 0017 後執行 `tests/test_vector_admission_postgres.py`：**15 passed、6 skipped**；另一次性資料庫升至 0018，選取並行及等待期限案例：**6 passed、15 deselected**。被略過的並行案例由第二組執行，測試使用合成資料。
+- 另一次一次性資料庫檢查 0018 線上升級成功、離線升級及降版依預期拒絕，執行器退出 0。Architect 與 Security Reviewer 的 Sol High 最終差異複驗均 PASS；SQL SHA-256 `6a3537213f4f6ffb1d759205ce50692822895e118c3f93f5915f9365a094daa3`，測試 SHA-256 `642f6e76c7067541a2b70e004919a0336edaa38644cf055158872543ca8ceba3`。
+- 此證據只涵蓋受控接受、重播、角色／授權、撤權競態與 Session 期限，不代表已有索引 Worker、模型、Qdrant 寫入或發布；執行器清理其一次性資源。
+
 ## 2026-12-01 M2-03 靜態 metadata
 
 - WSL Ubuntu 與一次性 PostgreSQL 隔離 runner：空庫升至 0016 後，執行 `tests/test_vector_metadata_postgres.py`，**4 passed**；合成來源的正負約束、租戶、不可變性及 ACL 漂移均在測試範圍內。另一次執行驗證 0017 線上升級、離線升級及降版拒絕，執行器退出 0。

@@ -90,3 +90,22 @@
 - **本文實作狀態：**僅新增候選文件；沒有改程式、Migration、測試或執行邏輯。
 - **本文測試狀態：**尚未執行測試、資料庫 Migration、Qdrant 整合、模型隔離或 E2E。文件內容與實際部署可行性仍未驗證。
 - **後續驗收：**待雙角色明確核定 I/O 契約範圍後，實作仍須按完整差異重新評分、接受必要獨立覆核，並執行合成資料 PostgreSQL／Qdrant 整合、模型程序期限／回收及授權撤權案例。本文不能替代上述證據。
+
+## 9. 受限工作生命週期前置安全條件（2026-12-01）
+
+以下為 Security Reviewer 對下一工作包的前置設計，不表示已實作。範圍限受控接受、單租戶服務綁定及 metadata 租約，不含文字讀取、處理 permit、向量完成或發布。
+
+- 0017 的靜態資料不能自動變成可領用授權。須有不可變受控接受證據，與 grant、租戶、issuer binding 及操作綁定，僅由受限接受函式在同一交易建立；缺此證據的舊資料維持隔離。
+- Initial 從已完成解析及原 accepted grant 推導 actor、來源及原五項 epoch，不讓呼叫者替換 actor；原 Session 到期或登出不撤銷已接受工作。Rebuild 必須由原 actor 的有效新 Session、現有角色與直接 ACL 重新接受，目前 owner 不符即拒絕，並捕捉新的 epoch；原 grant 只證明來源，不能要求其舊 epoch 仍有效。相同 request 重播只對帳同一請求，不刷新授權或重試次數。
+- 經雙角色核對既有 API 信任邊界，本輪接受切片沿用可信多租戶 `agent_runtime`，僅授予兩個受控接受函式；單租戶 worker 的候選與租約能力另案設計。runtime、既有 broker、writer 都不能直接讀寫 metadata 表或取得 Chunk、物件鍵、文字、處理 permit、完成或發布能力。功能 owner 為 NOLOGIN 且只取得必要權限。持有 runtime DB 身分的可信程式可替其他仍合法租戶接受 initial metadata；不得新增轉送任意 tenant／source ID 的公開端點，未來 HTTP 必須從可信登入與租戶上下文導出並重驗。單租戶 issuer 是後續拆權強化，非本切片新增門檻。
+- 服務登入以 `session_user` 名稱與 OID、租戶及用途永久綁定，binding 換代不復活舊綁定；不得透過 GUC、tenant 參數或 `SET ROLE` 選擇租戶。Claim 在共同鎖序下驗證接受證據、epoch、來源、完整 binding 與租約條件，每次領用使用新 token 和 build UUID；來源儲存 generation 與租約世代分離。
+- Retry 使用固定錯誤碼、有限次數與 backoff；取消比對完整租約及 binding，只收斂精確舊租約而不得影響接手者。所有必要鎖取得後以一次資料庫時鐘判斷期限。此包不得產生會繞過未來模型程序回收封鎖的通用解鎖能力。
+- 驗證需涵蓋舊 metadata 拒絕、initial／rebuild、授權及 binding 的撤權與 ABA、跨租戶／角色／繼承／`SET ROLE` 越權、雙 claim、逾期接手、舊持有人拒絕、重試上限、取消冪等、交易回滾及提交結果不明對帳。
+
+### 0018 受控接受切片
+
+前置審查先放行接受能力，不含 claim／租約。新增不可變 admission 收據，複合外鍵綁定 tenant、grant 與 job；只有受控函式可與新 grant／pending job 同交易建立，0017 無收據舊列不得採認。`agent_vector_owner` 為限權 NOLOGIN。公開 `accept_initial(t,source_job,model_hash,request_key)` 及 `accept_rebuild(t,actor,session_id,source_job,model_hash,request_key)`，只授予 `agent_runtime` 執行；返回 grant、job、`accepted/replay` 與狀態，不回傳文字或儲存鍵。
+
+依共同鎖序取得 maintenance shared lock、user、rebuild 的 session、tenant、membership、document、直接 ACL、version、live storage key、stored attempt、source parse job，再取得 request advisory lock，重播時再鎖 vector job；所有可能等待的鎖與 INSERT 完成後，以一次 DB 時鐘判斷期限，逾期回滾。Initial 重驗原五項 epoch；rebuild 驗原 actor 的新有效 Session 並擷取目前五項 epoch，不直接呼叫以舊 epoch 判斷的 `lock_source()`。來源已完成、目前 owner 與直接 ACL、stored/live generation 均須有效。此判定不保證 durable COMMIT 一定發生在 Session 到期前。
+
+相同 tenant/request 只有 kind、source job 與 model hash 全相符才回傳原結果，不刷新 epoch 或重試狀態；缺 admission 的靜態列拒絕採認。不同 request 對同來源／模型重複 initial 拒絕，重新授權使用新 rebuild 請求。公開函式 `SECURITY DEFINER`、固定 `search_path=pg_catalog,pg_temp`；私有 helper 不授予 runtime。錯誤不含原文、儲存鍵或敏感參數。詳細角色閉包與測試需依最終 Migration 驗證；此設計不放行資料讀取、模型或 Qdrant。

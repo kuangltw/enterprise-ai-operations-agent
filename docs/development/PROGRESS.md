@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 受控接受
+
+- 0018 新增不可變 admission 收據及初次／重建受控接受，沿用可信多租戶 API runtime；舊靜態資料不因存在而獲得接受證據。原 Session 結束不撤銷已接受 initial 工作，rebuild 需原 actor 的有效新 Session 及目前授權。
+- Security Reviewer 發現危險角色鏈漏拒 `agent_auth_epoch_owner`，已修正並補角色繼承測試；兩位 Sol High 就鎖序收斂，修正後對完整差異均 **PASS**。Architect 建議日後以 rebuild 增加停權等獨立負向案例，列非阻擋補強。
+- 主代理於一次性 PostgreSQL 執行基本測試 **15 passed、6 skipped**；在另一資料庫執行被略過的並行／等待測試 **6 passed、15 deselected**。線上升級、離線升級與降版拒絕檢查退出 0。[證據](TEST_EVIDENCE.md)
+- 本機模型程序僅完成雙角色前置設計，合成依賴實驗獲准但尚未執行。[候選設計](M2-03-EMBEDDING-RUNNER.md)；正式資料放行、Worker claim、Qdrant 寫入與發布均尚未完成。
+
 ## 2026-12-01 M2-03 靜態 metadata 複驗
 
 - 恢復時官方五小時視窗剩餘 99%，工作樹接續前次 0017 草稿。依 Architect 意見補強 request／grant 去重、跨租戶 FK、rebuild、來源受引用保護及不可變測試，兩位 Sol High 對最終差異複驗均通過。
