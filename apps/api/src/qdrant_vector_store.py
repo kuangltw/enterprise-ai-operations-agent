@@ -1,0 +1,271 @@
+"""Qdrant v1.13.6 向量寫入與全量讀回對帳客戶端。
+
+契約重點：
+1. 每租戶、每模型獨立實體 collection，僅使用該 collection scoped prw JWT（無 admin key）。
+2. 建立或重用 collection 時讀回確認 dimensions 與 Dot 距離；不符即拒絕，禁止自動改寫。
+3. 寫入後必須依凍結 manifest 逐點讀回驗證 point ID、完整 payload 與 float32 位元一致性；
+   任何缺點、mismatch 或讀取失敗均不得宣告完成。
+"""
+
+from dataclasses import dataclass
+import hashlib
+import http.client
+import json
+import re
+import struct
+from typing import Any, Mapping
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+
+from .vector_manifest import Manifest, ManifestChunk
+
+
+class QdrantStoreError(RuntimeError):
+    """Qdrant 連線或協定錯誤。"""
+
+
+class QdrantCollectionMismatchError(QdrantStoreError):
+    """Collection 維度、距離設定或租戶綁定不符。"""
+
+
+class QdrantWriteUnknownError(QdrantStoreError):
+    """寫入逾時、連線中斷或回覆不明，必須先對帳。"""
+
+
+@dataclass(frozen=True)
+class QdrantCollectionConfig:
+    """不可變 Qdrant collection 規格。"""
+
+    collection_name: str
+    tenant_id: str
+    model_spec_hash: str
+    dimensions: int
+    distance: str = "Dot"
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", self.collection_name):
+            raise ValueError("invalid collection_name")
+        if not self.tenant_id.strip() or not self.model_spec_hash.strip():
+            raise ValueError("collection_name, tenant_id, and model_spec_hash are required")
+        if self.distance != "Dot":
+            raise ValueError("only Dot distance is supported")
+        if type(self.dimensions) is not int or not 1 <= self.dimensions <= 65536:
+            raise ValueError("invalid dimensions")
+
+
+@dataclass(frozen=True)
+class QdrantReconcileResult:
+    """Qdrant 讀回對帳結果，對應 0020 operations 狀態轉移。"""
+
+    next_state: str  # 'reconciled' | 'unknown' | 'mismatch'
+    readback_outcome: str  # 'matched' | 'missing_points' | 'read_failed' | 'point_mismatch' | 'collection_mismatch'
+    verified_point_count: int | None
+    verification_hash: str | None
+
+
+def _float32_list_from_bytes(raw: bytes) -> list[float]:
+    count = len(raw) // 4
+    return [struct.unpack("<f", raw[i * 4 : (i + 1) * 4])[0] for i in range(count)]
+
+
+def _float32_bytes_from_floats(values: list[Any]) -> bytes:
+    out = bytearray()
+    for v in values:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError("non-numeric vector value in Qdrant readback")
+        out.extend(struct.pack("<f", float(v)))
+    return bytes(out)
+
+
+def expected_point_payload(manifest: Manifest, chunk: ManifestChunk) -> dict[str, Any]:
+    """產生與凍結 manifest 嚴格綁定之不可變 point payload（不含原文）。"""
+    return {
+        "tenant_id": manifest.tenant_id,
+        "document_id": manifest.document_id,
+        "version_id": manifest.version_id,
+        "storage_generation": manifest.storage_generation,
+        "build_id": str(manifest.build_id),
+        "model_spec_hash": manifest.model_spec_hash,
+        "source_completion_hash": manifest.source_completion_hash,
+        "manifest_hash": manifest.manifest_hash,
+        "parser_version": manifest.parser_version,
+        "chunker_version": manifest.chunker_version,
+        "chunk_index": chunk.index,
+        "page_start": chunk.page_start,
+        "page_end": chunk.page_end,
+        "content_hash": chunk.content_hash,
+    }
+
+
+class QdrantVectorStore:
+    """使用 collection scoped prw JWT 存取 Qdrant REST API。"""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_token: str,
+        config: QdrantCollectionConfig,
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._api_token = api_token
+        self.config = config
+        self.timeout_seconds = timeout_seconds
+
+    def _request(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Accept": "application/json",
+            "api-key": self._api_token,
+        }
+        data: bytes | None = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        req = urllib_request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib_request.urlopen(req, timeout=self.timeout_seconds) as resp:
+                raw = resp.read().decode("utf-8")
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise QdrantWriteUnknownError("unexpected Qdrant response type")
+                return parsed
+        except urllib_error.HTTPError as exc:
+            raise QdrantStoreError(f"Qdrant HTTP {exc.code} on {method} {path}") from exc
+        except (
+            urllib_error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            OSError,
+        ) as exc:
+            raise QdrantWriteUnknownError(f"Qdrant transport error on {method} {path}") from exc
+
+    def ensure_collection_verified(self, *, create_if_missing: bool = True) -> None:
+        """建立（若允許）並讀回確認 collection 維度與 Dot 距離設定完全相符。"""
+        col = self.config.collection_name
+        try:
+            info = self._request("GET", f"/collections/{col}")
+        except QdrantStoreError as exc:
+            if "HTTP 404" not in str(exc) or not create_if_missing:
+                raise
+            self._request(
+                "PUT",
+                f"/collections/{col}",
+                {"vectors": {"size": self.config.dimensions, "distance": self.config.distance}},
+            )
+            info = self._request("GET", f"/collections/{col}")
+
+        vectors_cfg = (
+            info.get("result", {})
+            .get("config", {})
+            .get("params", {})
+            .get("vectors", {})
+        )
+        if (
+            not isinstance(vectors_cfg, dict)
+            or vectors_cfg.get("size") != self.config.dimensions
+            or vectors_cfg.get("distance") != self.config.distance
+        ):
+            raise QdrantCollectionMismatchError(
+                f"collection {col} config mismatch: got {vectors_cfg!r}"
+            )
+
+    def upsert_manifest_batch(self, manifest: Manifest, batch_start: int, batch_end: int) -> None:
+        """將凍結 manifest 指定批次寫入 Qdrant；僅限傳送 float32 向量與無原文 payload。"""
+        if batch_start < 0 or batch_end < batch_start:
+            raise ValueError("invalid batch range")
+        if manifest.tenant_id != self.config.tenant_id or manifest.model_spec_hash != self.config.model_spec_hash:
+            raise QdrantCollectionMismatchError("manifest tenant/model does not match collection config")
+        if manifest.dimensions != self.config.dimensions:
+            raise QdrantCollectionMismatchError("manifest dimensions mismatch")
+        selected = [c for c in manifest.chunks if batch_start <= c.index <= batch_end]
+        if len(selected) != (batch_end - batch_start + 1):
+            raise ValueError("incomplete manifest chunks for batch")
+        points = [
+            {
+                "id": str(chunk.point_id),
+                "vector": _float32_list_from_bytes(chunk.vector_bytes),
+                "payload": expected_point_payload(manifest, chunk),
+            }
+            for chunk in selected
+        ]
+        try:
+            res = self._request(
+                "PUT",
+                f"/collections/{self.config.collection_name}/points?wait=true",
+                {"points": points},
+            )
+        except QdrantStoreError as exc:
+            raise QdrantWriteUnknownError("Qdrant upsert failed or outcome unknown") from exc
+        status = res.get("result", {}).get("status")
+        if res.get("status") != "ok" or status not in ("completed", "acknowledged"):
+            raise QdrantWriteUnknownError(f"Qdrant upsert unconfirmed status: {status!r}")
+
+    def reconcile_manifest_batch(self, manifest: Manifest, batch_start: int, batch_end: int) -> QdrantReconcileResult:
+        """依凍結 manifest 逐點讀回並核對 collection、point ID、完整 payload 與 float32 位元一致性。"""
+        if batch_start < 0 or batch_end < batch_start:
+            raise ValueError("invalid batch range")
+        if (
+            manifest.tenant_id != self.config.tenant_id
+            or manifest.model_spec_hash != self.config.model_spec_hash
+            or manifest.dimensions != self.config.dimensions
+        ):
+            return QdrantReconcileResult("mismatch", "collection_mismatch", None, None)
+        try:
+            self.ensure_collection_verified(create_if_missing=False)
+        except QdrantCollectionMismatchError:
+            return QdrantReconcileResult("mismatch", "collection_mismatch", None, None)
+        except QdrantStoreError:
+            return QdrantReconcileResult("unknown", "read_failed", None, None)
+
+        selected = [c for c in manifest.chunks if batch_start <= c.index <= batch_end]
+        expected_ids = [str(c.point_id) for c in selected]
+        try:
+            resp = self._request(
+                "POST",
+                f"/collections/{self.config.collection_name}/points",
+                {"ids": expected_ids, "with_payload": True, "with_vector": True},
+            )
+        except QdrantStoreError:
+            return QdrantReconcileResult("unknown", "read_failed", None, None)
+
+        returned = resp.get("result")
+        if not isinstance(returned, list):
+            return QdrantReconcileResult("unknown", "read_failed", None, None)
+
+        by_id: dict[str, dict[str, Any]] = {}
+        for item in returned:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                by_id[item["id"]] = item
+
+        present_count = sum(1 for pid in expected_ids if pid in by_id)
+        if present_count < len(expected_ids):
+            return QdrantReconcileResult("unknown", "missing_points", present_count, None)
+
+        hasher = hashlib.sha256()
+        for chunk in selected:
+            pid = str(chunk.point_id)
+            point = by_id[pid]
+            if point.get("payload") != expected_point_payload(manifest, chunk):
+                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+            vec = point.get("vector")
+            if not isinstance(vec, list) or len(vec) != manifest.dimensions:
+                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+            try:
+                actual_bytes = _float32_bytes_from_floats(vec)
+            except ValueError:
+                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+            if actual_bytes != chunk.vector_bytes:
+                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+            hasher.update(pid.encode("ascii"))
+            hasher.update(actual_bytes)
+
+        return QdrantReconcileResult(
+            next_state="reconciled",
+            readback_outcome="matched",
+            verified_point_count=len(expected_ids),
+            verification_hash=hasher.hexdigest(),
+        )

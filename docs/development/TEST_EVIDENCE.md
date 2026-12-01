@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 向量處理、Qdrant 對帳與端對端整合（0020 + Python + Qdrant v1.13.6）
+
+- 一次性 PostgreSQL 16，自空庫升至 `0019_vector_worker_claim` 後執行 `tests/test_vector_processing_postgres.py`：**6 passed**（`1.46s`），涵蓋 `stage_permits` 單次放行／防重疊、`public.document_chunks` 欄級隔離與 `ENABLE ALWAYS` 不可變、五維撤權立即攔截 `read_chunk_batch`、`execution_blocks` 跨綁定／重啟持久封鎖與僅特權 `origin` 解除、`unknown(missing_points)` 多跳遞迴對帳鏈／防拆分重疊／`mismatch` 阻擋及 `candidate_heads` 單調不倒退。
+- 另一次性資料庫檢查 `0019 -> ! alembic upgrade head --sql -> alembic upgrade head (0020) -> ! alembic downgrade -1` 退出 0。SQL SHA-256 `b260d98aa5fe02645d894e7524138ebbd70c6aa467d13e8de6b4654c8821e4fb`。
+- 單元測試（WSL，`apps/api`）：`python3 -m pytest tests/test_qdrant_vector_store.py tests/test_vector_embedding_runner.py tests/test_embedding_provider.py tests/test_vector_manifest.py -q -p no:cacheprovider` → **27 passed、17 subtests passed**（`0.53s`），涵蓋離線模型清單 SHA-256／symlink／路徑逸出驗證、UTF-8／NUL 邊界、持久 fence 阻擋與 Qdrant 缺點／mismatch 偵測。
+- 真實 PostgreSQL 16 (`0020`) + 真實 Qdrant `v1.13.6` (`QDRANT__SERVICE__JWT_RBAC=true`) 隔離端對端測試：`python3 -B scripts/testing/run_vector_e2e_isolated.py` → **1 passed**（`0.92s`），實測 `initial`（1024 維 `FakeEmbeddingProvider` + `FencedEmbeddingRunner`、2 批 `embed`、`Dot` + float32 位元讀回對帳、`candidate_heads` v1）、collection-scoped `prw` JWT 跨租戶 403 與刪 collection 403、`public.documents.current_version`／`indexing_status` 未變，以及 `membership_epoch` 異動後 `accept_rebuild` 完成 `head_version=2`（保留舊點共 8 points）。
+- **未涵蓋限制**：本機尚未下載 BAAI BGE-M3 2.29 GB ONNX 權重或安裝 `onnxruntime`／`tokenizers`（真實模型推論與 systemd cgroup 硬截止實測尚待補齊）；審查於 AGY 環境由 `pro` 唯讀子代理執行，非 Codex `gpt-6.1-sol / high`。
+
 ## 2026-12-01 M2-03 單租戶 Worker 領用（0019）
 
 - 一次性 PostgreSQL，自空庫升至 `0018_vector_admission` 後執行 `tests/test_vector_worker_claim_postgres.py`：基本／權限閉包／雙向角色互斥／OID 綁定／非空 `0018` 升級／`cancel_lease` 三原因收斂／五維 Epoch 與 ABA／`claim_nonce` 跨 binding／完整重試上限測試 **18 passed、3 deselected**（`4.45s`）。

@@ -110,6 +110,13 @@
 
 相同 tenant/request 只有 kind、source job 與 model hash 全相符才回傳原結果，不刷新 epoch 或重試狀態；缺 admission 的靜態列拒絕採認。不同 request 對同來源／模型重複 initial 拒絕，重新授權使用新 rebuild 請求。公開函式 `SECURITY DEFINER`、固定 `search_path=pg_catalog,pg_temp`；私有 helper 不授予 runtime。錯誤不含原文、儲存鍵或敏感參數。詳細角色閉包與測試需依最終 Migration 驗證；此設計不放行資料讀取、模型或 Qdrant。
 
+### 0020 向量處理、對帳與候選 Head（已實作，AGY `pro` 雙角色 CONDITIONAL PASS）
+
+已於 [0020_vector_processing.py](../../apps/api/migrations/versions/0020_vector_processing.py) 與 [0020_vector_processing.sql](../../apps/api/migrations/versions/0020_vector_processing.sql) 實作階段許可、受控區塊讀取、持久執行封鎖、清單／Qdrant 對帳與 `candidate_heads` 完成交易，並搭配 [vector_embedding_runner.py](../../apps/api/src/vector_embedding_runner.py)、[qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py) 與 [vector_index_worker.py](../../apps/api/src/vector_index_worker.py) 完成 `initial`／`rebuild` 整合。
+
+- **受控讀取與許可**：`agent_vector_owner` 僅具 `public.document_chunks` 欄級 `SELECT`（表上掛載 `ENABLE ALWAYS` 不可變觸發器），`agent_vector_worker` 維持零直接表／欄權限；`read_chunk_batch` 強制重驗 `lock_source`、無 `execution_blocks` 與有效 `'embed'` 許可後單次放行並轉為 `'consumed'`。
+- **持久封鎖與 Qdrant 對帳**：`execution_blocks` 跨 build／租約／binding／重啟阻擋 `claim` 與後續階段，僅限特權 `origin` 帶證據單向解除；Qdrant 寫入與全量 float32 位元讀回對帳（`unknown(missing_points)` 才可重送，`mismatch` 封鎖完成）完全與 `documents.current_version` 發布隔離。
+
 ### 0019 Worker 領用機制（已實作並通過 AGY `pro` 雙角色覆驗）
 
 已於 [0019_vector_worker_claim.py](../../apps/api/migrations/versions/0019_vector_worker_claim.py) 與 [0019_vector_worker_claim.sql](../../apps/api/migrations/versions/0019_vector_worker_claim.sql) 實作單租戶 Worker metadata `worker_ready`、`candidates`、`claim`、`retry_job`、`cancel_lease` 與唯讀 `reconcile_lease`，範圍不含 Chunk 文字讀取、`storage_key` 揭露、處理 `permit`、模型推論、Qdrant 寫入、`verified`/`completed` 或發布。

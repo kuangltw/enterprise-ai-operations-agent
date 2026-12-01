@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-01 M2-03 0020 向量處理、Embedding 執行器與 Qdrant 端對端整合
+
+- 完成 `0020_vector_processing` 前置雙角色設計（AGY `pro` `architect` 與 `security-reviewer` 皆為 CONDITIONAL PASS），實作 [0020_vector_processing.py](../../apps/api/migrations/versions/0020_vector_processing.py) 與 [0020_vector_processing.sql](../../apps/api/migrations/versions/0020_vector_processing.sql)，包含 `execution_blocks`、`stage_permits`、`manifests`、`operations`、`candidate_heads`、`public.document_chunks` 不可變觸發器與 8 支受控 Worker RPC。
+- 實作本機離線 Embedding 執行器與持久清理 fence（[vector_embedding_runner.py](../../apps/api/src/vector_embedding_runner.py)）、Qdrant `v1.13.6` 寫入與逐點 float32 讀回對帳（[qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py)）及單租戶向量 Worker 編排器（[vector_index_worker.py](../../apps/api/src/vector_index_worker.py)）。
+- 實測結果：PostgreSQL 隔離測試 **6 passed**（`0019 -> ! --sql -> 0020 -> ! downgrade -1` 退出 0）；Python 單元測試 **27 passed, 17 subtests passed**；真實 PostgreSQL (`0020`) + 真實 Qdrant `v1.13.6` (`JWT_RBAC=true`) 隔離端對端測試 **1 passed**（涵蓋 `initial`、`rebuild`、collection-scoped `prw` JWT 403 隔離與發布欄位未更動）。
+- AGY `pro` 雙角色最終覆核皆為 **CONDITIONAL PASS**，已依條件修正 `0020` `WITH RECURSIVE` 多跳對帳鏈、`begin_qdrant_operation` 重播／防拆分、`reconcile_qdrant_operation` 鎖序、`block_execution` 租約查詢、Postflight 欄權限與 Python 用戶端／Worker 防護並完成全數重測。已知未完成／驗收限制：1) BGE-M3 2.29 GB ONNX 模型檔與 `onnxruntime`/`tokenizers` 尚未下載安裝，真實模型推論與 `systemd` 隔離子程序／cgroup 硬截止實測仍待目標環境補齊（目前未達正式資料放行條件）；2) 本輪獨立審查由 AGY `pro` 唯讀子代理執行，無法提供原 Codex `gpt-6.1-sol / high` 覆核證據。
+
 ## 2026-12-01 M2-03 0019 單租戶 Worker 領用實作與測試
 
 - 接續 `6ff7977`，於 AGY 環境由 `architect` 與 `security-reviewer`（`Model: "pro"`、唯讀 `EnableWriteTools: false`）完成 0019 工程與資安前置設計（皆為 CONDITIONAL PASS）。

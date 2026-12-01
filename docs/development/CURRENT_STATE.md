@@ -1,8 +1,8 @@
 # 當前交接摘要
 
-更新：2026-11-30。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，工作樹乾淨。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
+更新：2026-12-01。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，工作樹乾淨。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
-M2-03 純資料基礎 `dd25687`、0017 靜態 metadata `316d141`、0018 受控接受 `108d39a` 與 0019 單租戶 Worker 領用已實作並通過隔離 PostgreSQL 測試（基本 18 passed、並發 3 passed）及 AGY `pro` 雙角色覆驗（限 AGY 環境，非 Codex `gpt-6.1-sol / high`）。本機模型程序只有[候選設計](M2-03-EMBEDDING-RUNNER.md)，真實模型、Qdrant 工作流程、向量重建整合與發布尚未完成。
+M2-03 純資料基礎 `dd25687`、0017 靜態 metadata `316d141`、0018 受控接受 `108d39a` 與 0019 單租戶 Worker 領用 `5eef1c8` 已提交；0020 向量處理、本機 Embedding 執行器、Qdrant `v1.13.6` 寫入對帳與 `initial`/`rebuild` 端對端整合已完成實作與修正後重測（PostgreSQL 6 passed、單元 27 passed + 17 subtests、PostgreSQL+Qdrant E2E 1 passed），AGY `pro` 雙角色覆核為 **CONDITIONAL PASS**（限 AGY 環境，非 Codex `gpt-6.1-sol / high`）。尚未下載安裝真實 2.29 GB BGE-M3 ONNX 模型與 `onnxruntime`、亦未接線真實 `systemd` 隔離子程序／cgroup 硬截止實測（正式資料放行條件維持未解除），且文件發布契約維持未自動切換 `current_version`。
 
 ## 狀態及阻礙
 
