@@ -67,9 +67,10 @@ class EmbeddingCleanupUnconfirmed(RuntimeError):
 
 @dataclass(frozen=True)
 class SystemdEmbeddingDeployment:
-    """Embedding systemd 執行器部署設定；正式環境使用 `mode='system'`，rootless 整合測試可使用 `mode='user'`。"""
+    """Embedding systemd 執行器部署設定；正式環境強制使用 `mode='system'`，rootless 測試模式須顯式設定 `allow_user_mode_for_tests=True`。"""
 
     mode: str = "system"
+    allow_user_mode_for_tests: bool = False
     state_dir: Path = _STATE
     launcher_path: str = _LAUNCHER
     rootfs_path: str = _ROOTFS
@@ -85,9 +86,35 @@ class SystemdEmbeddingDeployment:
 
     def __post_init__(self) -> None:
         if self.mode not in {"system", "user"}:
-            raise ValueError("deployment mode must be 'system' or 'user'")
-        if self.startup_timeout_seconds <= 0:
-            raise ValueError("startup_timeout_seconds must be positive")
+            raise UnsafeWorkerConfiguration("deployment mode must be 'system' or 'user'")
+        if not 0 < self.startup_timeout_seconds <= 120:
+            raise UnsafeWorkerConfiguration("startup_timeout_seconds must be in (0, 120]")
+        if self.mode == "user":
+            if not self.allow_user_mode_for_tests:
+                raise UnsafeWorkerConfiguration("systemd user mode requires explicit allow_user_mode_for_tests=True")
+        else:
+            if (
+                self.state_dir != _STATE
+                or self.launcher_path != _LAUNCHER
+                or self.rootfs_path != _ROOTFS
+                or self.model_dir != "/opt/models/bge-m3"
+                or self.manifest_path != "/opt/models/bge-m3.manifest.json"
+                or self.guard_so != "/opt/libindex_parser_guard.so"
+            ):
+                raise UnsafeWorkerConfiguration("system deployment paths must not be overridden")
+
+    def resolved_host_manifest_path(self) -> Path:
+        """回傳宿主機端安全檢查用 manifest 路徑（system 模式限定位於 rootfs 內且不允許 symlink）。"""
+        if self.mode == "system":
+            rootfs = Path(self.rootfs_path).resolve(strict=True)
+            candidate = rootfs / self.manifest_path.lstrip("/")
+            if candidate.is_symlink():
+                raise UnsafeWorkerConfiguration("system manifest must not be a symlink")
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_relative_to(rootfs):
+                raise UnsafeWorkerConfiguration("system manifest escapes rootfs")
+            return resolved
+        return Path(self.manifest_path)
 
 
 class _ExecutionFence:

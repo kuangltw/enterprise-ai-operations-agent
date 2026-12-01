@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 0021 覆核修正實測（PostgreSQL 16 + Qdrant v1.13.6 + BGE-M3 + systemd --user）
+
+- **Migration 0021 與降版保護（`task-905`）**：一次性 PostgreSQL 16 容器內執行 `alembic upgrade head`（升至 `0021_vector_manifest_persistence`）成功，且 `(! alembic downgrade -1)` 驗證拋出 `向量模型綁定與完整清單持久化禁止降版` 並拒絕降版。
+- **0021 P1/P2 修正隔離整合與 E2E（`task-905`）**：於真實 PostgreSQL 16（`0021`）+ 真實 Qdrant `v1.13.6`（`JWT_RBAC=true`）+ 真實 `BAAI/bge-m3` ONNX 執行 `PYTHONPATH=.:tests pytest -v tests/test_vector_manifest_persistence_postgres.py tests/test_vector_e2e_real_bge_m3.py tests/test_vector_e2e_postgres_qdrant.py` → **10 passed**（`58.24s`），涵蓋 P1-1 DB／Worker 租戶／模型／collection 綁定、P1-2 去繞過與雙重 `mode="user"` 旗標檢查、P1-3 寫入中斷重啟後同 `operation_id` 重建對帳（含過期 `qdrant_write` permit 復原）、P2-1 多世代 `reconcile_build`（以 `completed_build_id` 判定）、`model_registry` 拒斥與閉包及全部 5 項 E2E（`initial`/`rebuild`、撤權、持久化封鎖、`QdrantWriteUnknownError` 與 `complete_build` 斷線對帳）。
+- **單元與 `systemd --user` 隔離回歸（`task-934`）**：於 `apps/api` 執行 `PYTHONPATH=.:tests pytest -q tests/test_index_systemd_embedding.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_document_index_broker.py` → **53 passed, 33 subtests passed**（`22.97s`，0 skipped），涵蓋 `rebuild_manifest_from_persisted` 無漂移驗證／篡改拒斥與 `SystemdEmbeddingDeployment` `mode="system"` 路徑鎖定測試。
+- **映像與模型摘要**：`embedding_runner.Dockerfile` 本機驗證映像 `sha256:2114b7551a0076f3e3280bd828e31977184dc54578c0ae292aa1cbccabddf4c0`（`python3 -IB` 匯入通過）；模型位於 Git 外部 `/tmp/eaia-models/bge-m3-5617a9f6`（`BAAI/bge-m3` `MIT`，`5617a9f61b028005a4858fdac845db406aefb181`，8 檔 SHA-256 驗證）。
+- **雙角色覆核與剩餘限制**：AGY `pro` 唯讀 `architect`（`573b9270`）與 `security-reviewer`（`545dde70`）皆判定 **CONDITIONAL PASS**。未實測項目（不得宣稱通過）：(1) 正式 `mode="system"` + `RootDirectory` + `MemoryDenyWriteExecute=yes` 實機驗證（WSL 無 passwordless `sudo`）；(2) 官方 `FlagEmbedding` / PyTorch dense 向量數值一致性對照；(3) Codex `gpt-6.1-sol / high` 獨立覆核紀錄。
+
 ## 2026-12-01 M2-03 真實 BGE-M3 ONNX、systemd 隔離與完整 E2E 實測
 
 - **模型來源與完整性**：`BAAI/bge-m3` ONNX（授權 `MIT`，固定 revision `5617a9f61b028005a4858fdac845db406aefb181`，存於 Git 外部 `/tmp/eaia-models/bge-m3-5617a9f6`），8 檔逐一核對 SHA-256（`model.onnx` `f8425123...`、`model.onnx_data` `1eebfb28...`、`tokenizer.json` `6710678b...` 等）；依賴釘選 `onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`。

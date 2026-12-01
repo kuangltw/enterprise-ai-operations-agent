@@ -61,7 +61,7 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = _make_state_dir(Path(tmp))
             (state_dir / "embedding.pending").write_text("boot\nunit\njob\n", encoding="ascii")
-            cfg = SystemdEmbeddingDeployment(mode="user", state_dir=state_dir)
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
             with self.assertRaisesRegex(UnsafeWorkerConfiguration, "previous embedding cleanup unconfirmed"):
                 with systemd_embedding_launcher(cfg):
                     pass
@@ -69,7 +69,7 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
     def test_existing_pending_not_cleared_by_run_batch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = _make_state_dir(Path(tmp))
-            cfg = SystemdEmbeddingDeployment(mode="user", state_dir=state_dir)
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
             with systemd_embedding_launcher(cfg) as executor:
                 (state_dir / "embedding.pending").write_text("boot\nunit\njob\n", encoding="ascii")
                 with self.assertRaises(FileExistsError):
@@ -85,7 +85,7 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
     def test_reap_timeout_then_kill_confirmed_clears_fence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = _make_state_dir(Path(tmp))
-            cfg = SystemdEmbeddingDeployment(mode="user", state_dir=state_dir)
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
             with systemd_embedding_launcher(cfg) as executor:
                 with patch.object(executor, "_start_unit", side_effect=TimeoutError("reap timeout")), \
                      patch.object(executor, "_kill_and_reap", return_value=True):
@@ -102,7 +102,7 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
     def test_cleanup_unconfirmed_preserves_pending_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = _make_state_dir(Path(tmp))
-            cfg = SystemdEmbeddingDeployment(mode="user", state_dir=state_dir)
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
             with systemd_embedding_launcher(cfg) as executor:
                 with patch.object(executor, "_start_unit", side_effect=RuntimeError("boom")), \
                      patch.object(executor, "_kill_and_reap", return_value=False):
@@ -128,6 +128,14 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
         bad = subprocess.run(["sh", str(script), "check-empty", "bad"], capture_output=True, text=True, check=False)
         self.assertEqual(bad.returncode, 2)
 
+    def test_system_deployment_rejects_overridden_paths_and_state_dir(self) -> None:
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            SystemdEmbeddingDeployment(mode="system", state_dir=Path("/tmp/custom-state"))
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            SystemdEmbeddingDeployment(mode="system", model_dir="/tmp/other-model")
+        with self.assertRaises(UnsafeWorkerConfiguration):
+            SystemdEmbeddingDeployment(mode="system", rootfs_path="/tmp/other-rootfs")
+
 
 @unittest.skipUnless(
     _systemd_user_available() and _real_assets_available(),
@@ -139,6 +147,7 @@ class IndexSystemdEmbeddingIntegrationTests(unittest.TestCase):
     def _deployment(self, state_dir: Path) -> SystemdEmbeddingDeployment:
         return SystemdEmbeddingDeployment(
             mode="user",
+            allow_user_mode_for_tests=True,
             state_dir=state_dir,
             model_dir=str(_MODEL_DIR),
             manifest_path=str(_MANIFEST),

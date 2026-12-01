@@ -100,3 +100,62 @@ def test_rejects_invalid_hashes_and_page_ranges():
     for start, end in ((0, 1), (2, 1), (True, 2), (1, False)):
         with pytest.raises(ValueError):
             build_manifest(BUILD, chunks=[replace(chunk(1), page_start=start, page_end=end), chunk(2)], **KW)
+
+
+def test_rebuild_manifest_from_persisted_preserves_exact_bytes_and_rejects_tampering():
+    from src.vector_manifest import PersistedChunk, rebuild_manifest_from_persisted
+
+    base = build_manifest(BUILD, chunks=[chunk(0), chunk(1)], **dict(KW, expected_indices=[0, 1]))
+    persisted = [
+        PersistedChunk(c.index, c.page_start, c.page_end, c.content_hash, c.point_id, c.vector_bytes)
+        for c in base.chunks
+    ]
+    rebuilt = rebuild_manifest_from_persisted(
+        BUILD,
+        tenant_id=KW["tenant_id"],
+        document_id=KW["document_id"],
+        version_id=KW["version_id"],
+        storage_generation=KW["storage_generation"],
+        model_spec=SPEC,
+        source_completion_hash=KW["source_completion_hash"],
+        parser_version=KW["parser_version"],
+        chunker_version=KW["chunker_version"],
+        expected_point_count=2,
+        expected_manifest_hash=base.manifest_hash,
+        chunks=persisted,
+    )
+    assert rebuilt.manifest_hash == base.manifest_hash
+    assert [c.vector_bytes for c in rebuilt.chunks] == [c.vector_bytes for c in base.chunks]
+
+    with pytest.raises(ValueError, match="manifest_hash mismatch"):
+        rebuild_manifest_from_persisted(
+            BUILD,
+            tenant_id=KW["tenant_id"],
+            document_id=KW["document_id"],
+            version_id=KW["version_id"],
+            storage_generation=KW["storage_generation"],
+            model_spec=SPEC,
+            source_completion_hash=KW["source_completion_hash"],
+            parser_version=KW["parser_version"],
+            chunker_version=KW["chunker_version"],
+            expected_point_count=2,
+            expected_manifest_hash="0" * 64,
+            chunks=persisted,
+        )
+
+    tampered_pid = [replace(persisted[0], point_id=BUILD), persisted[1]]
+    with pytest.raises(ValueError, match="point_id mismatch"):
+        rebuild_manifest_from_persisted(
+            BUILD,
+            tenant_id=KW["tenant_id"],
+            document_id=KW["document_id"],
+            version_id=KW["version_id"],
+            storage_generation=KW["storage_generation"],
+            model_spec=SPEC,
+            source_completion_hash=KW["source_completion_hash"],
+            parser_version=KW["parser_version"],
+            chunker_version=KW["chunker_version"],
+            expected_point_count=2,
+            expected_manifest_hash=base.manifest_hash,
+            chunks=tampered_pid,
+        )

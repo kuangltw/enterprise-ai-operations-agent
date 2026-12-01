@@ -99,14 +99,15 @@ def test_real_bge_m3_systemd_initial_rebuild_and_cross_tenant_e2e(completed_sour
 
     admin = create_engine(db_url)
     spec = _load_bge_m3_spec()
+    tenant_b = uuid4()
     col_a = f"vec_{str(completed_source['tenant_id']).replace('-', '')}_{spec.spec_hash[:12]}"
-    col_b = f"vec_{uuid4().hex}_{spec.spec_hash[:12]}"
+    col_b = f"vec_{tenant_b.hex}_{spec.spec_hash[:12]}"
     jwt_a = _mint_scoped_jwt(qdrant_admin_key, col_a)
+    jwt_b = _mint_scoped_jwt(qdrant_admin_key, col_b)
 
     rt_role = f"rt_real_{secrets.token_hex(4)}"
     vw_role = f"vw_real_{secrets.token_hex(4)}"
     vw_other = f"vw_other_{secrets.token_hex(4)}"
-    tenant_b = uuid4()
 
     QdrantVectorStore(
         base_url=qdrant_url,
@@ -136,6 +137,7 @@ def test_real_bge_m3_systemd_initial_rebuild_and_cross_tenant_e2e(completed_sour
     state_dir = _make_state_dir(tmp_path)
     deployment = SystemdEmbeddingDeployment(
         mode="user",
+        allow_user_mode_for_tests=True,
         state_dir=state_dir,
         model_dir=str(_MODEL_DIR),
         manifest_path=str(_MANIFEST),
@@ -148,7 +150,12 @@ def test_real_bge_m3_systemd_initial_rebuild_and_cross_tenant_e2e(completed_sour
         config=QdrantCollectionConfig(col_a, str(completed_source["tenant_id"]), spec.spec_hash, 1024, "Dot"),
     )
 
-    # 跨租戶 Worker 無法領用租戶 A 的工作
+    # 跨租戶 Worker（綁定租戶 B 及其專屬 collection）無法領用租戶 A 的工作
+    store_b = QdrantVectorStore(
+        base_url=qdrant_url,
+        api_token=jwt_b,
+        config=QdrantCollectionConfig(col_b, str(tenant_b), spec.spec_hash, 1024, "Dot"),
+    )
     other_engine = create_engine(
         admin.url.set(username=vw_other, password="probe-password"),
         hide_parameters=True,
@@ -157,7 +164,8 @@ def test_real_bge_m3_systemd_initial_rebuild_and_cross_tenant_e2e(completed_sour
         db_engine=other_engine,
         model_spec=spec,
         systemd_deployment=deployment,
-        qdrant_store=store_a,
+        qdrant_store=store_b,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
     assert other_worker.process_job(job_initial) is None
@@ -173,6 +181,7 @@ def test_real_bge_m3_systemd_initial_rebuild_and_cross_tenant_e2e(completed_sour
         model_spec=spec,
         systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
     res_initial = worker.process_job(job_initial)
@@ -251,6 +260,7 @@ def test_real_bge_m3_revocation_race_and_persistent_block_e2e(completed_source, 
     state_dir = _make_state_dir(tmp_path)
     deployment = SystemdEmbeddingDeployment(
         mode="user",
+        allow_user_mode_for_tests=True,
         state_dir=state_dir,
         model_dir=str(_MODEL_DIR),
         manifest_path=str(_MANIFEST),
@@ -271,6 +281,7 @@ def test_real_bge_m3_revocation_race_and_persistent_block_e2e(completed_source, 
         model_spec=spec,
         systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
 
@@ -332,6 +343,7 @@ def test_real_bge_m3_revocation_race_and_persistent_block_e2e(completed_source, 
         model_spec=spec,
         systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
     with pytest.raises(UnsafeWorkerConfiguration, match="previous embedding cleanup unconfirmed"):
@@ -370,6 +382,7 @@ def test_qdrant_write_unknown_and_missing_points_reconciliation_e2e(completed_so
     state_dir = _make_state_dir(tmp_path)
     deployment = SystemdEmbeddingDeployment(
         mode="user",
+        allow_user_mode_for_tests=True,
         state_dir=state_dir,
         model_dir=str(_MODEL_DIR),
         manifest_path=str(_MANIFEST),
@@ -390,6 +403,7 @@ def test_qdrant_write_unknown_and_missing_points_reconciliation_e2e(completed_so
         model_spec=spec,
         systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
 
@@ -471,6 +485,7 @@ def test_complete_build_commit_unknown_reconcile_and_short_lease_e2e(completed_s
     state_dir = _make_state_dir(tmp_path)
     deployment = SystemdEmbeddingDeployment(
         mode="user",
+        allow_user_mode_for_tests=True,
         state_dir=state_dir,
         model_dir=str(_MODEL_DIR),
         manifest_path=str(_MANIFEST),
@@ -491,6 +506,7 @@ def test_complete_build_commit_unknown_reconcile_and_short_lease_e2e(completed_s
         model_spec=spec,
         systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
 
@@ -595,6 +611,7 @@ def test_complete_build_commit_unknown_reconcile_and_short_lease_e2e(completed_s
                 model_spec=spec,
                 systemd_deployment=deployment,
                 qdrant_store=store_a,
+                allow_user_mode_for_tests=True,
             )
     finally:
         eng_logger.setLevel(prev_level)

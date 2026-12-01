@@ -2,6 +2,9 @@
 import os
 from pathlib import Path
 import secrets
+import shutil
+import subprocess
+import sys
 import time
 from urllib import error as urllib_error
 from urllib import request as urllib_request
@@ -14,14 +17,34 @@ from test_vector_metadata_postgres import completed_source
 from test_vector_processing_postgres import _insert_chunks
 from test_vector_worker_claim_postgres import _accept_job, _register_worker
 
-from src.embedding_provider import FakeEmbeddingProvider, ModelSpec
-from src.qdrant_vector_store import QdrantCollectionConfig, QdrantStoreError, QdrantVectorStore
-from src.vector_embedding_runner import FencedEmbeddingRunner, PersistentEmbeddingFenceStore
+from src.embedding_provider import ModelSpec
+from src.index_systemd_embedding import SystemdEmbeddingDeployment
+from src.qdrant_vector_store import QdrantCollectionConfig, QdrantVectorStore
 from src.vector_index_worker import VectorIndexWorker
 
+_MODEL_DIR = Path("/tmp/eaia-models/bge-m3-5617a9f6")
+_MANIFEST = Path("/tmp/eaia-models/bge-m3-5617a9f6.manifest.json")
+_GUARD_SO = Path("/tmp/eaia-models/libindex_parser_guard.so")
+
+
+def _systemd_user_ready() -> bool:
+    if sys.platform != "linux" or not shutil.which("systemd-run"):
+        return False
+    res = subprocess.run(
+        ["systemctl", "--user", "is-system-running"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip() in {"running", "degraded"}
+
+
 pytestmark = pytest.mark.skipif(
-    os.getenv("RUN_VECTOR_E2E_ISOLATED_TESTS") != "1",
-    reason="需要一次性 0020 PostgreSQL + Qdrant v1.13.6 容器環境",
+    os.getenv("RUN_VECTOR_E2E_ISOLATED_TESTS") != "1"
+    or not _systemd_user_ready()
+    or not (_MODEL_DIR.is_dir() and _MANIFEST.is_file() and _GUARD_SO.is_file()),
+    reason="需要 0021 PostgreSQL + Qdrant v1.13.6 + systemd --user + BGE-M3 ONNX 環境",
 )
 
 
@@ -42,7 +65,14 @@ def test_vector_worker_initial_and_rebuild_e2e_with_real_qdrant(completed_source
     qdrant_admin_key = os.environ["QDRANT_ADMIN_KEY"]
 
     admin = create_engine(db_url)
-    spec = ModelSpec(provider="fake", model="bge-m3-synthetic-1024", revision="rev-e2e-1", dimensions=1024)
+    spec = ModelSpec(
+        provider="onnx-local",
+        model="BAAI/bge-m3",
+        revision="5617a9f61b028005a4858fdac845db406aefb181",
+        dimensions=1024,
+        input_policy="reject_over_limit",
+        normalization="l2-float32",
+    )
     col_a = f"vec_{str(completed_source['tenant_id']).replace('-', '')}_{spec.spec_hash[:12]}"
     col_b = f"vec_{uuid4().hex}_{spec.spec_hash[:12]}"
     jwt_a = _mint_scoped_jwt(qdrant_admin_key, col_a)
@@ -59,7 +89,7 @@ def test_vector_worker_initial_and_rebuild_e2e_with_real_qdrant(completed_source
     rt_role = f"rt_e2e_{secrets.token_hex(4)}"
     vw_role = f"vw_e2e_{secrets.token_hex(4)}"
     with admin.begin() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0020_vector_processing"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0021_vector_manifest_persistence"
         _insert_chunks(db, completed_source, 4)
         db.exec_driver_sql(f"CREATE ROLE {rt_role} LOGIN IN ROLE agent_runtime")
         _register_worker(db, vw_role, completed_source["tenant_id"])
@@ -72,9 +102,21 @@ def test_vector_worker_initial_and_rebuild_e2e_with_real_qdrant(completed_source
         admin.url.set(username=vw_role, password="probe-password"),
         hide_parameters=True,
     )
-    provider = FakeEmbeddingProvider(spec)
-    fence = PersistentEmbeddingFenceStore(tmp_path / "fence")
-    runner = FencedEmbeddingRunner(provider, fence)
+    state_dir = tmp_path / "embed_state"
+    state_dir.mkdir(mode=0o700)
+    os.chmod(state_dir, 0o700)
+    fd = os.open(state_dir / "worker.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
+    os.chmod(state_dir / "worker.lock", 0o600)
+    deployment = SystemdEmbeddingDeployment(
+        mode="user",
+        allow_user_mode_for_tests=True,
+        state_dir=state_dir,
+        model_dir=str(_MODEL_DIR),
+        manifest_path=str(_MANIFEST),
+        guard_so=str(_GUARD_SO),
+        startup_timeout_seconds=45.0,
+    )
     store_a = QdrantVectorStore(
         base_url=qdrant_url,
         api_token=jwt_a,
@@ -82,9 +124,10 @@ def test_vector_worker_initial_and_rebuild_e2e_with_real_qdrant(completed_source
     )
     worker = VectorIndexWorker(
         db_engine=worker_engine,
-        provider=provider,
-        runner=runner,
+        model_spec=spec,
+        systemd_deployment=deployment,
         qdrant_store=store_a,
+        allow_user_mode_for_tests=True,
         embed_batch_size=2,
     )
 
