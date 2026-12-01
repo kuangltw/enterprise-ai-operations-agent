@@ -68,7 +68,10 @@ def test_vector_worker_initial_and_rebuild_e2e_with_real_qdrant(completed_source
         )
         assert outcome_1 == "accepted"
 
-    worker_engine = create_engine(admin.url.set(username=vw_role, password="probe-password"))
+    worker_engine = create_engine(
+        admin.url.set(username=vw_role, password="probe-password"),
+        hide_parameters=True,
+    )
     provider = FakeEmbeddingProvider(spec)
     fence = PersistentEmbeddingFenceStore(tmp_path / "fence")
     runner = FencedEmbeddingRunner(provider, fence)

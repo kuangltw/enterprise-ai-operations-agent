@@ -45,3 +45,12 @@ id_ed25519
 *.bak
 # 本機掃描暫存及測試快取
 .gitleaks/
+
+# 本機模型權重（禁止納入 Git）
+*.onnx
+*.onnx_data
+*.safetensors
+*.bin
+*.pt
+sentencepiece.bpe.model
+models/

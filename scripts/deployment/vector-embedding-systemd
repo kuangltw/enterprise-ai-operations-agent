@@ -1,0 +1,139 @@
+#!/bin/sh
+# 正式 --system systemd 隔離 Embedding 啟動／停止／空檢腳本（由 root 透過 sudoers 受控呼叫）。
+# 介面契約：
+#   start <32hex_instance> <runtime_seconds(5..120)> <boot_id> <clock_ns_inode>
+#   stop <32hex_instance>
+#   check-empty <32hex_instance>
+set -eu
+export PATH=/usr/bin:/bin LC_ALL=C
+
+cmd="${1:-}"
+instance="${2:-}"
+case "$instance" in
+  ""|*[!0-9a-f]*) exit 2 ;;
+esac
+[ "${#instance}" -eq 32 ] || exit 2
+unit="eaia-vector-embedding-$instance.service"
+rootfs="/usr/local/lib/eaia-vector-embedding/rootfs"
+
+_check_cgroup2_root() {
+  [ "$(/usr/bin/stat -f -c %T /proc/1/root/sys/fs/cgroup 2>/dev/null || true)" = "cgroup2fs" ] || return 1
+  [ -r /proc/1/root/sys/fs/cgroup/cgroup.controllers ] || return 1
+  [ -r /proc/1/root/sys/fs/cgroup/system.slice/cgroup.events ] || return 1
+}
+
+_cgroup_path_empty() {
+  cg_dir="$1"
+  [ -e "$cg_dir" ] || return 0
+  [ -r "$cg_dir/cgroup.events" ] || return 1
+  /bin/grep -qx 'populated 0' "$cg_dir/cgroup.events" || return 1
+  if [ -r "$cg_dir/cgroup.procs" ] && /bin/grep -q . "$cg_dir/cgroup.procs"; then
+    return 1
+  fi
+  return 0
+}
+
+case "$cmd" in
+  stop)
+    [ "$#" -eq 2 ] || exit 2
+    /usr/bin/systemctl --system kill --signal=SIGKILL --kill-whom=all "$unit" >/dev/null 2>&1 || true
+    /usr/bin/systemctl --system stop "$unit" >/dev/null 2>&1 || true
+    exit 0
+    ;;
+  check-empty)
+    [ "$#" -eq 2 ] || exit 2
+    _check_cgroup2_root || exit 1
+    active="$(/usr/bin/systemctl --system show --property=ActiveState --value "$unit" 2>/dev/null || true)"
+    job="$(/usr/bin/systemctl --system show --property=Job --value "$unit" 2>/dev/null || true)"
+    case "$active" in
+      inactive|failed) ;;
+      *) exit 1 ;;
+    esac
+    [ -z "$job" ] || exit 1
+    cg="$(/usr/bin/systemctl --system show --property=ControlGroup --value "$unit" 2>/dev/null || true)"
+    if [ -n "$cg" ]; then
+      case "$cg" in
+        "/system.slice/$unit") ;;
+        *) exit 1 ;;
+      esac
+      _cgroup_path_empty "/proc/1/root/sys/fs/cgroup$cg" || exit 1
+      exit 0
+    fi
+    _cgroup_path_empty "/proc/1/root/sys/fs/cgroup/system.slice/$unit" || exit 1
+    exit 0
+    ;;
+  start)
+    [ "$#" -eq 5 ] || exit 2
+    runtime_sec="$3"
+    boot="$4"
+    clock_inode="$5"
+    case "$runtime_sec" in
+      ""|*[!0-9]*) exit 2 ;;
+    esac
+    [ "${#runtime_sec}" -le 3 ] || exit 2
+    [ "$runtime_sec" -ge 5 ] && [ "$runtime_sec" -le 120 ] || exit 2
+    case "$boot" in
+      ""|*[!0-9a-f-]*) exit 2 ;;
+    esac
+    [ "${#boot}" -eq 36 ] || exit 2
+    case "$clock_inode" in
+      ""|*[!0-9]*) exit 2 ;;
+    esac
+    [ "${#clock_inode}" -le 20 ] || exit 2
+    exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C SYSTEMD_COLORS=0 \
+      /usr/bin/systemd-run --system --quiet --wait --pipe \
+      --unit="$unit" \
+      --setenv=HF_HUB_OFFLINE=1 \
+      --setenv=TRANSFORMERS_OFFLINE=1 \
+      --setenv=TOKENIZERS_PARALLELISM=false \
+      --setenv=OMP_NUM_THREADS=1 \
+      --setenv=OPENBLAS_NUM_THREADS=1 \
+      --setenv=MKL_NUM_THREADS=1 \
+      --property=Slice=system.slice \
+      --property=RootDirectory="$rootfs" \
+      --property=MountAPIVFS=yes \
+      --property=User=65534 \
+      --property=Group=65534 \
+      --property=DynamicUser=no \
+      --property=NoNewPrivileges=yes \
+      --property=PrivateNetwork=yes \
+      --property=PrivateTmp=yes \
+      --property=PrivateDevices=yes \
+      --property=PrivateMounts=yes \
+      --property=PrivateIPC=yes \
+      --property=ProtectSystem=strict \
+      --property=ProtectHome=yes \
+      --property=ProtectProc=invisible \
+      --property=ProtectKernelTunables=yes \
+      --property=ProtectKernelModules=yes \
+      --property=ProtectKernelLogs=yes \
+      --property=ProtectControlGroups=yes \
+      --property=ProtectClock=yes \
+      --property=RestrictNamespaces=yes \
+      --property=RestrictSUIDSGID=yes \
+      --property=LockPersonality=yes \
+      --property=MemoryDenyWriteExecute=yes \
+      --property=UMask=0077 \
+      --property=CapabilityBoundingSet= \
+      --property=AmbientCapabilities= \
+      --property=RestrictAddressFamilies= \
+      --property=SystemCallArchitectures=native \
+      --property=SystemCallErrorNumber=EPERM \
+      --property='SystemCallFilter=~@mount @module @raw-io @reboot @swap @clock @obsolete @debug socket socketpair' \
+      --property=MemoryMax=8G \
+      --property=MemorySwapMax=0 \
+      --property=CPUQuota=100% \
+      --property=TasksMax=32 \
+      --property=LimitCORE=0 \
+      --property=KillMode=control-group \
+      --property=KillSignal=SIGKILL \
+      --property=TimeoutStopSec=5s \
+      --property=RuntimeMaxSec="${runtime_sec}s" \
+      --property=RuntimeRandomizedExtraSec=0 \
+      --property=WorkingDirectory=/opt \
+      /usr/local/bin/python3 -IB -m src.vector_embedding_sandbox --systemd /opt/models/bge-m3 /opt/models/bge-m3.manifest.json "$boot" "$clock_inode"
+    ;;
+  *)
+    exit 2
+    ;;
+esac

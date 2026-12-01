@@ -2,7 +2,7 @@
 
 更新：2026-12-01。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，工作樹乾淨。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
-M2-03 純資料基礎 `dd25687`、0017 靜態 metadata `316d141`、0018 受控接受 `108d39a` 與 0019 單租戶 Worker 領用 `5eef1c8` 已提交；0020 向量處理、本機 Embedding 執行器、Qdrant `v1.13.6` 寫入對帳與 `initial`/`rebuild` 端對端整合已完成實作與修正後重測（PostgreSQL 6 passed、單元 27 passed + 17 subtests、PostgreSQL+Qdrant E2E 1 passed），AGY `pro` 雙角色覆核為 **CONDITIONAL PASS**（限 AGY 環境，非 Codex `gpt-6.1-sol / high`）。尚未下載安裝真實 2.29 GB BGE-M3 ONNX 模型與 `onnxruntime`、亦未接線真實 `systemd` 隔離子程序／cgroup 硬截止實測（正式資料放行條件維持未解除），且文件發布契約維持未自動切換 `current_version`。
+M2-03 純資料基礎 `dd25687`、0017 靜態 metadata `316d141`、0018 受控接受 `108d39a`、0019 單租戶 Worker 領用 `5eef1c8` 與 0020 向量處理基礎 `d5b630f` 已提交。本次已完成真實離線 `BAAI/bge-m3` ONNX（revision `5617a9f61b028005a4858fdac845db406aefb181`、8 檔 SHA-256 驗證）、`systemd` 隔離執行器（`index_systemd_embedding.py`、`vector_embedding_sandbox.py`、`embedding_runner.Dockerfile`、`vector-embedding-systemd`）與 `VectorIndexWorker` 原子放行／`reconcile_build` 對帳整合。實測結果：`51 passed, 33 subtests passed`（含 `systemd --user` + `libindex_parser_guard.so` + 真實 BGE-M3 + 64 chunks TSYNC seccomp + >512 tokens/NUL 拒斥 + 核心 `SIGKILL` + 部署腳本 cgroup2fs 檢查）與真實 PostgreSQL (`0020`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) + 真實 BGE-M3 E2E **5 passed**。AGY `pro` 唯讀 `architect` 與 `security-reviewer` 最終簽核皆為 **CONDITIONAL PASS**。剩餘正式環境放行限制：(a) WSL 無 passwordless `sudo`，尚未實機執行 `mode="system"` + `RootDirectory` + `MemoryDenyWriteExecute=yes`；(b) 離線環境未安裝 `FlagEmbedding` / PyTorch 數值對照；(c) 本輪由 AGY `pro` 覆驗，未取得 Codex `gpt-6.1-sol / high` 覆核紀錄。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
 
 ## 狀態及阻礙
 

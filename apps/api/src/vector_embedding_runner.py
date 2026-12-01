@@ -130,6 +130,10 @@ class OnnxBgeM3Provider:
 
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
+        os.environ["TOKENIZERS_PARALLELISM"] = "false"
+        os.environ["OMP_NUM_THREADS"] = "1"
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+        os.environ["MKL_NUM_THREADS"] = "1"
         try:
             import numpy as np  # noqa: F401
             import onnxruntime as ort
@@ -140,7 +144,8 @@ class OnnxBgeM3Provider:
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1
-        opts.allow_spinning = False
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
         self._session = ort.InferenceSession(
             str(self._verified_files["model.onnx"]),
             sess_options=opts,
@@ -148,8 +153,10 @@ class OnnxBgeM3Provider:
         )
         self._tokenizer = Tokenizer.from_file(str(self._verified_files["tokenizer.json"]))
         self._tokenizer.no_truncation()
+        self._tokenizer.no_padding()
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """離線執行 BGE-M3 dense embedding 推論；拒絕超限輸入與非有限輸出並回傳 L2 float32 向量。"""
         import numpy as np
 
         clean = validate_embedding_inputs(texts)
@@ -158,7 +165,10 @@ class OnnxBgeM3Provider:
             if len(enc.ids) > self.max_tokens:
                 raise ValueError("chunk exceeds max_tokens without truncation")
         max_len = max(len(enc.ids) for enc in encodings)
-        input_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
+        pad_id = self._tokenizer.token_to_id("<pad>")
+        if pad_id is None:
+            pad_id = 1
+        input_ids = np.full((len(encodings), max_len), pad_id, dtype=np.int64)
         attention_mask = np.zeros((len(encodings), max_len), dtype=np.int64)
         for i, enc in enumerate(encodings):
             n = len(enc.ids)
@@ -178,10 +188,12 @@ class PersistentEmbeddingFenceStore:
         self.pending_path = self.fence_dir / "embedding_runner.pending.json"
 
     def is_blocked(self) -> bool:
+        """檢查持久封鎖標記是否存在（包含懸空符號連結），未清除前阻擋後續執行。"""
         return os.path.lexists(self.pending_path)
 
     def write_pending(self, *, job_id: str, build_id: str, batch_start: int, batch_end: int, unit_name: str) -> None:
-        if self.pending_path.exists():
+        """以 O_CREAT|O_EXCL|O_NOFOLLOW 獨占落盤 pending 紀錄並 fsync 目錄，防止崩潰後狀態遺失。"""
+        if os.path.lexists(self.pending_path):
             raise RuntimeError("persistent embedding fence is already active")
         payload = {
             "job_id": job_id,
@@ -191,22 +203,27 @@ class PersistentEmbeddingFenceStore:
             "unit_name": unit_name,
             "created_at": time.time(),
         }
-        fd = os.open(self.pending_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(
+            self.pending_path,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+        )
         try:
             os.write(fd, json.dumps(payload, sort_keys=True).encode("utf-8"))
             os.fsync(fd)
         finally:
             os.close(fd)
-        dir_fd = os.open(self.fence_dir, os.O_RDONLY)
+        dir_fd = os.open(self.fence_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
 
     def clear_pending(self) -> None:
-        if self.pending_path.exists():
+        """僅於確認執行與回收完成後移除 pending 標記並 fsync 目錄。"""
+        if os.path.lexists(self.pending_path):
             os.unlink(self.pending_path)
-            dir_fd = os.open(self.fence_dir, os.O_RDONLY)
+            dir_fd = os.open(self.fence_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
             try:
                 os.fsync(dir_fd)
             finally:
@@ -241,6 +258,7 @@ class FencedEmbeddingRunner:
         hard_deadline_monotonic: float,
         reverify_before_release: Callable[[], bool],
     ) -> list[list[float]]:
+        """於持久 fence 與期限檢查保護下執行單批 Embedding 並正規化輸出向量；異常時保留封鎖。"""
         if self.fence_store.is_blocked():
             raise RuntimeError("embedding runner blocked by unreconciled fence")
         clean = validate_embedding_inputs(texts)

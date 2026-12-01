@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-01 M2-03 真實 BGE-M3 ONNX、systemd 隔離與完整 E2E 實測
+
+- **模型來源與完整性**：`BAAI/bge-m3` ONNX（授權 `MIT`，固定 revision `5617a9f61b028005a4858fdac845db406aefb181`，存於 Git 外部 `/tmp/eaia-models/bge-m3-5617a9f6`），8 檔逐一核對 SHA-256（`model.onnx` `f8425123...`、`model.onnx_data` `1eebfb28...`、`tokenizer.json` `6710678b...` 等）；依賴釘選 `onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`。
+- **容器與隔離匯入驗證**：`docker build -f apps/api/embedding_runner.Dockerfile apps/api` 建置成功，且於映像內以 `python3 -IB -c "import ctypes, src.vector_embedding_sandbox; g=ctypes.CDLL('/opt/libindex_parser_guard.so'); assert hasattr(g, 'index_parser_guard')"` 通過。
+- **單元與執行器回歸**：`PYTHONPATH=.:tests pytest -q tests/test_index_systemd_embedding.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_document_index_broker.py` → **51 passed, 33 subtests passed**（`23.81s`），涵蓋真實 BGE-M3 + `systemd --user` + `libindex_parser_guard.so` 交握、64 chunks TSYNC seccomp、>512 tokens 與 NUL 拒斥、核心 `SIGKILL` (`ExecMainCode=2`, `ExecMainStatus=9`)、`embedding.pending` 持久封鎖邊界及 `vector-embedding-systemd` `cgroup2fs` 檢查。
+- **真實 BGE-M3 + PG (`0020`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) 端對端測試**：`PYTHONPATH=.:tests pytest -v tests/test_vector_e2e_real_bge_m3.py tests/test_vector_e2e_postgres_qdrant.py` → **5 passed**（`33.31s`），實測 `initial` / `rebuild`、跨租戶 worker 拒領、scoped `prw` JWT 對 `col_b` GET 403 與 `col_a` DELETE 403、READY 後撤權 `42501` 零文字放行與 `cancel_lease` 收斂、回收不明 `execution_blocks` 跨重啟阻擋、2 秒短租約不向上夾限 (`StageStartupExpired`)、Logger `DEBUG` 漂移拒斥、Qdrant `QdrantWriteUnknownError` 對帳與 `complete_build` 已提交／未提交 `reconcile_build` 對帳。
+- **剩餘限制**：(1) WSL 無 passwordless `sudo`，尚未實機執行 `mode="system"` + `RootDirectory` + `MemoryDenyWriteExecute=yes`；(2) 離線環境無 `FlagEmbedding` / PyTorch 數值對照；(3) 獨立審查由 AGY `pro` 唯讀 `architect` 與 `security-reviewer` 完成（皆為 **CONDITIONAL PASS**），尚無 Codex `gpt-6.1-sol / high` 覆核紀錄。
+
 ## 2026-12-01 M2-03 向量處理、Qdrant 對帳與端對端整合（0020 + Python + Qdrant v1.13.6）
 
 - 一次性 PostgreSQL 16，自空庫升至 `0019_vector_worker_claim` 後執行 `tests/test_vector_processing_postgres.py`：**6 passed**（`1.46s`），涵蓋 `stage_permits` 單次放行／防重疊、`public.document_chunks` 欄級隔離與 `ENABLE ALWAYS` 不可變、五維撤權立即攔截 `read_chunk_batch`、`execution_blocks` 跨綁定／重啟持久封鎖與僅特權 `origin` 解除、`unknown(missing_points)` 多跳遞迴對帳鏈／防拆分重疊／`mismatch` 阻擋及 `candidate_heads` 單調不倒退。
