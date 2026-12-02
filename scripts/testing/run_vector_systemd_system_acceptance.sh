@@ -191,10 +191,11 @@ if [ -n "$active_units" ]; then
   fail_preflight "偵測到既有 eaia-vector-embedding unit: $active_units"
 fi
 
-unit_files=""
-if ! unit_files="$(timeout 5s "$SYSTEMCTL_BIN" --system list-unit-files --full --no-legend 'eaia-vector-embedding-*.service')"; then
+all_unit_files=""
+if ! all_unit_files="$(timeout 5s "$SYSTEMCTL_BIN" --system list-unit-files --full --no-legend)"; then
   fail_preflight "systemctl list-unit-files 查核失敗（管理面狀態不明）"
 fi
+unit_files="$(printf '%s\n' "$all_unit_files" | grep -E '^eaia-vector-embedding-.*\.service([[:space:]]|$)' || true)"
 if [ -n "$unit_files" ]; then
   fail_preflight "偵測到既有 eaia-vector-embedding unit-file: $unit_files"
 fi
