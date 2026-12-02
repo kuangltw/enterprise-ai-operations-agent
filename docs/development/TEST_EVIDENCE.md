@@ -1,5 +1,18 @@
 # 驗收證據索引
 
+## 2026-12-02 M2-03 官方 `FlagEmbedding` / PyTorch 數值一致性驗證（PASS）
+
+- **測試環境與版本**：獨立 CPU venv `/tmp/eaia-flagembedding-venv`（`FlagEmbedding==1.4.2`、`torch==2.6.0+cpu`、`transformers==5.25.0`、`onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`）；離線模式（`HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1`）載入固定 `revision=5617a9f61b028005a4858fdac845db406aefb181` 的 `BAAI/bge-m3` 官方權重（`/tmp/eaia-models/bge-m3-ref-5617a9f6/pytorch_model.bin`，SHA-256 `b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38`）。
+- **配置一致性**：官方模型與 ONNX 模型均為 `XLMRobertaModel`、`hidden_size=1024`、`pooling_mode_cls_token=true`、`torch_dtype=float32`、float32 L2 normalization，且 `sentencepiece.bpe.model`（`cfc8146abe2a0488...`）與 `special_tokens_map.json`（`8c785abebea9ae32...`）雜湊完全一致。
+- **對照指令與實測結果（`task-1283`）**：執行 `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 /tmp/eaia-flagembedding-venv/bin/python scripts/testing/verify_bge_m3_numerical_parity.py` 退出碼 `0`：
+  - Case 0：`cos=0.9999999960`, `l2_diff=1.495e-06`, `max_abs=1.788e-07`
+  - Case 1：`cos=1.0000000485`, `l2_diff=1.306e-06`, `max_abs=1.378e-07`
+  - Case 2：`cos=0.9999999656`, `l2_diff=1.680e-06`, `max_abs=2.123e-07`
+  - Case 3：`cos=1.0000000332`, `l2_diff=1.527e-06`, `max_abs=1.825e-07`
+  - Case 4：`cos=0.9999999668`, `l2_diff=1.790e-06`, `max_abs=1.863e-07`
+  - Case 5：`cos=0.9999999711`, `l2_diff=1.354e-06`, `max_abs=1.504e-07`
+  - 全數滿足事前固定門檻（`cos >= 0.9999`、`l2_diff <= 0.015`、`max_abs_diff <= 0.005`）。
+
 ## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收（`sudo` 授權實測）
 
 - **執行指令與結果**：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）全部通過並自動移除臨時部署路徑：

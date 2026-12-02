@@ -1,9 +1,10 @@
 """BAAI/bge-m3 官方 FlagEmbedding / PyTorch 與 OnnxBgeM3Provider 數值一致性對照驗證腳本。
 
-執行前提（須人工授權建立獨立 venv，不污染正式執行環境）：
-  python3 -m venv /tmp/eaia-flagembedding-venv
-  /tmp/eaia-flagembedding-venv/bin/pip install --upgrade pip
-  /tmp/eaia-flagembedding-venv/bin/pip install torch==2.5.1 transformers==4.46.3 FlagEmbedding==1.3.4 numpy==2.4.4
+執行前提（獨立 CPU venv，不污染正式執行環境）：
+  python3 -m venv --without-pip /tmp/eaia-flagembedding-venv
+  python3 -m pip --python /tmp/eaia-flagembedding-venv/bin/python install \\
+    --extra-index-url https://download.pytorch.org/whl/cpu \\
+    onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.4.4 FlagEmbedding==1.4.2 "torch>=2.5,<2.7"
 
 模型版本與誤差容許標準（事前固定，不得事後放寬）：
   - 模型與固定版本：BAAI/bge-m3 (revision: 5617a9f61b028005a4858fdac845db406aefb181)
@@ -16,6 +17,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
 import json
 import math
 from pathlib import Path
@@ -25,6 +28,7 @@ MODEL_ID = "BAAI/bge-m3"
 MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 ONNX_DIR = Path("/tmp/eaia-models/bge-m3-5617a9f6")
 ONNX_MANIFEST = Path("/tmp/eaia-models/bge-m3-5617a9f6.manifest.json")
+REF_DIR = Path("/tmp/eaia-models/bge-m3-ref-5617a9f6")
 
 MIN_COSINE_SIMILARITY = 0.9999
 MAX_L2_DIFF = 0.015
@@ -63,7 +67,8 @@ def main() -> int:
         print(f"BLOCKED: 缺少官方對照套件 ({exc})。請先於獨立測試 venv 安裝固定版本後再執行。", file=sys.stderr)
         return 2
 
-    from src.embedding_provider import ModelSpec, OnnxBgeM3Provider
+    from src.embedding_provider import ModelSpec
+    from src.vector_embedding_runner import ModelArtifactManifest, OnnxBgeM3Provider
 
     spec = ModelSpec(
         provider="onnx-local",
@@ -73,20 +78,42 @@ def main() -> int:
         input_policy="reject_over_limit",
         normalization="l2-float32",
     )
-    onnx_provider = OnnxBgeM3Provider(
-        spec=spec,
-        model_dir=ONNX_DIR,
-        manifest_path=ONNX_MANIFEST,
+    raw_manifest = json.loads(ONNX_MANIFEST.read_text(encoding="utf-8"))
+    manifest = ModelArtifactManifest(
+        model_id=raw_manifest["model_id"],
+        revision=raw_manifest["revision"],
+        dimensions=raw_manifest["dimensions"],
+        files=raw_manifest["files"],
     )
-    onnx_vecs = onnx_provider.embed_texts(DETERMINISTIC_TEXTS)
+    onnx_provider = OnnxBgeM3Provider(
+        model_dir=ONNX_DIR,
+        manifest=manifest,
+        spec=spec,
+    )
+    onnx_vecs = onnx_provider.embed(DETERMINISTIC_TEXTS)
 
     # 單筆推論以避免不同長度批次 padding 影響 CLS 數值，並固定 use_fp16=False 與 fp32 參考基準對齊
-    ref_model = BGEM3FlagModel(MODEL_ID, use_fp16=False, device="cpu")
+    ref_source = str(REF_DIR) if REF_DIR.is_dir() else MODEL_ID
+    if not REF_DIR.is_dir():
+        print(f"BLOCKED: 缺少固定 revision 官方模型目錄 ({REF_DIR})。", file=sys.stderr)
+        return 2
+
+    ref_weights = REF_DIR / "pytorch_model.bin"
+    ref_weights_sha256 = hashlib.sha256(ref_weights.read_bytes()).hexdigest() if ref_weights.is_file() else None
+    ref_model = BGEM3FlagModel(ref_source, use_fp16=False, device="cpu")
     report = {
-        "flag_embedding_module": getattr(BGEM3FlagModel, "__module__", ""),
-        "torch_version": torch.__version__,
+        "versions": {
+            "FlagEmbedding": importlib.metadata.version("FlagEmbedding"),
+            "torch": torch.__version__,
+            "transformers": importlib.metadata.version("transformers"),
+            "onnxruntime": importlib.metadata.version("onnxruntime"),
+            "tokenizers": importlib.metadata.version("tokenizers"),
+            "numpy": importlib.metadata.version("numpy"),
+        },
         "model_id": MODEL_ID,
         "revision": MODEL_REVISION,
+        "dimensions": 1024,
+        "ref_pytorch_model_sha256": ref_weights_sha256,
         "thresholds": {
             "min_cosine_similarity": MIN_COSINE_SIMILARITY,
             "max_l2_diff": MAX_L2_DIFF,

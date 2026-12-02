@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-02 M2-03 官方 `FlagEmbedding` / PyTorch 數值一致性對照通過
+
+- **獨立 CPU venv 與版本相容性驗證**：於 Git 外部 `/tmp/eaia-flagembedding-venv` 建立獨立測試環境，安裝純 CPU 版 `torch==2.6.0+cpu`、`FlagEmbedding==1.4.2`、`transformers==5.25.0` 並維持與正式環境一致的 `onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`（不污染正式 Python 環境，亦不將套件或權重納入 Git）。
+- **固定版本模型下載與配置核對**：於 `/tmp/eaia-models/bge-m3-ref-5617a9f6` 下載固定 `revision=5617a9f61b028005a4858fdac845db406aefb181` 的官方 `BAAI/bge-m3`（`pytorch_model.bin` SHA-256 `b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38`）；確認 `1_Pooling/config.json`（`pooling_mode_cls_token: true`、`word_embedding_dimension: 1024`）、`sentencepiece.bpe.model` 與 `special_tokens_map.json` 與 ONNX 資產完全一致。
+- **離線數值對照實測（`task-1283` — PASS）**：更新並於離線模式執行 [verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py)（`use_fp16=False`、CLS pooling + float32 L2）：6 筆確定性文句全部通過事前門檻，向量維度 1024、Cosine similarity `0.9999999655874425 ～ 1.0000000485062548`（門檻 `>= 0.9999`）、L2 誤差 `1.3058e-06 ～ 1.7904e-06`（門檻 `<= 0.015`）、最大絕對誤差 `1.3784e-07 ～ 2.1234e-07`（門檻 `<= 0.005`）。
+- **剩餘限制**：僅餘 Codex `gpt-6.1-sol / high` 最終獨立覆核（**NOT TESTED**，待交由 Codex 執行最終覆核）。
+
 ## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收通過
 
 - **正式 `systemd --system` 實機隔離驗收**：修正 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 之 `STATE_DIR`（`/var/lib/eaia-embedding-worker`）、`encode_vector`、`SystemdEmbeddingExecutor.run_batch` 呼叫與 `permit_hook` 絕對時間戳後，由專案負責人於本機 WSL2 以 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh` 實測通過（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）：驗證 `systemd --system` + `RootDirectory` + `MemoryDenyWriteExecute=yes` 下真實 `BAAI/bge-m3` ONNX 載入推論與 `cgroup v2 populated 0` 回收、核心硬截止強制終止與回收、持久 Fence 阻擋未知回收狀態啟動及自動清理。**狀態：PASS**。
