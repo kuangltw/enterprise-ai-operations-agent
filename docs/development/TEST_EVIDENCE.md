@@ -1,5 +1,15 @@
 # 驗收證據索引
 
+## 2026-12-02 M2-03 正式 `systemd --system` 實機驗收與 PG/Qdrant 整合故障回歸（PASS）
+
+- **正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo` 授權實測 — PASS）**：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）全部通過並確認本輪資源已乾淨清除：
+  - `PASS: systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 推論與直接 cgroup 空檢回收通過`
+  - `PASS: 核心硬截止強制終止觸發並直接驗證 cgroup 回收 (unit=eaia-vector-embedding-9990cbe0bf6a4e10b73806831bde1f01.service, inv=e2f4e7b7d43749859eaf28abdbaae9e8, exc=TimeoutError, ExecMainCode=2, ExecMainStatus=9, Result=signal)`（驗證 `parent_kill_fallback=False`、`RuntimeMaxUSec >= 5_000_000` 及直接 cgroup 空檢）
+  - `PASS: 持久 Fence 阻擋未知回收狀態啟動 (previous embedding cleanup unconfirmed)`
+  - 事後核對 `/var/lib/eaia-embedding-worker`、`/usr/local/libexec/eaia-vector-embedding-systemd`、`/usr/local/lib/eaia-vector-embedding` 與 `/run/systemd/transient/eaia-vector-embedding-*` 均已不存在。
+- **PostgreSQL 16 + Qdrant v1.13.6 + 真實 BGE-M3 整合與 OS/PG 故障回歸重跑（`task-304` — PASS）**：於一次性 PG 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ `unshare -Ur -m` 私有 mount namespace（`db -> 127.0.0.1`）+ `systemd --user` 執行 `pytest -v -p no:cacheprovider tests/test_vector_manifest_persistence_postgres.py tests/test_vector_e2e_real_bge_m3.py tests/test_vector_e2e_postgres_qdrant.py tests/test_vector_os_fault_recovery_postgres.py` → **15 passed**（`101.64s`，0 skipped）。
+- **適用範圍備註**：真實管理面失聯（`unshare -Ur -m` 遮斷 `XDG_RUNTIME_DIR`）與實際程序佔用 cgroup 測試係於 `systemd --user` 實測；正式 `systemd --system` 實機係以 `sudo` 執行（Sandbox 內以 `User=65534/Group=65534` 隔離），專用非 root Worker OS 帳號與 `sudoers` 規則待目標部署環境補核；待交由 Codex 原覆核 Session 執行最終增量複驗。
+
 ## 2026-12-02 M2-03 四項阻斷缺陷修正、真實管理面失聯與回歸實測（PASS / 實機 `--system` 待授權重跑）
 
 - **完整單元、Fence 負向、`systemd --user` 與真實管理面失聯回歸（`task-228` — PASS）**：於 `apps/api` 執行 `PYTHONPATH=.:tests pytest -q tests/test_index_systemd_embedding.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_document_index_broker.py tests/test_vector_acceptance_fence_preservation.py tests/test_vector_worker_error_and_reconcile.py -p no:cacheprovider` → **70 passed, 33 subtests passed**（`27.25s`，0 skipped）：

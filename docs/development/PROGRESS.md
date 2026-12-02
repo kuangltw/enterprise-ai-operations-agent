@@ -1,5 +1,15 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-02 M2-03 正式 `systemd --system` 實機驗收與 PG/Qdrant 整合故障回歸通過
+
+- **修正 `list-unit-files` 預檢誤拒（`0d3ece7`）**：實機測試發現 `systemd 255` 於 `systemctl --system list-unit-files 'eaia-vector-embedding-*.service'` 無匹配結果時回傳退出碼 `1`，已改為不帶樣式執行並以 `grep` 篩選（仍保留管理面失聯之非零偵測），確認負向測試 **6 passed** 與 `PREFLIGHT_ONLY=1` 實機預檢通過。
+- **正式 `systemd --system` 實機驗收（`0d3ece7` — PASS）**：專案負責人手動授權執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`），全部通過並已核對 `/var/lib/eaia-embedding-worker`、`/usr/local/libexec/eaia-vector-embedding-systemd`、`/usr/local/lib/eaia-vector-embedding` 與 `/run/systemd/transient/eaia-vector-embedding-*` 皆已乾淨清除：
+  - `PASS: systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 推論與直接 cgroup 空檢回收通過`
+  - `PASS: 核心硬截止強制終止觸發並直接驗證 cgroup 回收 (unit=eaia-vector-embedding-9990cbe0bf6a4e10b73806831bde1f01.service, inv=e2f4e7b7d43749859eaf28abdbaae9e8, exc=TimeoutError, ExecMainCode=2, ExecMainStatus=9, Result=signal)`（已滿足 `parent_kill_fallback=False`、`RuntimeMaxUSec >= 5_000_000` 及直接 cgroup 空檢）
+  - `PASS: 持久 Fence 阻擋未知回收狀態啟動 (previous embedding cleanup unconfirmed)`
+- **PG 16 + Qdrant v1.13.6 + 真實 BGE-M3 整合與故障回歸重跑（`task-304` — PASS）**：於一次性 PG 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ 私有 mount namespace（`db -> 127.0.0.1`）重跑 [test_vector_manifest_persistence_postgres.py](../../apps/api/tests/test_vector_manifest_persistence_postgres.py)（7 項）、[test_vector_e2e_real_bge_m3.py](../../apps/api/tests/test_vector_e2e_real_bge_m3.py)（4 項）、[test_vector_e2e_postgres_qdrant.py](../../apps/api/tests/test_vector_e2e_postgres_qdrant.py)（1 項）與 [test_vector_os_fault_recovery_postgres.py](../../apps/api/tests/test_vector_os_fault_recovery_postgres.py)（3 項），共 **15 passed**（`101.64s`，0 skipped）。
+- **適用範圍與剩餘限制**：真實管理面失聯（`unshare -Ur -m`）與實際程序佔用 cgroup 測試係於 `systemd --user` 隔離環境實測；正式 `systemd --system` 實機係以 `sudo` 執行（Sandbox 內部採 `User=65534/Group=65534` 與 `RootDirectory` 隔離），目標部署之專用非 root Worker 帳號與 `sudoers` 規則待目標環境補核；官方數值對照（`task-1283`）維持 PASS；待交由 Codex 原覆核 Session 執行最終增量差異複驗。
+
 ## 2026-12-02 M2-03 四項阻斷缺陷修正、管理面失聯補證與雙角色獨立覆核
 
 - **前置審查**：由 AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）完成前置設計與安全審查（均為 **CONDITIONAL PASS**）。

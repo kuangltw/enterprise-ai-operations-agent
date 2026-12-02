@@ -2,10 +2,13 @@
 
 更新：2026-12-02。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
-M2-03 已完成四項阻斷缺陷修正（驗收腳本 Fence 保全、Qdrant 混合缺點與不一致、Qdrant HTTP 錯誤分類、硬截止誤判與真實管理面失聯區分）：
-- **本次實測 PASS**：8 個測試套件（單元 + `systemd --user` + `unshare -Ur -m` 真實管理面失聯 + 實際程序 cgroup 未空 + Fence 保全負向測試 + Qdrant 混合缺點/HTTP 錯誤分類/Worker 狀態轉移）共 **70 passed, 33 subtests passed**（`task-228`）；官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）維持 **PASS**。
-- **歷史紀錄更正（INVALIDATED / REQUIRES RE-RUN）**：先前 `4966f1c` 之正式 `systemd --system` 實機驗收因舊版腳本存在 `cleanup()` 覆寫既有 Fence 與 `except Exception` 吞噬 `AssertionError`／未區分核心 `SIGKILL` 與父程序補救強殺之誤判風險，該次 PASS 宣稱已撤銷，須待專案負責人手動授權以 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh` 重跑新版腳本驗證。先前 `task-1180` 之 `SIGKILL` 測試已重新標註為「Worker 父程序死亡」，真實管理面失聯改由本次 `unshare -Ur -m` 實測補齊。
-- **獨立覆核與未完成項目**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）最終差異覆核皆判定 **CONDITIONAL PASS**（無剩餘 P0/P1/P2 阻斷缺陷）；尚待 **(1) 專案負責人手動授權執行新版 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（含正式 Worker 帳號實機驗證）** 與 **(2) 交由 Codex 執行受影響差異獨立複驗**。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
+M2-03 已完成四項阻斷缺陷修正、正式 `systemd --system` 實機重測與完整 PG/Qdrant/OS 故障回歸驗證：
+- **本次實測 PASS**：
+  - 正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`）：驗證 `RootDirectory` + `MemoryDenyWriteExecute=yes` 真實 `BAAI/bge-m3` 推論與直接 cgroup 空檢回收、同一 `invocation` (`eaia-vector-embedding-9990cbe0bf6a4e10b73806831bde1f01.service` / `e2f4e7b7d43749859eaf28abdbaae9e8`) 核心硬截止 `SIGKILL` (`parent_kill_fallback=False`, `ExecMainCode=2`, `ExecMainStatus=9`, `Result=signal`) 與直接 cgroup 回收、持久 Fence 阻擋啟動，以及無殘留部署路徑。
+  - 真實 PostgreSQL 16 (`0021`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) + 真實 `BAAI/bge-m3` + `systemd --user` 整合與真實 OS/PG 故障回歸（`task-304`）：**15 passed**（`101.64s`，涵蓋 12 項 0021/E2E 整合與 3 項真實 `SIGKILL`/`pg_terminate_backend`/Worker 父程序死亡案例）。
+  - 單元 + `systemd --user` + `unshare -Ur -m` 真實管理面失聯 + 實際程序 cgroup 未空 + Fence 保全負向測試 + Qdrant 混合缺點/HTTP 錯誤分類/Worker 狀態轉移（`task-228`）：**70 passed, 33 subtests passed**（`27.25s`）。
+  - 官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）：未受本輪異動影響，維持 **PASS**。
+- **獨立覆核與剩餘限制**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）對 `9d79430` 完整差異覆核皆為 **CONDITIONAL PASS**（條件為補齊實機 `--system` 驗收，現已達成）；尚待 **(1) 交由 Codex 原覆核 Session 進行最終增量差異複驗**，且 **(2) 目標正式環境仍須補核專用非 root Worker OS 服務帳號與 `sudoers` 規則（本機 `systemd --system` 實機係以 `sudo` 執行，Sandbox 內部以 `User=65534/Group=65534` 運行；真實管理面失聯係於 `systemd --user` + `unshare -Ur -m` 實測）**。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
 
 ## 狀態及阻礙
 
