@@ -1,5 +1,13 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-03 開發驗收結案與本機整合
+
+- 主人正式接受 M2-03 開發驗收 **PASS**，P0／P1／P2 各 0 項。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，完整範圍 `8d47f4a..148fdf7`。本機 `main` 合併前位於 `8d47f4a`，為已驗收分支的祖先。主人授權將含本結案文件的 `dev/m2-03` 快轉合併至本機 `main`，合併版本以本機 Git 歷史為準。
+- Codex Architect、Security Reviewer 各自以 `gpt-6.1-sol / high` 完成最後增量唯讀複驗，兩角色及主代理均為 **PASS**。剩餘 P2 的異常 2xx 回覆已導入同一 Operation 的讀回對帳。最終覆核實跑專項 **21 passed、0 skipped** 與五個合成 HTTP／SQL 情境，承接既有整合與隔離證據。[實際執行紀錄與測試](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
+- 結案差異限於交接、驗收與 P3 紀錄，風險評分 0，產品程式、測試、Migration 及部署腳本沿用已驗收版本。結案驗證以文件差異、連結、機密掃描及 Git 整合為準，產品測試沿用最終覆核證據。
+- [P3 float32 讀回溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md) 保留為非阻斷技術債，維持現有 fail-closed（封閉失敗）行為。
+- 目標正式環境依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 補核。M2-04 尚未開始，接續入口見 [當前交接](CURRENT_STATE.md#m2-04-接續開發)。文件發布及 Cleaner DELETE 仍遵守各自的授權契約。
+
 ## 2026-12-03 M2-03 剩餘 P2 修正（Qdrant 2xx 異常 `result` 型別防呆與對帳保護）
 
 - **缺陷重現**：針對 `99d2854` 之 Codex 增量覆核唯一剩餘 P2 缺陷，先於 [test_qdrant_vector_store.py](../../apps/api/tests/test_qdrant_vector_store.py) 與 [test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py) 重現 `upsert_manifest_batch`（及 `ensure_collection_verified`）在 HTTP 2xx 下遇到 `result` 為 `null` / 陣列 / 字串時拋出 `AttributeError`（**10 failed**），導致 Worker 跳過對帳並誤判為 `permanent_error`。
@@ -233,7 +241,7 @@
 - Architect 與 Security Reviewer 均同意限定保存合成一次性儲存切片。兩者以唯讀方式複驗，Linux 測試由主代理執行。
 - 下一切片仍須建立可信目錄初始化、部署儲存與防回滾策略，以及可跨 Broker 中斷的 supervisor。一次性紀錄未提供跨版本 CAS、正式路徑／ACL 查核或舊狀態防回滾。尚未接入 MinIO 或 Parser，未重跑容器整合測試。P1 與合併限制仍維持。
 
-> 狀態以實際測試與 Commit 為準，禁止未經驗證直接標示完成。
+> 以下保留當時的里程碑及接續工作紀錄。現況與下一階段入口見 [CURRENT_STATE.md](CURRENT_STATE.md)。
 
 | 階段 | 狀態 | 證據 |
 |---|---|---|

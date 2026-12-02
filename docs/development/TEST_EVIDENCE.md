@@ -1,5 +1,19 @@
 # 驗收證據索引
 
+## 2026-12-03 M2-03 最終獨立複驗
+
+已驗收程式基準 `148fdf7a6a0401c2452b70e13babb349a8f90190`；完整範圍 `8d47f4a..148fdf7`，最終增量 `99d2854..148fdf7`。兩位獨立審查者的模型及推理強度由 Codex 實際 `turn_context` 核對，兩角色與主代理均判定 **PASS**。
+
+| 角色 | 模型／推理強度 | Codex 執行 ID | 判定 |
+|---|---|---|---|
+| Architect | `gpt-6.1-sol / high` | `01a2378b-be7f-7fe2-82a5-5f8bef79755c` | PASS |
+| Security Reviewer | `gpt-6.1-sol / high` | `01a2378b-e59a-7291-9937-99fbe5842beb` | PASS |
+
+- **Codex 最終增量實測**。WSL Ubuntu、一般使用者，在 `apps/api` 執行 `PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -vv -ra -p no:cacheprovider tests/test_qdrant_vector_store.py tests/test_vector_worker_error_and_reconcile.py`，**21 passed、0 skipped**。另以無網路的合成 HTTP 回覆及 SQL 呼叫紀錄核對寫入前退避、原 Operation 的一致／讀回失敗／不一致結果，以及 [P3 float32 溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。Gitleaks 掃描驗收範圍 17 筆提交無發現。
+- **AGY `148fdf7` 實測證據**。修正前重現 **10 failed**，修正後專項 **21 passed**，七套件 **66 passed、33 subtests passed**，真實 PostgreSQL 16／Qdrant v1.13.6／BGE-M3 整合與故障回歸 **15 passed、0 skipped**。Codex 最終增量覆核沿用七套件與真實整合證據。
+- **沿用先前獨立驗收**。`99d2854` 受影響回歸 **70 passed、33 subtests passed、0 skipped**。`0d3ece7` 在 WSL 的 `systemd --system` 本機實機隔離驗收通過，Codex 已核對同一 invocation 的 SIGKILL journal。真實管理連線失聯已在 `systemd --user` 的私有掛載命名空間驗證。官方 FlagEmbedding／PyTorch CPU 與 ONNX 模型對照 **6／6 PASS**。目標部署條件仍待驗。
+- 專案負責人已接受 **M2-03 開發驗收 PASS**，放行本機合併。結案只改文件，沿用上述產品測試，不重跑部署驗收。[驗收與部署前條件](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
+
 ## 2026-12-03 M2-03 Qdrant 2xx 異常 `result` 型別防呆與回歸實測（PASS）
 
 - **缺陷重現與修正驗證（[test_qdrant_vector_store.py](../../apps/api/tests/test_qdrant_vector_store.py) & [test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py)）**：

@@ -1,15 +1,16 @@
 # 當前交接摘要
 
-更新：2026-12-02。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
+更新於 2026-12-03。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
-M2-03 已完成四項阻斷缺陷修正、正式 `systemd --system` 實機重測、完整 PG/Qdrant/OS 故障回歸驗證，以及 Codex 指出之剩餘 P2（Qdrant 2xx 異常 `result` 型別防呆）修正：
-- **本次實測 PASS**：
-  - Qdrant 2xx 異常回覆結構防護（`qdrant_vector_store.py` 顯式驗證 `result`/`config`/`params` 為 `dict`，消除 `result=null`/陣列/字串/缺欄之 `AttributeError` 並導入 `QdrantWriteUnknownError` 保留原 `operation_id` 對帳）：單元回歸 7 套件 **66 passed, 33 subtests passed**（`3.20s`）；PG 16 (`0021`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) + 真實 `BAAI/bge-m3` + `systemd --user` 整合與真實 OS/PG 故障回歸（`task-340`）**15 passed**（`98.43s`）。
-  - 正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`）：維持有效 **PASS**（未受本次 Qdrant 異動影響）。
-  - 官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）與 `systemd --user` + `unshare -Ur -m` 真實管理面失聯測試：未受本次異動影響，維持 **PASS**。
-- **獨立覆核與剩餘限制**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）對本次 P2 修正差異覆核皆為 **PASS**。剩餘限制：目標正式環境專用非 root Worker 帳號、`sudoers` 規則與目標主機管理面失聯驗證列為部署前必要條件（不阻斷本機開發分支合併）；待交由 Codex 原覆核 Session 進行本項 P2 缺陷之增量複驗。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
+- Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
+- float32 讀回溢位的 Operation 對帳稽核缺口列為 [P3 非阻斷追蹤](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。目前仍封閉失敗。
+- **正式部署待驗。** 目標專用非 root Worker、固定 helper 權限、Fence／鎖檔／rootfs／模型權限、目標 `systemd --system` 失聯與回收、0021 前置條件，以及 PostgreSQL／Qdrant 權限與私網端點，依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 核對。
 
-## 狀態及阻礙
+## M2-04 接續開發
+
+M2-04 尚未開始。開工時以包含本次結案的本機 `main` 為基準，先依 [SOP 知識問答驗收](../testing/ACCEPTANCE.md) 第 2 節核對範圍。向量索引 Build 完成只前移內部候選 head。檢索及問答須依 PostgreSQL 租戶、ACL 和已發布版本驗權，引用需保留文件版本與頁碼。文件 `ready`／`current_version` 的切換仍須既有安全掃描、索引就緒及授權證據，Cleaner DELETE 維持禁止。[向量 I/O 契約](M2-03-IO-CONTRACT.md#6-狀態隔離及發布界線)
+
+## M2-02 歷史交接
 
 - 2026-11-29：主人核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
 - 正式 systemd 路徑已有實際 PostgreSQL／MinIO 隔離寫回、READY 後撤權零 PDF、剩餘期不足拒絕、Broker 死亡及管理查核遺失的證據。Linux 另驗證核心強殺與實際 namespace、唯讀目錄及 cgroup 設定。各證據的精確範圍見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
@@ -21,12 +22,11 @@ M2-03 已完成四項阻斷缺陷修正、正式 `systemd --system` 實機重測
 - 原始授權 ADR 的硬截止、強制終止及可確認回收要求維持；不可把清理未知當成功。
 - MinIO Launcher 維持無憑證子程序、READY 後重驗及一次性交付。既有撤權案例證明零下載連線，且清理後取消租約。父子程序均以資料放行前的原硬截止為上限，仍定期向資料庫重驗。
 
-## 本機結案與後續整合
+### M2-02 本機結案
 
 - 本機最終覆核與驗收 **PASS**。候選功能基準為 `b0a54d1`（含 AGY 修正 `574c3e1`）。Architect 與 Security Reviewer 的 Sol High 獨立覆核及新增測試差異複驗皆通過。兩項目標案例先通過，完整 systemd 隔離 E2E 19 項通過。沿用同產品差異的 0016 租約專項 29 項、受影響單元 65 項、Linux 核心 3 項及 Hook 專項 6 項結果。[驗收證據](TEST_EVIDENCE.md)
-- 本機驗收基底為 GitHub `main` 的 `1a2175f`。主人已授權推送候選、建立 PR，並在核對最新基底、PR 差異、M1 CI、Key Registry 和 Gitleaks 後合併。[驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)
+- M2-02 已透過 PR #2 合併至 `main`，其合併提交 `8d47f4a` 為 M2-03 驗收基底。[M2-02 驗收與整合條件](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)
 - AGY P2-1～P2-4 已結案。P3-2b 的 4 參數 `SqlIndexDatabase` 與 `_supervise_download`、P3-3 的 `20.5s` 檢查與 systemd 理論停止窗差異維持已登錄的技術債。逐項結果見 [PROGRESS.md](PROGRESS.md)。
 - 正式部署前依 [Linux 部署邊界](M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界) 補核目標環境。管理查核失聯或原請求未結案時維持領用封鎖。
-- M2-03 從既有 `dev/m2-03` 接續；驗收清單及前置設計進度見 [M2-03 工作計畫](M2-03-PLAN.md)。Embedding、Qdrant 與版本發布尚未因本次啟動而完成。
 
 參閱 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)、[PROGRESS.md](PROGRESS.md) 與 [授權 ADR](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)。任何新證據、風險或相依變更均須更新摘要，不得沿用失效的結果。

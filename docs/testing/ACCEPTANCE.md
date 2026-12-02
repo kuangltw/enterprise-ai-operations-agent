@@ -13,7 +13,7 @@
 
 ## 2. SOP Knowledge（知識問答）
 
-M2 已在本機隔離環境驗證 PDF 上傳、工作入隊、授權領用、解析與區塊寫回。RAG-T01 的上傳與入隊已有本機證據，完整 RAG 產品仍依下表驗收。惡意檔掃描、正式物件刪除、向量索引及發布仍待完成。
+M2 已在本機隔離環境驗證 PDF 上傳、工作入隊、授權領用、解析與區塊寫回，M2-03 的向量索引開發驗收已通過第 11 節。RAG-T01 的上傳與入隊已有本機證據，完整 RAG 產品仍依下表驗收。惡意檔掃描、可查詢版本發布、正式物件刪除及檢索問答仍各有後續驗收。
 
 | ID | 測試情境 | 預期結果 |
 |---|---|---|
@@ -149,3 +149,26 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 - 在目標 Linux 主機核對專用 Worker 帳號、固定 sudo helper、不可變唯讀 rootfs、實際 namespace 與 cgroup 限制，以及 Worker 至 Compose 服務的私網端點。驗證分權 PostgreSQL 帳號、單租戶唯讀 MinIO 權限和日誌脫敏。
 - 在維護窗口驗證目標資料庫 `0016` 遷移及受限權限，核對單機的持久封鎖目錄與跨重啟行為，演練故障後的權威對帳及解封。當前證據含 Broker 管理查核失聯與獨立核心強殺，未停宿主 PID 1。
 - Cleaner `DELETE`、發布文件版本及產品發布各自依其授權與驗收契約，詳見 [Linux 部署邊界](../development/M2-02-COMPOSE-INTEGRATION.md#linux-部署邊界)。
+
+## 11. M2-03 Embedding 與向量索引開發驗收
+
+**2026-12-03 開發驗收 PASS。** 專案負責人接受 `8d47f4a..148fdf7`，已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`。Architect 與 Security Reviewer 各自以 `gpt-6.1-sol / high` 完成獨立複驗，兩角色與主代理均為 **PASS**，P0／P1／P2 各 0 項。正式部署驗收依下方條件另行執行。[實際執行紀錄與測試](../development/TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
+
+| 開發驗收項目 | 已驗證成果 |
+|---|---|
+| 模型、租戶與 Collection 可信綁定 | 固定 revision 的本機 BGE-M3、官方模型數值對照、單租戶 Collection 權限及 PostgreSQL 授權邊界 |
+| 索引一致性與復原 | 完整不可變 Manifest、逐點讀回、有限退避、同一 Operation 結果不明對帳、撤權、重建及 PostgreSQL／OS 故障恢復 |
+| 程序隔離與回收 | 本機 `systemd --system` 真實推論、核心硬截止、精確 cgroup 回收及 Fence；管理連線失聯在隔離的 `systemd --user` 實測 |
+| 發布與刪除邊界 | 向量完成只更新內部候選 head，`ready`／`current_version` 維持原發布契約，Cleaner DELETE 維持禁止 |
+
+專案負責人正式放行 `dev/m2-03` 含結案文件快轉合併至本機 `main`。合併須包含上述程式基準，結案提交只含文件。P3 float32 讀回溢位保留原封閉失敗行為，列為[非阻斷技術債](../development/issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。M2-04 尚未開始，後續工作依 [當前交接](../development/CURRENT_STATE.md#m2-04-接續開發)。
+
+### 部署前必要驗收
+
+以下項目為正式部署前的必要條件，本機開發分支可依上方決策合併。
+
+- 以目標專用非 root Worker OS 帳號驗證固定 helper 的 `sudoers` 規則及限定呼叫權限。
+- 核對持久 Fence 目錄、鎖檔、rootfs 與固定版本模型資產的所有權及權限。
+- 在目標 `systemd --system` 實測管理面失聯、核心硬截止、精確 cgroup 回收及跨重啟 Fence。確認原 invocation 結案後才可解除封鎖。
+- 在維護視窗核對目標 PostgreSQL 的 0021 前置條件，包含連線排空、無進行中向量作業與既有 Manifest 為空。目標資料遷移依原契約處理。
+- 驗證 PostgreSQL 受限角色與服務拆權、單租戶 Qdrant Collection 憑證與私網端點。
