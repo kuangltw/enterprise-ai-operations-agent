@@ -2,6 +2,8 @@
 
 2026-12-03 開發驗收 **PASS**。起始基準 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，驗收基準 `148fdf7a6a0401c2452b70e13babb349a8f90190`。混合檢索、問答與 ERP Agent 屬後續里程碑。[驗收決策與部署前條件](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
+以下核對項目保存 M2-03 驗收時的契約。M2-04 內部授權文件發布政策依 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。
+
 ## 啟動時的風險初評
 
 範圍包含 PostgreSQL 文字區塊、模型服務、Qdrant、索引工作與版本發布。強制升級條件：租戶隔離與授權、跨系統一致性、交易與鎖、並行、冪等、復原及重試。預期 Migration／資料約束 +2，跨三個以上模組 +2，總分至少 4；規格未明的部分需在設計中確認。主代理整合；Architect 與 Security Reviewer 分別進行 Sol High 前置設計與安全審查，實作後依完整差異重新評分並獨立覆核。尚待取得審查結果與執行證據，受影響實作不得先行。

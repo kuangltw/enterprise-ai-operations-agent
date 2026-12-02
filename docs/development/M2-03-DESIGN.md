@@ -2,6 +2,8 @@
 
 > **狀態：候選概念規格，尚待 Architect 與 Security Reviewer 依完整契約獨立覆核；尚未實作，亦未經整合或執行環境驗證。** 本文件補充 [M2-03 工作計畫](M2-03-PLAN.md)，不取代既有授權、掃描與發布契約。任何實作須先完成前置覆核，並依完整差異重新評分及覆核。
 
+> 以下保留當時的候選設計。M2-04 內部授權文件發布政策另由 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md) 修訂。
+
 ## 1. 範圍與不變條件
 
 本階段候選範圍是：從已寫回 PostgreSQL 的 Chunk 受控取得文字、產生 Embedding、寫入 Qdrant，並持久記錄索引 build 的狀態與可對帳結果。此階段不含 Hybrid Retrieval、問答或 ERP Agent。

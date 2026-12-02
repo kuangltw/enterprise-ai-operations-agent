@@ -8,7 +8,7 @@
 
 ## M2-04 接續開發
 
-M2-04 尚未開始。開工時以包含本次結案的本機 `main` 為基準，先依 [SOP 知識問答驗收](../testing/ACCEPTANCE.md) 第 2 節核對範圍。向量索引 Build 完成只前移內部候選 head。檢索及問答須依 PostgreSQL 租戶、ACL 和已發布版本驗權，引用需保留文件版本與頁碼。文件 `ready`／`current_version` 的切換仍須既有安全掃描、索引就緒及授權證據，Cleaner DELETE 維持禁止。[向量 I/O 契約](M2-03-IO-CONTRACT.md#6-狀態隔離及發布界線)
+M2-04 產品功能尚未開始，下一步由 AGY 執行 [A 工作包交接](M2-04-AGY-HANDOFF.md)。專案負責人已核准內部授權文件政策、Owner 發布、基本新版本 API、單一 Hybrid Build、本機 Ollama 及原品質門檻。依 [決策](M2-04-DECISIONS.md)、[開發計畫](M2-04-PLAN.md)、[I/O](M2-04-IO-CONTRACT.md) 和 [驗收矩陣](M2-04-ACCEPTANCE.md) 執行。掃描延後，內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效。
 
 ## M2-02 歷史交接
 

@@ -3,6 +3,8 @@
 - 日期：2026-11-12
 - 狀態：Proposed（提案）
 
+> M2-04 依 [ADR 0007](0007-m2-04-internal-publication-and-hybrid.md) 核定內部授權文件的發布政策與單一 Hybrid Build。下方安全掃描前置條件保留為原設計紀錄，內部授權範圍依新決策。公開來源限制仍適用。
+
 ## 背景
 
 SOP 文件需有版本歷程、引用來源與 Tenant／ACL 存取控制。Vector Index（向量索引）可能重建或暫時不可用。

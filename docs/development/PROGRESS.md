@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-04 規格與 A 工作包交接
+
+- 範圍：需求追溯、過度設計檢討、核准決策與契約文件。無產品、Migration 或部署差異。設計涉及租戶／ACL、安全政策、交易／恢復及並行，命中強制升級。重要 API／跨模組 +2，新增規格待定 +2，未修改 Migration／資料約束 +0，合計 4。Codex 主代理定稿，Architect 與 Security Reviewer 以 `gpt-6.1-sol / high` 於文件提交前只覆核本次增量。
+- 主人核准企業內部授權文件不以掃描為發布前置條件、Owner 發布、基礎新版上傳、單一 Hybrid Build、本機 Ollama 與既定品質門檻。[決策及歷史來源](M2-04-DECISIONS.md)、[有效 I/O](M2-04-IO-CONTRACT.md)、[驗收矩陣](M2-04-ACCEPTANCE.md)、[AGY 交接指令](M2-04-AGY-HANDOFF.md)。
+- 文件增量覆核 **PASS**。Architect `01a23924-ae42-7460-be73-14d6073921f2` 核對版本恢復、發布 CAS／epoch、單一 Hybrid Build 及 v1 相容。Security Reviewer `01a23924-bef1-7680-850c-c2e4238184b6` 核對內部來源政策、Owner／ACL、發布與模型放行。兩個實際 `turn_context` 皆為 `gpt-6.1-sol / high`。沙箱記錄為 `workspace-write`，Codex 依角色指令唯讀，工具紀錄只有讀取、搜尋及 Git 唯讀操作。已修訂同鍵重播／新鍵建版與發布不變更時的 epoch 語意。具體 SQL 鎖圖、權限矩陣與資產相容交由各包驗證，文件 PASS 不涵蓋產品實作。
+- 本輪只交付規格，產品測試待 AGY 實作。M2-03 歷史回歸及驗收沿用於原程式基準。[M2-03 開發驗收](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)。
+
 ## 2026-12-03 M2-03 開發驗收結案與本機整合
 
 - 主人正式接受 M2-03 開發驗收 **PASS**，P0／P1／P2 各 0 項。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，完整範圍 `8d47f4a..148fdf7`。本機 `main` 合併前位於 `8d47f4a`，為已驗收分支的祖先。主人授權將含本結案文件的 `dev/m2-03` 快轉合併至本機 `main`，合併版本以本機 Git 歷史為準。

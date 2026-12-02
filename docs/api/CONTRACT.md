@@ -80,7 +80,8 @@
 | GET | `/documents` | 列出可存取文件 | 成員 + ACL |
 | GET | `/documents/{id}` | 文件 Metadata（中繼資料） | ACL |
 | GET | `/documents/{id}/status` | 查看索引狀態 | ACL |
-| POST | `/documents/{id}/versions` | 上傳新版本 | Owner / manager / admin |
+| POST | `/documents/{id}/versions` | 上傳既有文件的新版本（M2-04 規格） | 有上傳資格及直接 ACL 的現任 Owner |
+| POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（M2-04 規格） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
 | POST | `/knowledge/search` | ACL 篩選檢索 | 成員 + ACL |
 | POST | `/knowledge/ask` | 產生附來源引用的回答 | 成員 + ACL |
 | DELETE | `/documents/{id}` | 邏輯刪除 | Owner / admin |
@@ -97,7 +98,21 @@
 
 `GET /documents/{id}/status` 已實作，沿用單筆文件的有效成員資格與角色／指定使用者 ACL 判斷；無權限、已刪除或不存在均回 404 `DOCUMENT_NOT_FOUND`。回應為 `{"document_id":"<uuid>","current_version":1,"latest_version":2,"storage_status":"pending_upload","indexing_status":"pending"}`；尚無版本時後四個狀態欄位均為 `null`。`latest_version` 是版本號最大的紀錄，`current_version` 是已選版本，兩者可能不同；此端點不回傳原始文件、物件鍵或索引內容，也不代表索引已排程。
 
-`POST /knowledge/ask` Request（請求）：
+### M2-04 文件版本與發布（待實作）
+
+`POST /documents/{id}/versions` 沿用上傳的身分、租戶、請求大小及冪等鍵規則。`multipart/form-data` 僅接受 `file`，保留既有標題。成功 `202` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2}`，表示儲存確認及解析工作已持久提交。相同鍵＋同一操作、文件、操作者與內容重播回同版本，新鍵代表明確新增版本，並不發布。沿用 `413`、`415`、`422` 及 `503` 的上傳語意。鍵或版本狀態衝突回通用 `409`，可見但無操作資格回 `403`。不存在、跨租戶、刪除或無文件 ACL 回統一 `404 DOCUMENT_NOT_FOUND`。
+
+`GET /documents/{id}/status` 保留既有欄位。M2-04 新增 `publication_revision`（無發布關聯回 `0`）、`published_build_id` 和 `publishable_build_id`（UUID 或 `null`）。兩個 build 欄位只提供給具發布資格的 Owner，用於發布確認與選定候選。可選 `version_id` 只改變候選目標，省略時檢查最新版本。找不到目前建置或合格候選時，該欄位回 `null`。讀取不構成發布承諾。
+
+`POST /documents/{id}/versions/{version_id}/publish` 接受 `{"build_id":"<uuid>","expected_publication_revision":0}`。`200` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2,"build_id":"<uuid>","publication_revision":1}`。僅允許目前合格 Owner。找不到或不可見文件、版本回同一 `404 DOCUMENT_NOT_FOUND`。目前可見且無操作資格回 `403`。目標建置不符、未就緒或 revision 衝突回 `409`，無法確認結果回 `503`，先用相同身分核對目前發布再重試。交易及重播細節見 [M2-04 I/O](../development/M2-04-IO-CONTRACT.md)。
+
+### M2-04 知識查詢（待實作）
+
+兩支 API 均要求 `X-Tenant-ID` 與既有登入，Cookie 請求另帶 `X-Session-Request: 1`。`top_k` 為整數 `1–20`，預設 `5`。`query`／`question` 去首尾空白後為 1–1000 字元，另須通過固定模型輸入 token 上限，超出回 `422`。
+
+`POST /knowledge/search` 請求 `{"query":"缺貨時如何處理？","top_k":5}`，`200` 回 `{"items":[{"document_id":"<uuid>","version_id":"<uuid>","version":2,"chunk_index":7,"page_start":3,"page_end":4,"excerpt":"應先確認現有庫存。","score":0.12}],"trace_id":"trace-example"}`。未找到可用授權來源時 `items: []`。
+
+`POST /knowledge/ask` 請求：
 
 ```json
 {"question":"商品缺貨時的採購處理規範是什麼？","top_k":5}
@@ -111,11 +126,12 @@ Response（回應）200：
   "citations": [
     {
       "document_id": "<uuid>",
+      "version_id": "<uuid>",
       "version": 2,
-      "chunk_id": "<uuid>",
-      "page": 3,
-      "quote": "缺貨商品應先確認可用庫存...",
-      "score": 0.91
+      "chunk_index": 7,
+      "page_start": 3,
+      "page_end": 4,
+      "quote": "缺貨商品應先確認可用庫存。"
     }
   ],
   "evidence_status": "supported",
@@ -123,7 +139,7 @@ Response（回應）200：
 }
 ```
 
-資料不足：`evidence_status = "insufficient"`，`citations = []`。Score（排序分數）不等於經校準的回答正確率。
+資料不足回 `200`，`evidence_status: "insufficient"`、`citations: []`，回答為「目前知識庫沒有足夠資料可以確認。」Search 分數僅作排序用途。Ask 完成最終授權後一次回傳。兩支 API 均用統一錯誤格式。身分失效 `401`，無功能權限 `403`，依既有租戶上下文規則隱藏不可見租戶；輸入不符 `422`。放行的來源或發布版本於處理中失效回 `409 KNOWLEDGE_CONTEXT_CHANGED`，不揭露文件資訊。依賴、輸出或驗權結果無法確認回 `503`，不得附已生成文字。
 
 ## 3. Agent Run（執行）API
 

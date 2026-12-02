@@ -10,5 +10,6 @@ ADR 用來記錄「為什麼這樣設計」、評估過哪些替代方案及其�
 | [0004](0004-approval-before-erp-write.md) | ERP 寫入前必須核准、Outbox、冪等處理 |
 | [0005](0005-aspnet-core-demo-erp.md) | Demo ERP 使用 C# + ASP.NET Core |
 | [0006](0006-browser-session-cookie.md) | 瀏覽器沿用短效工作階段 |
+| [0007](0007-m2-04-internal-publication-and-hybrid.md) | M2-04 內部文件發布政策與單一 Hybrid Build |
 
 更新架構決策時必須記錄日期、替代方案與影響，並同步檢查相關規格及測試。
