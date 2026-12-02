@@ -216,12 +216,16 @@ class QdrantVectorStore:
         if info.get("status") != "ok":
             raise QdrantWriteUnknownError(f"unexpected Qdrant collection info status: {info.get('status')!r}")
 
-        vectors_cfg = (
-            info.get("result", {})
-            .get("config", {})
-            .get("params", {})
-            .get("vectors", {})
-        )
+        result = info.get("result")
+        if not isinstance(result, dict):
+            raise QdrantWriteUnknownError(
+                f"unexpected Qdrant collection info result type: {type(result).__name__}"
+            )
+        config_obj = result.get("config")
+        params_obj = config_obj.get("params") if isinstance(config_obj, dict) else None
+        if not isinstance(config_obj, dict) or not isinstance(params_obj, dict):
+            raise QdrantWriteUnknownError("malformed Qdrant collection info config/params structure")
+        vectors_cfg = params_obj.get("vectors")
         if (
             not isinstance(vectors_cfg, dict)
             or vectors_cfg.get("size") != self.config.dimensions
@@ -255,8 +259,13 @@ class QdrantVectorStore:
             f"/collections/{self.config.collection_name}/points?wait=true",
             {"points": points},
         )
-        status = res.get("result", {}).get("status")
-        if res.get("status") != "ok" or status not in ("completed", "acknowledged"):
+        result = res.get("result")
+        if res.get("status") != "ok" or not isinstance(result, dict):
+            raise QdrantWriteUnknownError(
+                f"Qdrant upsert malformed response: status={res.get('status')!r}, result_type={type(result).__name__}"
+            )
+        status = result.get("status")
+        if status not in ("completed", "acknowledged"):
             raise QdrantWriteUnknownError(f"Qdrant upsert unconfirmed status: {status!r}")
 
     def reconcile_manifest_batch(self, manifest: Manifest, batch_start: int, batch_end: int) -> QdrantReconcileResult:

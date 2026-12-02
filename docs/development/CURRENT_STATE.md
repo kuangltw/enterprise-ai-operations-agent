@@ -2,13 +2,12 @@
 
 更新：2026-12-02。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
-M2-03 已完成四項阻斷缺陷修正、正式 `systemd --system` 實機重測與完整 PG/Qdrant/OS 故障回歸驗證：
+M2-03 已完成四項阻斷缺陷修正、正式 `systemd --system` 實機重測、完整 PG/Qdrant/OS 故障回歸驗證，以及 Codex 指出之剩餘 P2（Qdrant 2xx 異常 `result` 型別防呆）修正：
 - **本次實測 PASS**：
-  - 正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`）：驗證 `RootDirectory` + `MemoryDenyWriteExecute=yes` 真實 `BAAI/bge-m3` 推論與直接 cgroup 空檢回收、同一 `invocation` (`eaia-vector-embedding-9990cbe0bf6a4e10b73806831bde1f01.service` / `e2f4e7b7d43749859eaf28abdbaae9e8`) 核心硬截止 `SIGKILL` (`parent_kill_fallback=False`, `ExecMainCode=2`, `ExecMainStatus=9`, `Result=signal`) 與直接 cgroup 回收、持久 Fence 阻擋啟動，以及無殘留部署路徑。
-  - 真實 PostgreSQL 16 (`0021`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) + 真實 `BAAI/bge-m3` + `systemd --user` 整合與真實 OS/PG 故障回歸（`task-304`）：**15 passed**（`101.64s`，涵蓋 12 項 0021/E2E 整合與 3 項真實 `SIGKILL`/`pg_terminate_backend`/Worker 父程序死亡案例）。
-  - 單元 + `systemd --user` + `unshare -Ur -m` 真實管理面失聯 + 實際程序 cgroup 未空 + Fence 保全負向測試 + Qdrant 混合缺點/HTTP 錯誤分類/Worker 狀態轉移（`task-228`）：**70 passed, 33 subtests passed**（`27.25s`）。
-  - 官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）：未受本輪異動影響，維持 **PASS**。
-- **獨立覆核與剩餘限制**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）對 `9d79430` 完整差異覆核皆為 **CONDITIONAL PASS**（條件為補齊實機 `--system` 驗收，現已達成）；尚待 **(1) 交由 Codex 原覆核 Session 進行最終增量差異複驗**，且 **(2) 目標正式環境仍須補核專用非 root Worker OS 服務帳號與 `sudoers` 規則（本機 `systemd --system` 實機係以 `sudo` 執行，Sandbox 內部以 `User=65534/Group=65534` 運行；真實管理面失聯係於 `systemd --user` + `unshare -Ur -m` 實測）**。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
+  - Qdrant 2xx 異常回覆結構防護（`qdrant_vector_store.py` 顯式驗證 `result`/`config`/`params` 為 `dict`，消除 `result=null`/陣列/字串/缺欄之 `AttributeError` 並導入 `QdrantWriteUnknownError` 保留原 `operation_id` 對帳）：單元回歸 7 套件 **66 passed, 33 subtests passed**（`3.20s`）；PG 16 (`0021`) + Qdrant `v1.13.6` (`JWT_RBAC=true`) + 真實 `BAAI/bge-m3` + `systemd --user` 整合與真實 OS/PG 故障回歸（`task-340`）**15 passed**（`98.43s`）。
+  - 正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`）：維持有效 **PASS**（未受本次 Qdrant 異動影響）。
+  - 官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）與 `systemd --user` + `unshare -Ur -m` 真實管理面失聯測試：未受本次異動影響，維持 **PASS**。
+- **獨立覆核與剩餘限制**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）對本次 P2 修正差異覆核皆為 **PASS**。剩餘限制：目標正式環境專用非 root Worker 帳號、`sudoers` 規則與目標主機管理面失聯驗證列為部署前必要條件（不阻斷本機開發分支合併）；待交由 Codex 原覆核 Session 進行本項 P2 缺陷之增量複驗。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
 
 ## 狀態及阻礙
 

@@ -301,3 +301,69 @@ def test_qdrant_error_state_transitions_across_phases(tmp_path, monkeypatch):
         )
     assert any("reconcile_qdrant_operation" in sql and p["ro"] == "read_failed" for sql, p in engine.calls)
     assert not any("retry_job" in sql for sql, _ in engine.calls)
+
+
+@pytest.mark.parametrize("bad_result", [None, [], "ok"])
+def test_upsert_malformed_2xx_triggers_reconcile_without_permanent_error(tmp_path, monkeypatch, bad_result):
+    """upsert 回傳 2xx 但 result 為 null/陣列/字串時，必須保留原 operation_id 進入讀回對帳（一致/失敗/不一致）。"""
+    worker, engine, store, manifest, _ = _make_worker(tmp_path)
+    j, tok, bld, gen, op_id, permit_id = uuid4(), uuid4(), manifest.build_id, uuid4(), uuid4(), uuid4()
+
+    # 1. 異常 2xx 回覆後讀回一致 -> 使用原 operation_id 完成對帳，絕不呼叫 retry_job('permanent_error')
+    upsert_calls = []
+    reconcile_calls = []
+
+    def _bad_upsert_req(method, path, body=None):
+        upsert_calls.append((method, path))
+        return {"status": "ok", "result": bad_result}
+
+    monkeypatch.setattr(store, "_request", _bad_upsert_req)
+    monkeypatch.setattr(
+        store,
+        "reconcile_manifest_batch",
+        lambda m, s, e: (reconcile_calls.append((s, e)), QdrantReconcileResult("reconciled", "matched", 2, "h" * 64))[1],
+    )
+    _, state = worker._execute_prepared_qdrant_write(
+        job_id=j, lease_token=tok, build_id=bld, source_generation=gen,
+        manifest=manifest, q_permit_id=permit_id, operation_id=op_id, batch_start=0, resolved_end=1,
+    )
+    assert state == "reconciled"
+    assert len(upsert_calls) == 1 and len(reconcile_calls) == 1
+    assert any("reconcile_qdrant_operation" in sql and p["oid"] == op_id and p["st"] == "reconciled" for sql, p in engine.calls)
+    assert not any("retry_job" in sql for sql, _ in engine.calls)
+
+    # 2. 異常 2xx 回覆後讀回失敗 (read_failed) -> 保留 processing/frozen 與原 operation_id，不呼叫 retry_job
+    engine.calls.clear()
+    reconcile_calls.clear()
+    monkeypatch.setattr(
+        store,
+        "reconcile_manifest_batch",
+        lambda m, s, e: (reconcile_calls.append((s, e)), QdrantReconcileResult("unknown", "read_failed", None, None))[1],
+    )
+    with pytest.raises(QdrantWriteUnknownError):
+        worker._execute_prepared_qdrant_write(
+            job_id=j, lease_token=tok, build_id=bld, source_generation=gen,
+            manifest=manifest, q_permit_id=permit_id, operation_id=op_id, batch_start=0, resolved_end=1,
+        )
+    assert len(reconcile_calls) == 1
+    assert any("reconcile_qdrant_operation" in sql and p["oid"] == op_id and p["ro"] == "read_failed" for sql, p in engine.calls)
+    assert not any("retry_job" in sql for sql, _ in engine.calls)
+
+    # 3. 異常 2xx 回覆後讀回不一致 (point_mismatch) -> 標記 mismatch，不重送、不覆寫、不完成 Build
+    engine.calls.clear()
+    upsert_calls.clear()
+    reconcile_calls.clear()
+    monkeypatch.setattr(
+        store,
+        "reconcile_manifest_batch",
+        lambda m, s, e: (reconcile_calls.append((s, e)), QdrantReconcileResult("mismatch", "point_mismatch", 2, None))[1],
+    )
+    _, state_mis = worker._execute_prepared_qdrant_write(
+        job_id=j, lease_token=tok, build_id=bld, source_generation=gen,
+        manifest=manifest, q_permit_id=permit_id, operation_id=op_id, batch_start=0, resolved_end=1,
+    )
+    assert state_mis == "mismatch"
+    assert len(upsert_calls) == 1 and len(reconcile_calls) == 1
+    assert any("reconcile_qdrant_operation" in sql and p["oid"] == op_id and p["st"] == "mismatch" for sql, p in engine.calls)
+    assert any("retry_job" in sql and p["ek"] == "permanent_error" for sql, p in engine.calls)
+    assert not any("complete_build" in sql for sql, _ in engine.calls)

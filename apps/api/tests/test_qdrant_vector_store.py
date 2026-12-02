@@ -1,4 +1,5 @@
 """Qdrant 向量寫入與全量讀回對帳單元測試。"""
+import json
 import struct
 from uuid import uuid4
 
@@ -264,3 +265,57 @@ def test_http_error_classification_and_no_swallowing(monkeypatch):
     monkeypatch.setattr(store, "_request", _req_409)
     store.ensure_collection_verified(create_if_missing=True)
     assert calls == [("GET", "/collections/t_col"), ("PUT", "/collections/t_col"), ("GET", "/collections/t_col")]
+
+
+@pytest.mark.parametrize(
+    "bad_body",
+    [
+        {"status": "ok", "result": None},
+        {"status": "ok", "result": []},
+        {"status": "ok", "result": "ok"},
+        {"status": "ok"},
+        {"status": "ok", "result": {"status": "failed"}},
+    ],
+)
+def test_upsert_malformed_2xx_result_raises_write_unknown(monkeypatch, bad_body):
+    """HTTP 2xx 但 result 為 null/陣列/字串/缺欄時，必須拋出 QdrantWriteUnknownError，絕不可拋出 AttributeError。"""
+    import io
+    from urllib import request as urllib_request
+
+    manifest = _sample_manifest()
+    cfg = QdrantCollectionConfig("t_col", manifest.tenant_id, manifest.model_spec_hash, 4)
+    store = QdrantVectorStore(base_url="http://qdrant.local:6333", api_token="tok", config=cfg)
+
+    class _FakeResp:
+        def __init__(self, payload: bytes):
+            self._bio = io.BytesIO(payload)
+        def read(self):
+            return self._bio.read()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    raw = json.dumps(bad_body).encode("utf-8")
+    monkeypatch.setattr(urllib_request, "urlopen", lambda req, timeout=10: _FakeResp(raw))
+    with pytest.raises(QdrantWriteUnknownError):
+        store.upsert_manifest_batch(manifest, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "bad_info",
+    [
+        {"status": "ok", "result": None},
+        {"status": "ok", "result": []},
+        {"status": "ok", "result": "bad"},
+        {"status": "ok", "result": {"config": None}},
+    ],
+)
+def test_ensure_collection_malformed_2xx_result_raises_write_unknown(monkeypatch, bad_info):
+    """ensure_collection_verified 遇 2xx 結構異常時，必須拋出 QdrantWriteUnknownError 而非 AttributeError。"""
+    manifest = _sample_manifest()
+    cfg = QdrantCollectionConfig("t_col", manifest.tenant_id, manifest.model_spec_hash, 4)
+    store = QdrantVectorStore(base_url="http://qdrant.local:6333", api_token="tok", config=cfg)
+    monkeypatch.setattr(store, "_request", lambda *a, **kw: bad_info)
+    with pytest.raises(QdrantWriteUnknownError):
+        store.ensure_collection_verified(create_if_missing=False)

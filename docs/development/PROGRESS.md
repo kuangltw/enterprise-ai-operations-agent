@@ -1,5 +1,15 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-03 剩餘 P2 修正（Qdrant 2xx 異常 `result` 型別防呆與對帳保護）
+
+- **缺陷重現**：針對 `99d2854` 之 Codex 增量覆核唯一剩餘 P2 缺陷，先於 [test_qdrant_vector_store.py](../../apps/api/tests/test_qdrant_vector_store.py) 與 [test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py) 重現 `upsert_manifest_batch`（及 `ensure_collection_verified`）在 HTTP 2xx 下遇到 `result` 為 `null` / 陣列 / 字串時拋出 `AttributeError`（**10 failed**），導致 Worker 跳過對帳並誤判為 `permanent_error`。
+- **最小必要修正**：於 [qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py) `ensure_collection_verified` 與 `upsert_manifest_batch` 顯式驗證 `result`（及 `config` / `params`）為 `dict`，不符結構時明確拋出 `QdrantWriteUnknownError`（不使用廣泛 `except Exception` 或 `except AttributeError`），保留原 `operation_id` 進入既有讀回對帳流程；未改變既有授權錯誤、Collection 錯配、有限重試與撤權契約。
+- **實測與獨立覆核**：
+  - 單元回歸（7 套件）：**66 passed, 33 subtests passed**（`3.20s`，涵蓋 `result=None`/`[]`/`"ok"`/缺欄/`status="failed"` 與 Worker 異常 2xx 後分別走讀回一致、讀回 `read_failed`、讀回 `point_mismatch` 之呼叫次數、`operation_id` 與 SQL 狀態轉移驗證）。
+  - PG 16 + Qdrant v1.13.6 + 真實 BGE-M3 整合與故障回歸（`task-340`）：**15 passed**（`98.43s`，0 skipped）。
+  - AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）差異覆核皆判定 **PASS**。
+- **剩餘限制**：目標部署環境專用非 root Worker 帳號、`sudoers` 與目標主機管理面失聯驗證已列為部署前必要條件（不阻斷本機開發分支合併）；待交由 Codex 原覆核 Session 進行本項 P2 增量複驗。
+
 ## 2026-12-02 M2-03 正式 `systemd --system` 實機驗收與 PG/Qdrant 整合故障回歸通過
 
 - **修正 `list-unit-files` 預檢誤拒（`0d3ece7`）**：實機測試發現 `systemd 255` 於 `systemctl --system list-unit-files 'eaia-vector-embedding-*.service'` 無匹配結果時回傳退出碼 `1`，已改為不帶樣式執行並以 `grep` 篩選（仍保留管理面失聯之非零偵測），確認負向測試 **6 passed** 與 `PREFLIGHT_ONLY=1` 實機預檢通過。

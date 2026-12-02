@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-03 M2-03 Qdrant 2xx 異常 `result` 型別防呆與回歸實測（PASS）
+
+- **缺陷重現與修正驗證（[test_qdrant_vector_store.py](../../apps/api/tests/test_qdrant_vector_store.py) & [test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py)）**：
+  - 修正前先重現 **10 failed**（`upsert_manifest_batch` 與 `ensure_collection_verified` 遇 `result` 為 `None` / `[]` / `"ok"` 拋出 `AttributeError`）。
+  - 修正後 7 個單元回歸套件（`test_qdrant_vector_store.py`, `test_vector_worker_error_and_reconcile.py`, `test_embedding_provider.py`, `test_vector_manifest.py`, `test_vector_embedding_runner.py`, `test_document_index_broker.py`, `test_vector_acceptance_fence_preservation.py`）實測 **66 passed, 33 subtests passed**（`3.20s`），驗證 `result=None`/`[]`/`"ok"`/缺欄/`status="failed"` 皆導入 `QdrantWriteUnknownError`，且 Worker 保留原 `operation_id` 進入讀回對帳（一致完成 `reconciled` 無 `permanent_error`、讀回失敗 `read_failed` 保留原 `operation_id` 無 `retry_job`、讀回 `point_mismatch` 不重送不覆寫不完成 Build）。
+- **PG 16 + Qdrant v1.13.6 + 真實 BGE-M3 整合與故障回歸（`task-340` — PASS）**：重跑 `test_vector_manifest_persistence_postgres.py`、`test_vector_e2e_real_bge_m3.py`、`test_vector_e2e_postgres_qdrant.py` 與 `test_vector_os_fault_recovery_postgres.py` 共 **15 passed**（`98.43s`，0 skipped）。
+- **獨立覆核**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）皆判定 **PASS**；待交由 Codex 原覆核 Session 進行增量複驗。
+
 ## 2026-12-02 M2-03 正式 `systemd --system` 實機驗收與 PG/Qdrant 整合故障回歸（PASS）
 
 - **正式 `systemd --system` 實機隔離驗收（Commit `0d3ece7`、`sudo` 授權實測 — PASS）**：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）全部通過並確認本輪資源已乾淨清除：
