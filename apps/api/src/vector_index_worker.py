@@ -21,7 +21,13 @@ from .index_systemd_embedding import (
     SystemdEmbeddingDeployment,
     systemd_embedding_launcher,
 )
-from .qdrant_vector_store import QdrantCollectionMismatchError, QdrantVectorStore, QdrantWriteUnknownError
+from .qdrant_vector_store import (
+    QdrantAuthorizationError,
+    QdrantCollectionMismatchError,
+    QdrantStoreError,
+    QdrantVectorStore,
+    QdrantWriteUnknownError,
+)
 from .vector_embedding_runner import MAX_BATCH_CHUNKS
 from .vector_manifest import (
     Chunk,
@@ -36,9 +42,19 @@ _TRANSIENT_SQLSTATES = frozenset({"40001", "40P01", "55P03", "57014", "57P01", "
 
 
 def _extract_sqlstate(exc: BaseException) -> str | None:
-    """從 SQLAlchemy 或驅動例外中萃取 PostgreSQL SQLSTATE。"""
-    orig = getattr(exc, "orig", None)
-    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or getattr(exc, "sqlstate", None)
+    """從 SQLAlchemy、驅動例外或有界因果鏈中萃取 PostgreSQL SQLSTATE。"""
+    curr: BaseException | None = exc
+    visited: set[int] = set()
+    for _ in range(8):
+        if curr is None or id(curr) in visited:
+            break
+        visited.add(id(curr))
+        orig = getattr(curr, "orig", None)
+        state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or getattr(curr, "sqlstate", None)
+        if state:
+            return str(state)
+        curr = getattr(curr, "__cause__", None) or getattr(curr, "__context__", None)
+    return None
 
 
 def _classify_worker_exception(exc: BaseException) -> str:
@@ -56,7 +72,9 @@ def _classify_worker_exception(exc: BaseException) -> str:
         sqlstate is None or sqlstate[:2] in {"08", "53"} or sqlstate in _TRANSIENT_SQLSTATES
     ):
         return "transient_db"
-    if isinstance(exc, QdrantWriteUnknownError) and not isinstance(exc, QdrantCollectionMismatchError):
+    if isinstance(exc, QdrantWriteUnknownError) and not isinstance(
+        exc, (QdrantCollectionMismatchError, QdrantAuthorizationError)
+    ):
         return "transient_external"
     return "permanent"
 
@@ -466,6 +484,50 @@ class VectorIndexWorker:
             )
         return q_permit_id, op.operation_id, resolved_end
 
+    def _record_qdrant_op_outcome(
+        self,
+        *,
+        job_id: UUID,
+        lease_token: UUID,
+        build_id: UUID,
+        source_generation: UUID,
+        operation_id: UUID,
+        state: str,
+        outcome: str | None,
+        verified_count: int | None,
+        verification_hash: str | None,
+        retry_error_kind: str | None = None,
+    ) -> None:
+        """在單一 DB 交易中記錄 Qdrant operation 對帳結果，並依需要呼叫 retry_job。"""
+        with self.db_engine.begin() as db:
+            db.execute(
+                text(
+                    "SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, :st, :ro, :vc, :vh)"
+                ),
+                {
+                    "j": job_id,
+                    "tok": lease_token,
+                    "bld": build_id,
+                    "gen": source_generation,
+                    "oid": operation_id,
+                    "st": state,
+                    "ro": outcome,
+                    "vc": verified_count,
+                    "vh": verification_hash,
+                },
+            )
+            if retry_error_kind is not None:
+                db.execute(
+                    text("SELECT * FROM vector_index.retry_job(:j, :tok, :bld, :gen, :ek)"),
+                    {
+                        "j": job_id,
+                        "tok": lease_token,
+                        "bld": build_id,
+                        "gen": source_generation,
+                        "ek": retry_error_kind,
+                    },
+                )
+
     def _execute_prepared_qdrant_write(
         self,
         *,
@@ -484,37 +546,77 @@ class VectorIndexWorker:
             self.qdrant_store.upsert_manifest_batch(manifest, batch_start, resolved_end)
         except QdrantWriteUnknownError:
             pass
-
-        rec = self.qdrant_store.reconcile_manifest_batch(manifest, batch_start, resolved_end)
-        with self.db_engine.begin() as db:
-            db.execute(
-                text(
-                    "SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, :st, :ro, :vc, :vh)"
-                ),
-                {
-                    "j": job_id,
-                    "tok": lease_token,
-                    "bld": build_id,
-                    "gen": source_generation,
-                    "oid": operation_id,
-                    "st": rec.next_state,
-                    "ro": rec.readback_outcome,
-                    "vc": rec.verified_point_count,
-                    "vh": rec.verification_hash,
-                },
+        except QdrantCollectionMismatchError:
+            self._record_qdrant_op_outcome(
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+                operation_id=operation_id,
+                state="mismatch",
+                outcome="collection_mismatch",
+                verified_count=None,
+                verification_hash=None,
+                retry_error_kind="permanent_error",
             )
-            if rec.next_state != "reconciled":
-                err_kind = "permanent_error" if rec.next_state == "mismatch" else "transient_error"
-                db.execute(
-                    text("SELECT * FROM vector_index.retry_job(:j, :tok, :bld, :gen, :ek)"),
-                    {
-                        "j": job_id,
-                        "tok": lease_token,
-                        "bld": build_id,
-                        "gen": source_generation,
-                        "ek": err_kind,
-                    },
-                )
+            raise
+        except QdrantStoreError:
+            self._record_qdrant_op_outcome(
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+                operation_id=operation_id,
+                state="unknown",
+                outcome="read_failed",
+                verified_count=None,
+                verification_hash=None,
+                retry_error_kind="permanent_error",
+            )
+            raise
+
+        try:
+            rec = self.qdrant_store.reconcile_manifest_batch(manifest, batch_start, resolved_end)
+        except QdrantStoreError:
+            self._record_qdrant_op_outcome(
+                job_id=job_id,
+                lease_token=lease_token,
+                build_id=build_id,
+                source_generation=source_generation,
+                operation_id=operation_id,
+                state="unknown",
+                outcome="read_failed",
+                verified_count=None,
+                verification_hash=None,
+                retry_error_kind="permanent_error",
+            )
+            raise
+
+        if rec.next_state == "reconciled":
+            retry_kind = None
+        elif rec.next_state == "mismatch":
+            retry_kind = "permanent_error"
+        elif rec.readback_outcome == "read_failed":
+            # 對帳讀回暫時失敗時，只標記 unknown(read_failed) 並拋出 QdrantWriteUnknownError，
+            # 保留 processing + frozen 與原 operation_id 供後續對帳，不可提前放棄 build。
+            retry_kind = None
+        else:
+            retry_kind = "transient_error"
+
+        self._record_qdrant_op_outcome(
+            job_id=job_id,
+            lease_token=lease_token,
+            build_id=build_id,
+            source_generation=source_generation,
+            operation_id=operation_id,
+            state=rec.next_state,
+            outcome=rec.readback_outcome,
+            verified_count=rec.verified_point_count,
+            verification_hash=rec.verification_hash,
+            retry_error_kind=retry_kind,
+        )
+        if rec.next_state == "unknown" and rec.readback_outcome == "read_failed":
+            raise QdrantWriteUnknownError("Qdrant readback failed during reconciliation")
         return q_permit_id, rec.next_state
 
     def _execute_qdrant_write_and_reconcile(
@@ -832,7 +934,6 @@ class VectorIndexWorker:
             ],
         )
 
-        self.qdrant_store.ensure_collection_verified(create_if_missing=False)
         active_permit_id = next(
             (r.active_qdrant_permit_id for r in op_rows if r.active_qdrant_permit_id is not None),
             None,
@@ -840,6 +941,7 @@ class VectorIndexWorker:
         leaf_ops = [r for r in op_rows if r.operation_id is not None and r.is_leaf]
 
         if not leaf_ops:
+            self.qdrant_store.ensure_collection_verified(create_if_missing=False)
             q_permit_id, next_state = self._execute_qdrant_write_and_reconcile(
                 job_id=job_id,
                 lease_token=lease_token,
@@ -863,45 +965,46 @@ class VectorIndexWorker:
                         )
                     return VectorJobResult(job_id, build_id, "mismatch", None, manifest.manifest_hash)
 
-                rec = self.qdrant_store.reconcile_manifest_batch(manifest, op.batch_start, op.batch_end)
-                if op.state == "prepared" and rec.next_state == "reconciled":
-                    with self.db_engine.begin() as db:
-                        db.execute(
-                            text("SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, 'submitted')"),
-                            {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation, "oid": op.operation_id},
-                        )
+                try:
+                    rec = self.qdrant_store.reconcile_manifest_batch(manifest, op.batch_start, op.batch_end)
+                except QdrantStoreError:
+                    self._record_qdrant_op_outcome(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        operation_id=op.operation_id,
+                        state="unknown",
+                        outcome="read_failed",
+                        verified_count=None,
+                        verification_hash=None,
+                        retry_error_kind="permanent_error",
+                    )
+                    raise
                 if rec.next_state == "reconciled":
-                    with self.db_engine.begin() as db:
-                        db.execute(
-                            text("SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, :st, :ro, :vc, :vh)"),
-                            {
-                                "j": job_id,
-                                "tok": lease_token,
-                                "bld": build_id,
-                                "gen": source_generation,
-                                "oid": op.operation_id,
-                                "st": rec.next_state,
-                                "ro": rec.readback_outcome,
-                                "vc": rec.verified_point_count,
-                                "vh": rec.verification_hash,
-                            },
-                        )
+                    self._record_qdrant_op_outcome(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        operation_id=op.operation_id,
+                        state=rec.next_state,
+                        outcome=rec.readback_outcome,
+                        verified_count=rec.verified_point_count,
+                        verification_hash=rec.verification_hash,
+                    )
                 elif rec.next_state == "unknown" and rec.readback_outcome == "missing_points":
-                    with self.db_engine.begin() as db:
-                        db.execute(
-                            text("SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, :st, :ro, :vc, :vh)"),
-                            {
-                                "j": job_id,
-                                "tok": lease_token,
-                                "bld": build_id,
-                                "gen": source_generation,
-                                "oid": op.operation_id,
-                                "st": "unknown",
-                                "ro": rec.readback_outcome,
-                                "vc": rec.verified_point_count,
-                                "vh": rec.verification_hash,
-                            },
-                        )
+                    self._record_qdrant_op_outcome(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        operation_id=op.operation_id,
+                        state="unknown",
+                        outcome=rec.readback_outcome,
+                        verified_count=rec.verified_point_count,
+                        verification_hash=rec.verification_hash,
+                    )
                     q_permit_id, next_state = self._execute_qdrant_write_and_reconcile(
                         job_id=job_id,
                         lease_token=lease_token,
@@ -914,27 +1017,32 @@ class VectorIndexWorker:
                     )
                     if next_state != "reconciled":
                         return VectorJobResult(job_id, build_id, next_state, None, manifest.manifest_hash)
+                elif rec.next_state == "unknown" and rec.readback_outcome == "read_failed":
+                    self._record_qdrant_op_outcome(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        operation_id=op.operation_id,
+                        state="unknown",
+                        outcome="read_failed",
+                        verified_count=rec.verified_point_count,
+                        verification_hash=rec.verification_hash,
+                    )
+                    raise QdrantWriteUnknownError("Qdrant readback failed during unfinished reconciliation")
                 else:
-                    with self.db_engine.begin() as db:
-                        db.execute(
-                            text("SELECT * FROM vector_index.reconcile_qdrant_operation(:j, :tok, :bld, :gen, :oid, :st, :ro, :vc, :vh)"),
-                            {
-                                "j": job_id,
-                                "tok": lease_token,
-                                "bld": build_id,
-                                "gen": source_generation,
-                                "oid": op.operation_id,
-                                "st": rec.next_state,
-                                "ro": rec.readback_outcome,
-                                "vc": rec.verified_point_count,
-                                "vh": rec.verification_hash,
-                            },
-                        )
-                        err_kind = "permanent_error" if rec.next_state == "mismatch" else "transient_error"
-                        db.execute(
-                            text("SELECT * FROM vector_index.retry_job(:j, :tok, :bld, :gen, :ek)"),
-                            {"j": job_id, "tok": lease_token, "bld": build_id, "gen": source_generation, "ek": err_kind},
-                        )
+                    self._record_qdrant_op_outcome(
+                        job_id=job_id,
+                        lease_token=lease_token,
+                        build_id=build_id,
+                        source_generation=source_generation,
+                        operation_id=op.operation_id,
+                        state=rec.next_state,
+                        outcome=rec.readback_outcome,
+                        verified_count=rec.verified_point_count,
+                        verification_hash=rec.verification_hash,
+                        retry_error_kind="permanent_error" if rec.next_state == "mismatch" else "transient_error",
+                    )
                     return VectorJobResult(job_id, build_id, rec.next_state, None, manifest.manifest_hash)
 
             if q_permit_id is None:

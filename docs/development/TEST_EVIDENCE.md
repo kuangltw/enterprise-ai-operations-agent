@@ -1,5 +1,13 @@
 # 驗收證據索引
 
+## 2026-12-02 M2-03 四項阻斷缺陷修正、真實管理面失聯與回歸實測（PASS / 實機 `--system` 待授權重跑）
+
+- **完整單元、Fence 負向、`systemd --user` 與真實管理面失聯回歸（`task-228` — PASS）**：於 `apps/api` 執行 `PYTHONPATH=.:tests pytest -q tests/test_index_systemd_embedding.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_document_index_broker.py tests/test_vector_acceptance_fence_preservation.py tests/test_vector_worker_error_and_reconcile.py -p no:cacheprovider` → **70 passed, 33 subtests passed**（`27.25s`，0 skipped）：
+  - **Fence 保全負向測試（6 passed）**：[test_vector_acceptance_fence_preservation.py](../../apps/api/tests/test_vector_acceptance_fence_preservation.py) 驗證既有 `STATE_DIR`/`embedding.pending`/`worker.lock`、懸空 symlink、既有 unit/job、管理面查核失敗時安全拒絕（exit 3）且不刪除既有資源；執行期間遺留 `embedding.pending`（未知回收）時保留全部受控路徑並回傳非零。
+  - **Qdrant 混合缺點與 HTTP 分類（5 passed + 4 passed）**：[test_qdrant_vector_store.py](../../apps/api/tests/test_qdrant_vector_store.py) 驗證混合缺點與 payload/向量不一致回傳 `mismatch(point_mismatch)`、嚴格 JSON 型別（`bool != int`）、額外/重複點位 `extra_points`，以及 HTTP 400/401/403/404/408/409/422/429/500/503/418 精確分類；[test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py) 驗證混合 `mismatch` 不重送 `upsert`（呼叫次數 0）且不完成 Build、寫入前 429/503 進 `retry_wait`、401/403/400 轉 `permanent_error`、對帳 `read_failed` 保留原 `operation_id` 與 `processing + frozen`、以及 `EmbeddingCleanupUnconfirmed` 與 `42501`（含因果鏈）優先序。
+  - **硬截止區分與真實管理面失聯（16 passed）**：[test_index_systemd_embedding.py](../../apps/api/tests/test_index_systemd_embedding.py) 驗證 `_reap` 遇 `ValueError` fail-closed、`_kill_and_reap` 精確區分核心 `SIGKILL` (`parent_kill_fallback=False`) 與父程序補救強殺 (`True`)、`test_real_control_plane_unreachable_via_mount_ns_and_safe_recovery` 於 `unshare -Ur -m` 私有掛載命名空間遮斷 `XDG_RUNTIME_DIR` 實測真實管理面失聯（`EmbeddingCleanupUnconfirmed` + 持久 Fence 阻擋重啟 + 可信管理面確認 `cgroup v2 populated 0` 後安全復原），以及 `test_actual_process_unconfirmed_in_cgroup_preserves_fence` 實測實際程序佔用 cgroup 時 `_cgroup_empty` 回傳 `False`。
+- **獨立覆核與剩餘待驗**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）最終差異覆核皆為 **CONDITIONAL PASS**。待執行：**NOT TESTED（待人工授權 `sudo`）**：新版 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`；**NOT TESTED**：Codex `gpt-6.1-sol / high` 最終差異複驗。
+
 ## 2026-12-02 M2-03 官方 `FlagEmbedding` / PyTorch 數值一致性驗證（PASS）
 
 - **測試環境與版本**：獨立 CPU venv `/tmp/eaia-flagembedding-venv`（`FlagEmbedding==1.4.2`、`torch==2.6.0+cpu`、`transformers==5.25.0`、`onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`）；離線模式（`HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1`）載入固定 `revision=5617a9f61b028005a4858fdac845db406aefb181` 的 `BAAI/bge-m3` 官方權重（`/tmp/eaia-models/bge-m3-ref-5617a9f6/pytorch_model.bin`，SHA-256 `b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38`）。
@@ -13,9 +21,11 @@
   - Case 5：`cos=0.9999999711`, `l2_diff=1.354e-06`, `max_abs=1.504e-07`
   - 全數滿足事前固定門檻（`cos >= 0.9999`、`l2_diff <= 0.015`、`max_abs_diff <= 0.005`）。
 
-## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收（`sudo` 授權實測）
+## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收（`sudo` 授權實測 — **2026-12-02 更正：INVALIDATED / REQUIRES RE-RUN**）
 
-- **執行指令與結果**：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）全部通過並自動移除臨時部署路徑：
+> **[2026-12-02 紀錄更正]**：該次實測使用舊版腳本，存在 `cleanup()` 覆寫既有 Fence、`except Exception` 吞噬 `AssertionError` 及未區分核心 `SIGKILL` 與父程序補救強殺等誤判問題，已撤銷 PASS 宣稱，須以新版腳本重新執行 `sudo` 實機驗收。
+
+- **執行指令與結果**（已失效歷史紀錄）：專案負責人執行 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）當時輸出：
   - `PASS: systemd --system + RootDirectory + MemoryDenyWriteExecute=yes 真實 BGE-M3 推論與 cgroup 空檢回收通過`
   - `PASS: 核心硬截止強制終止觸發並回收 (TimeoutError: embedding channel read deadline exceeded)`
   - `PASS: 持久 Fence 阻擋未知回收狀態啟動 (previous embedding cleanup unconfirmed)`
@@ -26,7 +36,7 @@
 - **真實 OS 程序 `SIGKILL`、真實 PG `pg_terminate_backend` 與管理面失聯測試（`task-1180` — PASS）**：於真實 PostgreSQL 16（`0021`）+ Qdrant `v1.13.6`（`JWT_RBAC=true`）+ `systemd --user` + 真實 `BAAI/bge-m3` ONNX 執行 `PYTHONPATH=.:tests pytest -v tests/test_vector_os_fault_recovery_postgres.py` → **3 passed**（`24.05s`）：
   - **真實 OS `SIGKILL` + 跨程序復原**：獨立 Worker OS 子程序於 `upsert_manifest_batch` 後遭 `os.kill(SIGKILL)`（`rc=-9`），另起全新獨立 OS Worker 子程序呼叫 `reconcile_unfinished_operation` 精確對帳同一 `operation_id` 並完成 `completed`（`current_version` 仍為 `NULL`）。
   - **真實 PostgreSQL 連線中斷（`pg_terminate_backend`，SQLSTATE `57P01`）**：區別於 `test_transient_db_fault_injection_across_write_phases` 的 `before_cursor_execute` SQLSTATE 模擬，本測試於 PostgreSQL 伺服器端執行 `SELECT pg_terminate_backend(pid)` 真實切斷 Worker 連線，驗證寫入前斷線進入 `retry_wait`、寫入後斷線保留 `processing + frozen` 並跨程序完成。
-  - **真實管理面失聯持久 Fence**：`systemd --user` Embedding 執行中遭 `SIGKILL` Worker 父程序後，`embedding.pending` 阻擋獨立重啟子程序（`previous embedding cleanup unconfirmed`）。
+  - **Worker 父程序死亡（`SIGKILL` Worker 父程序）持久 Fence**：`systemd --user` Embedding 執行中遭 `SIGKILL` Worker 父程序後，`embedding.pending` 阻擋獨立重啟子程序（`previous embedding cleanup unconfirmed`）。（註：2026-12-02 已釐清此案例為 Worker 父程序死亡，真實管理面失聯已於 `task-228` 以 `unshare -Ur -m` 獨立補證。）
 - **已備妥待授權項目**：
   - **NOT TESTED（待人工授權 `sudo`）**：[run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 已完成語法檢查（`bash -n` 通過），待管理員以 `sudo` 執行驗證 `systemd --system`、`RootDirectory`、`MemoryDenyWriteExecute=yes` 與 `cgroup v2 populated 0`。
   - **BLOCKED（待人工授權下載官方套件／權重）**：[verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py) 已完成語法與 `BLOCKED` 門檻檢查（缺 `FlagEmbedding` 時回傳退出碼 `2`），待於獨立測試 venv 安裝 `torch==2.5.1`、`transformers==4.46.3`、`FlagEmbedding==1.3.4` 後實跑數值對照。

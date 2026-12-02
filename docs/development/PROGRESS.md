@@ -1,5 +1,14 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-02 M2-03 四項阻斷缺陷修正、管理面失聯補證與雙角色獨立覆核
+
+- **前置審查**：由 AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）完成前置設計與安全審查（均為 **CONDITIONAL PASS**）。
+- **1. 正式驗收腳本 Fence 保全修正**：更新 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 與 [vector-embedding-systemd](../../scripts/deployment/vector-embedding-systemd)，將前置檢查（含懸空 symlink、移除 `|| true` 遮蔽、既有 unit/job/cgroup）移至任何建立操作之前；改採原子 `mkdir` 與 `O_CREAT | O_EXCL | O_NOFOLLOW` 並追蹤 `CREATED_*` 旗標；僅於確認無 `embedding.pending` 且安全回收時清理本輪資源，發生 `EmbeddingCleanupUnconfirmed` 時保留封鎖狀態。新增 [test_vector_acceptance_fence_preservation.py](../../apps/api/tests/test_vector_acceptance_fence_preservation.py) 負向測試 **6 passed**。
+- **2. Qdrant 混合缺點與不一致修正**：於 [qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py) 新增 `_strict_json_equal`（防 `bool == int`），於 `reconcile_manifest_batch` 先檢驗所有已存在點位之完整 payload 與 float32 向量並偵測 `extra_points`，任一不符立即回傳 `mismatch(point_mismatch)`，僅在既有點全數相符時才對缺點回傳 `unknown(missing_points)`；於 [vector_index_worker.py](../../apps/api/src/vector_index_worker.py) 將 `ensure_collection_verified` 移入 `if not leaf_ops:` 分支，確保混合缺點／不一致不重送 `upsert`、不覆寫既有點、不完成 Build。先重現失敗後修正驗證通過。
+- **3. Qdrant HTTP 錯誤分類修正**：區分 `QdrantAuthorizationError`（401/403）、`QdrantCollectionNotFoundError`（404）、`QdrantCollectionMismatchError`（400/422）、`QdrantConflictError`（409，建表併發重讀）與 `QdrantWriteUnknownError`（408/429/5xx／傳輸錯誤）；移除 `upsert_manifest_batch` 與 `reconcile_manifest_batch` 對授權／錯配錯誤的吞噬；強化 `_extract_sqlstate` 有界因果鏈以防 DB `42501` 被遮蔽；對帳遇 `read_failed` 保留 `processing + frozen` 與原 `operation_id`。新增 [test_vector_worker_error_and_reconcile.py](../../apps/api/tests/test_vector_worker_error_and_reconcile.py) **4 passed**。
+- **4. 硬截止誤判修正與真實管理面失聯補證**：於 [index_systemd_embedding.py](../../apps/api/src/index_systemd_embedding.py) `_PROPERTIES` 新增 `Result`、強化 `_reap()` 捕捉 `Exception`（含 `ValueError`）fail-closed、於 `_kill_and_reap` 呼叫 `_stop_unit` 前採樣記錄 `parent_kill_fallback` 與 `ExecMainCode`/`ExecMainStatus`/`Result`；驗收腳本案例 B 移除 `except Exception` 遮蔽，嚴格斷言核心 `SIGKILL` (`parent_kill_fallback=False`) 與直接 cgroup 空檢。於 [test_index_systemd_embedding.py](../../apps/api/tests/test_index_systemd_embedding.py) 補齊 `unshare -Ur -m` 真實管理面失聯測試與實際程序占用 cgroup 測試，並校正 [test_vector_os_fault_recovery_postgres.py](../../apps/api/tests/test_vector_os_fault_recovery_postgres.py) 之「Worker 父程序死亡」說明。
+- **實測與獨立覆核**：8 個測試套件完整回歸實測 **70 passed, 33 subtests passed**（`task-228`）；AGY `pro` 唯讀 `architect` 與 `security-reviewer` 最終差異覆核均為 **CONDITIONAL PASS**（無剩餘程式碼 Blocker）。**剩餘限制**：(a) 原 `4966f1c` 正式 `systemd --system` PASS 宣稱已撤銷，待專案負責人手動授權執行新版 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`；(b) 待交由 Codex 執行受影響差異獨立複驗。
+
 ## 2026-12-02 M2-03 官方 `FlagEmbedding` / PyTorch 數值一致性對照通過
 
 - **獨立 CPU venv 與版本相容性驗證**：於 Git 外部 `/tmp/eaia-flagembedding-venv` 建立獨立測試環境，安裝純 CPU 版 `torch==2.6.0+cpu`、`FlagEmbedding==1.4.2`、`transformers==5.25.0` 並維持與正式環境一致的 `onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`（不污染正式 Python 環境，亦不將套件或權重納入 Git）。
@@ -7,7 +16,9 @@
 - **離線數值對照實測（`task-1283` — PASS）**：更新並於離線模式執行 [verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py)（`use_fp16=False`、CLS pooling + float32 L2）：6 筆確定性文句全部通過事前門檻，向量維度 1024、Cosine similarity `0.9999999655874425 ～ 1.0000000485062548`（門檻 `>= 0.9999`）、L2 誤差 `1.3058e-06 ～ 1.7904e-06`（門檻 `<= 0.015`）、最大絕對誤差 `1.3784e-07 ～ 2.1234e-07`（門檻 `<= 0.005`）。
 - **剩餘限制**：僅餘 Codex `gpt-6.1-sol / high` 最終獨立覆核（**NOT TESTED**，待交由 Codex 執行最終覆核）。
 
-## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收通過
+## 2026-12-01 M2-03 正式 `systemd --system` 實機驗收通過（**2026-12-02 更正：INVALIDATED / REQUIRES RE-RUN**）
+
+> **[2026-12-02 紀錄更正]**：經 Codex 獨立覆核指出，當時腳本存在 `cleanup()` 覆寫既有 Fence、`except Exception` 吞噬 `AssertionError` 及未區分核心 `SIGKILL` 與父程序補救強殺等誤判問題，故本條歷史 PASS 宣稱已撤銷並重新標示為 **INVALIDATED / REQUIRES RE-RUN**；已於 2026-12-02 修正腳本與執行器，待手動授權 `sudo` 重跑新版腳本。
 
 - **正式 `systemd --system` 實機隔離驗收**：修正 [run_vector_systemd_system_acceptance.sh](../../scripts/testing/run_vector_systemd_system_acceptance.sh) 之 `STATE_DIR`（`/var/lib/eaia-embedding-worker`）、`encode_vector`、`SystemdEmbeddingExecutor.run_batch` 呼叫與 `permit_hook` 絕對時間戳後，由專案負責人於本機 WSL2 以 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh` 實測通過（映像 manifest `sha256:4487698c381bf5314c4e6ad9d3b473469075319dc6ee8b8cedeee39672664a26`）：驗證 `systemd --system` + `RootDirectory` + `MemoryDenyWriteExecute=yes` 下真實 `BAAI/bge-m3` ONNX 載入推論與 `cgroup v2 populated 0` 回收、核心硬截止強制終止與回收、持久 Fence 阻擋未知回收狀態啟動及自動清理。**狀態：PASS**。
 - **剩餘限制**：官方 `FlagEmbedding` / PyTorch 數值對照仍待人工授權於獨立 venv 安裝套件與權重（**BLOCKED**）；Codex `gpt-6.1-sol / high` 最終獨立覆核待執行（**NOT TESTED**）。

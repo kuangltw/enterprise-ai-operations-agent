@@ -16,6 +16,7 @@ from src.document_index_worker import UnsafeWorkerConfiguration
 from src.index_systemd_embedding import (
     EmbeddingCleanupUnconfirmed,
     SystemdEmbeddingDeployment,
+    _cgroup_empty,
     _manager_state,
     systemd_embedding_launcher,
 )
@@ -135,6 +136,65 @@ class IndexSystemdEmbeddingUnitTests(unittest.TestCase):
             SystemdEmbeddingDeployment(mode="system", model_dir="/tmp/other-model")
         with self.assertRaises(UnsafeWorkerConfiguration):
             SystemdEmbeddingDeployment(mode="system", rootfs_path="/tmp/other-rootfs")
+
+    def test_reap_manager_state_value_error_fails_closed_to_unconfirmed(self) -> None:
+        """模擬注入：管理面輸出解析拋出 ValueError 時，_reap 必須 fail-closed 回傳 False 並保留 Fence。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = _make_state_dir(Path(tmp))
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
+            fake_proc = subprocess.Popen(["/bin/true"])
+            fake_proc.wait()
+            with systemd_embedding_launcher(cfg) as executor:
+                with patch("src.index_systemd_embedding._manager_state", side_effect=ValueError("corrupt property output")):
+                    ok = executor._reap(fake_proc, "0" * 32, "eaia-vector-embedding-" + "0" * 32 + ".service", "1" * 32, "/user.slice/x.service", timeout=0.3)
+                self.assertFalse(ok)
+
+    def test_kill_and_reap_distinguishes_kernel_sigkill_from_parent_fallback(self) -> None:
+        """驗證 _kill_and_reap 能精確區分核心 SIGKILL 先行終止與父程序補救強殺。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = _make_state_dir(Path(tmp))
+            cfg = SystemdEmbeddingDeployment(mode="user", allow_user_mode_for_tests=True, state_dir=state_dir)
+            unit = "eaia-vector-embedding-" + "a" * 32 + ".service"
+            inv = "b" * 32
+            cgroup = f"/system.slice/{unit}"
+            fake_proc = subprocess.Popen(["/bin/true"])
+            fake_proc.wait()
+
+            with systemd_embedding_launcher(cfg) as executor:
+                executor.last_run_evidence = {"unit": unit, "invocation": inv, "cgroup": cgroup}
+                kernel_killed_state = {
+                    "ActiveState": "failed",
+                    "InvocationID": inv,
+                    "Job": "",
+                    "ControlGroup": cgroup,
+                    "ActiveEnterTimestampMonotonic": "100",
+                    "RuntimeMaxUSec": "20s",
+                    "RootDirectory": "/x",
+                    "ExecMainCode": "2",
+                    "ExecMainStatus": "9",
+                    "Result": "signal",
+                }
+                with patch("src.index_systemd_embedding._manager_state", return_value=kernel_killed_state), \
+                     patch.object(executor, "_stop_unit") as mock_stop, \
+                     patch.object(executor, "_check_empty", return_value=True):
+                    confirmed = executor._kill_and_reap(fake_proc, "a" * 32, unit, inv, cgroup)
+                self.assertTrue(confirmed)
+                mock_stop.assert_not_called()
+                self.assertFalse(executor.last_run_evidence["parent_kill_fallback"])
+                self.assertEqual(executor.last_run_evidence["exec_main_code"], "2")
+                self.assertEqual(executor.last_run_evidence["exec_main_status"], "9")
+                self.assertEqual(executor.last_run_evidence["result"], "signal")
+
+                executor.last_run_evidence = {"unit": unit, "invocation": inv, "cgroup": cgroup}
+                active_state = {**kernel_killed_state, "ActiveState": "active", "ExecMainCode": "0", "ExecMainStatus": "0", "Result": "success"}
+                stopped_state = {**kernel_killed_state, "ActiveState": "failed"}
+                with patch("src.index_systemd_embedding._manager_state", side_effect=[active_state, stopped_state]), \
+                     patch.object(executor, "_stop_unit") as mock_stop, \
+                     patch.object(executor, "_check_empty", return_value=True):
+                    confirmed2 = executor._kill_and_reap(fake_proc, "a" * 32, unit, inv, cgroup)
+                self.assertTrue(confirmed2)
+                mock_stop.assert_called_once()
+                self.assertTrue(executor.last_run_evidence["parent_kill_fallback"])
 
 
 @unittest.skipUnless(
@@ -321,3 +381,140 @@ class IndexSystemdEmbeddingIntegrationTests(unittest.TestCase):
                         release_texts_hook=lambda: ["bad\x00text"],
                     )
             self.assertFalse((state_dir / "embedding.pending").exists())
+
+    def test_real_control_plane_unreachable_via_mount_ns_and_safe_recovery(self) -> None:
+        """真實管理面失聯（私有 mount namespace 遮斷 systemd user socket）與實際程序回收確認後才安全復原。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            state_dir = _make_state_dir(tmp_path)
+            empty_runtime = tmp_path / "empty_runtime"
+            empty_runtime.mkdir(mode=0o700)
+            unit_record = tmp_path / "unit.txt"
+            runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+            self.assertTrue(Path(runtime_dir).is_dir(), f"missing XDG_RUNTIME_DIR: {runtime_dir}")
+
+            child_code = f"""
+import os, subprocess, sys, time
+from pathlib import Path
+from src.index_systemd_embedding import (
+    EmbeddingCleanupUnconfirmed,
+    SystemdEmbeddingDeployment,
+    systemd_embedding_launcher,
+)
+
+state_dir = Path({str(state_dir)!r})
+cfg = SystemdEmbeddingDeployment(
+    mode="user",
+    allow_user_mode_for_tests=True,
+    state_dir=state_dir,
+    model_dir={str(_MODEL_DIR)!r},
+    manifest_path={str(_MANIFEST)!r},
+    guard_so={str(_GUARD_SO)!r},
+)
+captured_unit = []
+def _permit(unit, inv):
+    captured_unit.append(unit)
+    from src.index_systemd_embedding import _manager_state
+    cg = _manager_state(unit, 2.0, mode="user")["ControlGroup"]
+    Path({str(unit_record)!r}).write_text(unit + "\\n" + cg, encoding="ascii")
+    return time.monotonic() + 20.0
+
+def _release_and_sever_control_plane():
+    subprocess.run(["mount", "--bind", {str(empty_runtime)!r}, {runtime_dir!r}], check=True)
+    raise RuntimeError("trigger cleanup under real unreachable control plane")
+
+with systemd_embedding_launcher(cfg) as executor:
+    try:
+        executor.run_batch(
+            job_id="real-cp-loss",
+            model_spec_hash={self._spec_hash()!r},
+            dimensions=1024,
+            deadline=time.monotonic() + 45.0,
+            permit_hook=_permit,
+            release_texts_hook=_release_and_sever_control_plane,
+        )
+    except EmbeddingCleanupUnconfirmed as exc:
+        assert exc.unit_name == captured_unit[0]
+        print("UNCONFIRMED_OK:" + exc.unit_name)
+        sys.exit(0)
+sys.exit(9)
+"""
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+            proc = subprocess.run(
+                ["unshare", "-Ur", "-m", sys.executable, "-c", child_code],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=45.0,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"out={proc.stdout}, err={proc.stderr}")
+            self.assertIn("UNCONFIRMED_OK:", proc.stdout)
+            lines = unit_record.read_text(encoding="ascii").strip().splitlines()
+            unit_name, recorded_cgroup = lines[0], lines[1]
+            self.assertTrue((state_dir / "embedding.pending").is_file())
+
+            cfg = self._deployment(state_dir)
+            with self.assertRaises(UnsafeWorkerConfiguration) as ctx:
+                with systemd_embedding_launcher(cfg):
+                    pass
+            self.assertIn("previous embedding cleanup unconfirmed", str(ctx.exception))
+
+            try:
+                subprocess.run(["systemctl", "--user", "kill", "--signal=SIGKILL", "--kill-whom=all", unit_name], check=False)
+                subprocess.run(["systemctl", "--user", "stop", unit_name], check=False)
+
+                deadline = time.monotonic() + 10.0
+                reaped = False
+                while time.monotonic() < deadline:
+                    st = _manager_state(unit_name, 2.0, mode="user")
+                    cgroup = st["ControlGroup"] or recorded_cgroup
+                    if st["ActiveState"] in {"inactive", "failed"} and not st["Job"] and _cgroup_empty(cgroup):
+                        reaped = True
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(reaped, f"trusted control plane could not confirm cgroup empty for {unit_name}")
+            finally:
+                subprocess.run(["systemctl", "--user", "reset-failed", unit_name], check=False)
+
+            (state_dir / "embedding.pending").unlink()
+            with systemd_embedding_launcher(cfg) as executor2:
+                self.assertIsNotNone(executor2)
+
+    def test_actual_process_unconfirmed_in_cgroup_preserves_fence(self) -> None:
+        """實際程序仍在 cgroup 中運行（非 Mock）時，_cgroup_empty 必回傳 False，直到程序真實終止。"""
+        unit = f"eaia-vector-embedding-{os.urandom(16).hex()}" + ".service"
+        proc = subprocess.Popen(
+            [
+                "systemd-run", "--user", "--wait", "--pipe", "--quiet",
+                f"--unit={unit}",
+                "--property=KillMode=control-group",
+                "--property=KillSignal=SIGKILL",
+                sys.executable, "-c", "import time; print('UP', flush=True); time.sleep(20)",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            line = proc.stdout.readline().strip()
+            self.assertEqual(line, "UP")
+            st = _manager_state(unit, 5.0, mode="user")
+            self.assertEqual(st["ActiveState"], "active")
+            cgroup = st["ControlGroup"]
+            self.assertFalse(_cgroup_empty(cgroup))
+
+            subprocess.run(["systemctl", "--user", "kill", "--signal=SIGKILL", "--kill-whom=all", unit], check=True)
+            subprocess.run(["systemctl", "--user", "stop", unit], check=False)
+            proc.wait(timeout=10.0)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not _cgroup_empty(cgroup):
+                time.sleep(0.05)
+            self.assertTrue(_cgroup_empty(cgroup))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            subprocess.run(["systemctl", "--user", "reset-failed", unit], check=False)

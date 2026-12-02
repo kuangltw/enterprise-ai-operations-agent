@@ -338,7 +338,7 @@ def test_real_pg_terminate_backend_before_and_after_qdrant_write(completed_sourc
 
 
 def test_real_control_plane_loss_sigkill_and_persistent_fence_blocks_restart(completed_source, tmp_path: Path) -> None:
-    """真實管理面失聯（systemd Embedding 執行中遭 SIGKILL Worker 父程序），殘留持久 Fence 阻擋重啟。"""
+    """Worker 父程序死亡（Embedding 執行中遭 SIGKILL Worker 父程序），殘留持久 Fence 阻擋重啟（區別於真實管理面失聯）。"""
     db_url = os.environ["DATABASE_URL"]
     qdrant_url = os.environ["QDRANT_URL"].rstrip("/")
     qdrant_admin_key = os.environ["QDRANT_ADMIN_KEY"]

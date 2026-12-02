@@ -24,12 +24,24 @@ class QdrantStoreError(RuntimeError):
     """Qdrant 連線或協定錯誤。"""
 
 
+class QdrantAuthorizationError(QdrantStoreError):
+    """Qdrant 授權失效或權限拒絕（HTTP 401/403），不得誤判為可重試或混淆為 DB 撤權。"""
+
+
 class QdrantCollectionMismatchError(QdrantStoreError):
-    """Collection 維度、距離設定或租戶綁定不符。"""
+    """Collection 維度、距離設定、請求結構或租戶綁定不符（含 HTTP 400/404/422）。"""
+
+
+class QdrantCollectionNotFoundError(QdrantCollectionMismatchError):
+    """Qdrant collection 或資源不存在（HTTP 404）。"""
+
+
+class QdrantConflictError(QdrantStoreError):
+    """Qdrant 資源建立衝突（HTTP 409）。"""
 
 
 class QdrantWriteUnknownError(QdrantStoreError):
-    """寫入逾時、連線中斷或回覆不明，必須先對帳。"""
+    """寫入逾時、連線中斷、暫時性服務異常（408/429/5xx）或回覆不明，必須先對帳。"""
 
 
 @dataclass(frozen=True)
@@ -75,6 +87,21 @@ def _float32_bytes_from_floats(values: list[Any]) -> bytes:
             raise ValueError("non-numeric vector value in Qdrant readback")
         out.extend(struct.pack("<f", float(v)))
     return bytes(out)
+
+
+def _strict_json_equal(left: Any, right: Any) -> bool:
+    """嚴格比對 JSON 結構，避免 Python 將 bool(True/False) 與 int(1/0) 視為相等。"""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        if left.keys() != right.keys():
+            return False
+        return all(_strict_json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        if len(left) != len(right):
+            return False
+        return all(_strict_json_equal(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def expected_point_payload(manifest: Manifest, chunk: ManifestChunk) -> dict[str, Any]:
@@ -132,7 +159,32 @@ class QdrantVectorStore:
                     raise QdrantWriteUnknownError("unexpected Qdrant response type")
                 return parsed
         except urllib_error.HTTPError as exc:
-            raise QdrantStoreError(f"Qdrant HTTP {exc.code} on {method} {path}") from exc
+            code = exc.code
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if code in (401, 403):
+                raise QdrantAuthorizationError(
+                    f"Qdrant authorization failed: HTTP {code} on {method} {path}"
+                ) from exc
+            if code == 404:
+                raise QdrantCollectionNotFoundError(
+                    f"Qdrant resource not found: HTTP 404 on {method} {path}"
+                ) from exc
+            if code == 409:
+                raise QdrantConflictError(
+                    f"Qdrant conflict: HTTP 409 on {method} {path}"
+                ) from exc
+            if code in (400, 422):
+                raise QdrantCollectionMismatchError(
+                    f"Qdrant request mismatch: HTTP {code} on {method} {path}"
+                ) from exc
+            if code in (408, 429, 500, 502, 503, 504):
+                raise QdrantWriteUnknownError(
+                    f"Qdrant transient/unknown HTTP {code} on {method} {path}"
+                ) from exc
+            raise QdrantStoreError(f"Qdrant non-retryable HTTP {code} on {method} {path}") from exc
         except (
             urllib_error.URLError,
             http.client.HTTPException,
@@ -148,15 +200,21 @@ class QdrantVectorStore:
         col = self.config.collection_name
         try:
             info = self._request("GET", f"/collections/{col}")
-        except QdrantStoreError as exc:
-            if "HTTP 404" not in str(exc) or not create_if_missing:
+        except QdrantCollectionNotFoundError:
+            if not create_if_missing:
                 raise
-            self._request(
-                "PUT",
-                f"/collections/{col}",
-                {"vectors": {"size": self.config.dimensions, "distance": self.config.distance}},
-            )
+            try:
+                self._request(
+                    "PUT",
+                    f"/collections/{col}",
+                    {"vectors": {"size": self.config.dimensions, "distance": self.config.distance}},
+                )
+            except QdrantConflictError:
+                pass
             info = self._request("GET", f"/collections/{col}")
+
+        if info.get("status") != "ok":
+            raise QdrantWriteUnknownError(f"unexpected Qdrant collection info status: {info.get('status')!r}")
 
         vectors_cfg = (
             info.get("result", {})
@@ -192,14 +250,11 @@ class QdrantVectorStore:
             }
             for chunk in selected
         ]
-        try:
-            res = self._request(
-                "PUT",
-                f"/collections/{self.config.collection_name}/points?wait=true",
-                {"points": points},
-            )
-        except QdrantStoreError as exc:
-            raise QdrantWriteUnknownError("Qdrant upsert failed or outcome unknown") from exc
+        res = self._request(
+            "PUT",
+            f"/collections/{self.config.collection_name}/points?wait=true",
+            {"points": points},
+        )
         status = res.get("result", {}).get("status")
         if res.get("status") != "ok" or status not in ("completed", "acknowledged"):
             raise QdrantWriteUnknownError(f"Qdrant upsert unconfirmed status: {status!r}")
@@ -214,54 +269,71 @@ class QdrantVectorStore:
             or manifest.dimensions != self.config.dimensions
         ):
             return QdrantReconcileResult("mismatch", "collection_mismatch", None, None)
+        selected = [c for c in manifest.chunks if batch_start <= c.index <= batch_end]
+        if len(selected) != (batch_end - batch_start + 1):
+            raise ValueError("incomplete manifest chunks for batch")
+
         try:
             self.ensure_collection_verified(create_if_missing=False)
         except QdrantCollectionMismatchError:
             return QdrantReconcileResult("mismatch", "collection_mismatch", None, None)
-        except QdrantStoreError:
+        except QdrantWriteUnknownError:
             return QdrantReconcileResult("unknown", "read_failed", None, None)
 
-        selected = [c for c in manifest.chunks if batch_start <= c.index <= batch_end]
         expected_ids = [str(c.point_id) for c in selected]
+        expected_set = set(expected_ids)
         try:
             resp = self._request(
                 "POST",
                 f"/collections/{self.config.collection_name}/points",
                 {"ids": expected_ids, "with_payload": True, "with_vector": True},
             )
-        except QdrantStoreError:
+        except QdrantCollectionMismatchError:
+            return QdrantReconcileResult("mismatch", "collection_mismatch", None, None)
+        except QdrantWriteUnknownError:
             return QdrantReconcileResult("unknown", "read_failed", None, None)
 
+        if resp.get("status") != "ok":
+            return QdrantReconcileResult("unknown", "read_failed", None, None)
         returned = resp.get("result")
         if not isinstance(returned, list):
             return QdrantReconcileResult("unknown", "read_failed", None, None)
 
         by_id: dict[str, dict[str, Any]] = {}
         for item in returned:
-            if isinstance(item, dict) and isinstance(item.get("id"), str):
-                by_id[item["id"]] = item
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                return QdrantReconcileResult("unknown", "read_failed", None, None)
+            pid = item["id"]
+            if pid in by_id or pid not in expected_set:
+                return QdrantReconcileResult("mismatch", "extra_points", len(by_id), None)
+            by_id[pid] = item
 
         present_count = sum(1 for pid in expected_ids if pid in by_id)
-        if present_count < len(expected_ids):
-            return QdrantReconcileResult("unknown", "missing_points", present_count, None)
 
+        # 必須先驗證所有已存在的點位（payload 與 float32 向量）完全一致；
+        # 若同時存在缺點與既有點不一致，必須回傳 mismatch，絕不可誤判為 missing_points 而重送覆寫。
         hasher = hashlib.sha256()
         for chunk in selected:
             pid = str(chunk.point_id)
+            if pid not in by_id:
+                continue
             point = by_id[pid]
-            if point.get("payload") != expected_point_payload(manifest, chunk):
-                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+            if not _strict_json_equal(point.get("payload"), expected_point_payload(manifest, chunk)):
+                return QdrantReconcileResult("mismatch", "point_mismatch", present_count, None)
             vec = point.get("vector")
             if not isinstance(vec, list) or len(vec) != manifest.dimensions:
-                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+                return QdrantReconcileResult("mismatch", "point_mismatch", present_count, None)
             try:
                 actual_bytes = _float32_bytes_from_floats(vec)
             except ValueError:
-                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+                return QdrantReconcileResult("mismatch", "point_mismatch", present_count, None)
             if actual_bytes != chunk.vector_bytes:
-                return QdrantReconcileResult("mismatch", "point_mismatch", len(expected_ids), None)
+                return QdrantReconcileResult("mismatch", "point_mismatch", present_count, None)
             hasher.update(pid.encode("ascii"))
             hasher.update(actual_bytes)
+
+        if present_count < len(expected_ids):
+            return QdrantReconcileResult("unknown", "missing_points", present_count, None)
 
         return QdrantReconcileResult(
             next_state="reconciled",

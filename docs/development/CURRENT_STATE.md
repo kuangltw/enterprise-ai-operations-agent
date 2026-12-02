@@ -1,8 +1,11 @@
 # 當前交接摘要
 
-更新：2026-12-01。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`，工作樹乾淨。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
+更新：2026-12-02。M2-02 已透過 PR #2 合併；啟動 M2-03 時已核對遠端 `main`、本機 `main` 與 `dev/m2-03` 基準均為 `8d47f4afd3f7724ead08834c6ad5e4a069a65c5b`。恢復時仍須重新核對 HEAD、工作樹及 [PROGRESS.md](PROGRESS.md)。
 
-M2-03 純資料基礎 `dd25687`、0017～0020、`1bb7546`、0021 第一輪修正 `d812624`、第二輪修正 `7a02856`、OS 故障復原 `e80e677` 與正式 `systemd --system` 實機驗收 `4966f1c` 已提交。本次已完成官方 `FlagEmbedding` / PyTorch 數值一致性對照驗證：於獨立 CPU 測試 venv（`/tmp/eaia-flagembedding-venv`，`FlagEmbedding==1.4.2`、`torch==2.6.0+cpu`、`transformers==5.25.0`、`onnxruntime==1.32.0`、`tokenizers==0.23.3`、`numpy==2.4.4`）離線載入固定 `revision=5617a9f61b028005a4858fdac845db406aefb181` 官方 `BAAI/bge-m3`（`pytorch_model.bin` SHA-256 `b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38`）執行 [verify_bge_m3_numerical_parity.py](../../scripts/testing/verify_bge_m3_numerical_parity.py) 實測 **PASS**：6 筆測試向量維度 1024、Cosine similarity `0.99999997 ～ 1.00000005`（門檻 `>= 0.9999`）、L2 誤差 `1.31e-06 ～ 1.79e-06`（門檻 `<= 0.015`）、最大絕對誤差 `1.38e-07 ～ 2.12e-07`（門檻 `<= 0.005`）。目前本機與實機環境限制已全數解除，整體狀態分類：**PASS**：單元 + `systemd --user` 53 passed（33 subtests）、0021 PG + Qdrant + BGE-M3 整合 12 passed（`task-1110`）、真實 OS／PG 故障復原 3 passed（`task-1180`）、正式 `systemd --system` 實機驗收（`4966f1c`）、官方 `FlagEmbedding` 數值對照（`task-1283`）；**NOT TESTED**：Codex `gpt-6.1-sol / high` 最終獨立覆核（待交由 Codex 執行最終覆核）。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
+M2-03 已完成四項阻斷缺陷修正（驗收腳本 Fence 保全、Qdrant 混合缺點與不一致、Qdrant HTTP 錯誤分類、硬截止誤判與真實管理面失聯區分）：
+- **本次實測 PASS**：8 個測試套件（單元 + `systemd --user` + `unshare -Ur -m` 真實管理面失聯 + 實際程序 cgroup 未空 + Fence 保全負向測試 + Qdrant 混合缺點/HTTP 錯誤分類/Worker 狀態轉移）共 **70 passed, 33 subtests passed**（`task-228`）；官方 `FlagEmbedding` / PyTorch 數值一致性對照（`task-1283`）維持 **PASS**。
+- **歷史紀錄更正（INVALIDATED / REQUIRES RE-RUN）**：先前 `4966f1c` 之正式 `systemd --system` 實機驗收因舊版腳本存在 `cleanup()` 覆寫既有 Fence 與 `except Exception` 吞噬 `AssertionError`／未區分核心 `SIGKILL` 與父程序補救強殺之誤判風險，該次 PASS 宣稱已撤銷，須待專案負責人手動授權以 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh` 重跑新版腳本驗證。先前 `task-1180` 之 `SIGKILL` 測試已重新標註為「Worker 父程序死亡」，真實管理面失聯改由本次 `unshare -Ur -m` 實測補齊。
+- **獨立覆核與未完成項目**：AGY `pro` 唯讀 `architect`（`be56b96f`）與 `security-reviewer`（`f563471a`）最終差異覆核皆判定 **CONDITIONAL PASS**（無剩餘 P0/P1/P2 阻斷缺陷）；尚待 **(1) 專案負責人手動授權執行新版 `sudo bash scripts/testing/run_vector_systemd_system_acceptance.sh`（含正式 Worker 帳號實機驗證）** 與 **(2) 交由 Codex 執行受影響差異獨立複驗**。文件發布契約維持未自動切換 `current_version`，未提前開始 M2-04。
 
 ## 狀態及阻礙
 

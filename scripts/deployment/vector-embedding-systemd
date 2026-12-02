@@ -27,7 +27,8 @@ _cgroup_path_empty() {
   [ -e "$cg_dir" ] || return 0
   [ -r "$cg_dir/cgroup.events" ] || return 1
   /bin/grep -qx 'populated 0' "$cg_dir/cgroup.events" || return 1
-  if [ -r "$cg_dir/cgroup.procs" ] && /bin/grep -q . "$cg_dir/cgroup.procs"; then
+  [ -r "$cg_dir/cgroup.procs" ] || return 1
+  if /bin/grep -q . "$cg_dir/cgroup.procs"; then
     return 1
   fi
   return 0
@@ -43,14 +44,14 @@ case "$cmd" in
   check-empty)
     [ "$#" -eq 2 ] || exit 2
     _check_cgroup2_root || exit 1
-    active="$(/usr/bin/systemctl --system show --property=ActiveState --value "$unit" 2>/dev/null || true)"
-    job="$(/usr/bin/systemctl --system show --property=Job --value "$unit" 2>/dev/null || true)"
+    active="$(/usr/bin/systemctl --system show --property=ActiveState --value "$unit" 2>/dev/null)" || exit 1
+    job="$(/usr/bin/systemctl --system show --property=Job --value "$unit" 2>/dev/null)" || exit 1
     case "$active" in
       inactive|failed) ;;
       *) exit 1 ;;
     esac
     [ -z "$job" ] || exit 1
-    cg="$(/usr/bin/systemctl --system show --property=ControlGroup --value "$unit" 2>/dev/null || true)"
+    cg="$(/usr/bin/systemctl --system show --property=ControlGroup --value "$unit" 2>/dev/null)" || exit 1
     if [ -n "$cg" ]; then
       case "$cg" in
         "/system.slice/$unit") ;;

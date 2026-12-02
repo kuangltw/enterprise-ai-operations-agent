@@ -22,7 +22,7 @@ import struct
 import subprocess
 import sys
 import time
-from typing import Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, Sequence
 from uuid import UUID, uuid4
 
 from .document_index_broker import StageStartupExpired
@@ -54,6 +54,7 @@ _PROPERTIES = (
     "RootDirectory",
     "ExecMainCode",
     "ExecMainStatus",
+    "Result",
 )
 
 
@@ -278,6 +279,8 @@ class SystemdEmbeddingExecutor:
         self._fence = fence
         self._clock = clock
         self._deployment = deployment
+        self._last_runtime_usec: int | None = None
+        self.last_run_evidence: dict[str, Any] | None = None
 
     def _start_unit(self, instance: str, unit: str, runtime_seconds: int, worker_sock: socket.socket) -> subprocess.Popen[bytes]:
         if self._deployment.mode == "system":
@@ -410,6 +413,7 @@ class SystemdEmbeddingExecutor:
             raise UnsafeWorkerConfiguration("systemd embedding RuntimeMaxUSec mismatch")
         if self._deployment.mode == "system" and state["RootDirectory"] != self._deployment.rootfs_path:
             raise UnsafeWorkerConfiguration("systemd embedding RootDirectory mismatch")
+        self._last_runtime_usec = runtime_usec
         return cgroup
 
     def _reap(self, proc: subprocess.Popen[bytes], instance: str, unit: str, invocation: str, cgroup: str, timeout: float = 10.0) -> bool:
@@ -423,14 +427,22 @@ class SystemdEmbeddingExecutor:
         while time.monotonic() < deadline:
             try:
                 state = _manager_state(unit, max(0.2, deadline - time.monotonic()), mode=self._deployment.mode)
-            except (OSError, subprocess.SubprocessError, TimeoutError, UnsafeWorkerConfiguration):
+            except Exception:
+                # 任何管理面連線、逾時或輸出剖析異常 (含 ValueError) 一律 fail-closed，保留持久 fence
                 return False
             if (
                 state["ActiveState"] in {"inactive", "failed"}
                 and not state["Job"]
                 and state["InvocationID"] in {"", "0" * 32, invocation}
+                and state["ControlGroup"] in {"", cgroup}
             ):
                 if self._check_empty(instance, cgroup, timeout=max(0.5, deadline - time.monotonic())):
+                    if self.last_run_evidence is not None and self.last_run_evidence.get("unit") == unit:
+                        if self.last_run_evidence.get("exec_main_code") is None:
+                            self.last_run_evidence["exec_main_code"] = state.get("ExecMainCode")
+                            self.last_run_evidence["exec_main_status"] = state.get("ExecMainStatus")
+                            self.last_run_evidence["result"] = state.get("Result")
+                            self.last_run_evidence["active_state"] = state.get("ActiveState")
                     return True
             time.sleep(0.05)
         return False
@@ -443,12 +455,42 @@ class SystemdEmbeddingExecutor:
         invocation: str,
         cgroup: str,
     ) -> bool:
-        self._stop_unit(instance, unit)
-        if proc is not None and proc.poll() is None:
+        # 先短暫等待與採樣，以區分「核心計時器 SIGKILL 先行終止」與「父程序逾時後的補救強殺」
+        fallback_needed = True
+        if proc is not None and invocation and cgroup:
             try:
-                proc.kill()
-            except OSError:
+                proc.wait(timeout=0.4)
+            except (OSError, subprocess.SubprocessError):
                 pass
+            if proc.poll() is not None:
+                try:
+                    pre_state = _manager_state(unit, 1.0, mode=self._deployment.mode)
+                    if (
+                        pre_state["ActiveState"] in {"inactive", "failed"}
+                        and not pre_state["Job"]
+                        and pre_state["InvocationID"] == invocation
+                        and pre_state["ExecMainCode"] == "2"
+                        and pre_state["ExecMainStatus"] == "9"
+                    ):
+                        fallback_needed = False
+                        if self.last_run_evidence is not None and self.last_run_evidence.get("unit") == unit:
+                            self.last_run_evidence["parent_kill_fallback"] = False
+                            self.last_run_evidence["exec_main_code"] = pre_state.get("ExecMainCode")
+                            self.last_run_evidence["exec_main_status"] = pre_state.get("ExecMainStatus")
+                            self.last_run_evidence["result"] = pre_state.get("Result")
+                            self.last_run_evidence["active_state"] = pre_state.get("ActiveState")
+                except Exception:
+                    fallback_needed = True
+
+        if fallback_needed:
+            if self.last_run_evidence is not None and self.last_run_evidence.get("unit") == unit:
+                self.last_run_evidence["parent_kill_fallback"] = True
+            self._stop_unit(instance, unit)
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
         if proc is None:
             return False
         return self._reap(proc, instance, unit, invocation, cgroup, timeout=10.0)
@@ -477,6 +519,21 @@ class SystemdEmbeddingExecutor:
         invocation = ""
         cgroup = ""
         reaped = False
+        self._last_runtime_usec = None
+        self.last_run_evidence = {
+            "unit": unit,
+            "invocation": "",
+            "cgroup": "",
+            "effective_deadline": deadline,
+            "armed_deadline_ns": None,
+            "runtime_seconds": runtime_seconds,
+            "runtime_usec": None,
+            "parent_kill_fallback": None,
+            "exec_main_code": None,
+            "exec_main_status": None,
+            "result": None,
+            "active_state": None,
+        }
         try:
             proc = self._start_unit(instance, unit, runtime_seconds, worker_sock)
             worker_sock.close()
@@ -487,6 +544,7 @@ class SystemdEmbeddingExecutor:
             if match is None:
                 raise UnsafeWorkerConfiguration("invalid embedding PREPARED frame")
             invocation = match.group(1).decode("ascii")
+            self.last_run_evidence["invocation"] = invocation
 
             cgroup = self._verify_unit_active(
                 unit,
@@ -494,17 +552,21 @@ class SystemdEmbeddingExecutor:
                 runtime_seconds,
                 timeout=startup_deadline - time.monotonic(),
             )
+            self.last_run_evidence["cgroup"] = cgroup
+            self.last_run_evidence["runtime_usec"] = self._last_runtime_usec
 
             effective_deadline = deadline
             if permit_hook is not None:
                 hook_deadline = permit_hook(unit, invocation)
                 if hook_deadline is not None:
                     effective_deadline = min(effective_deadline, hook_deadline)
+            self.last_run_evidence["effective_deadline"] = effective_deadline
 
             if time.monotonic() >= effective_deadline - 0.5:
                 raise StageStartupExpired("deadline expired before arming embedding guard")
 
             deadline_ns = math.floor(effective_deadline * 1_000_000_000)
+            self.last_run_evidence["armed_deadline_ns"] = deadline_ns
             challenge = secrets.token_hex(16)
             _write_exact(parent_sock, f"A{deadline_ns}:{challenge}\n".encode("ascii"), effective_deadline)
 
