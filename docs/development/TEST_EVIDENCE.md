@@ -1,5 +1,18 @@
 # 驗收證據索引
 
+
+## 2026-12-03 M2-04-A Codex 獨立驗收與正式結案
+
+專案負責人核准 **PASS** 並放行 B。Branch `dev/m2-04`，Base `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`，accepted product HEAD `2d8168131f4df515bb577d5632f1aaa905953a4d`；完整 `cc0f3ea..2d81681`，修正複驗 `903be31..2d81681`。Architect、Security Reviewer 與主代理均 PASS，P0／P1／P2／P3 均 0。此為開發驗收，非正式部署驗收。
+
+- 原 P2：原查詢可採用掃描後新加入但未鎖住的 ACL。修正以實際 `FOR SHARE` ACL 集合固定可允許文件，`strict_all` 依同一查詢的 `ROW_COUNT` 判斷；兩個查詢函式均以定向屏障驗證不採用新 ACL，且持鎖期間撤權回 `55P03`、釋鎖後撤權生效。
+- Codex Architect Session `01a23a54-d3d5-7881-bdf5-bddca7a5e87e`；Security Reviewer Session `01a23a54-e367-78b2-b4d1-1cad5ae07418`。實際 turn_context 均為 `gpt-6.1-sol / high`；工具沙箱為 `workspace-write`、無網路，依唯讀角色指令執行，操作紀錄核對為檔案／Git 唯讀及角色回報。
+- Codex 修正複驗：空庫升至修正後 0022，一次性 PostgreSQL 16 與真實 MinIO，執行 `tests/test_m2_04_a_minio_postgres.py tests/test_m2_04_a_postgres.py tests/test_document_status_postgres.py tests/test_document_api_postgres.py tests/test_document_upload_state_postgres.py tests/test_documents_postgres.py tests/test_document_list_postgres.py`，使用 `RUN_POSTGRES_TESTS=1 RUN_M2_04_MINIO_TESTS=1`、`pytest -q -ra -p no:cacheprovider`：**13 passed、0 skipped**。
+- Codex 另用一次性 PostgreSQL／MinIO 與暫存測試，對新版完成交易在第二次 `Session.commit` 執行前與成功後分別注入 `TimeoutError`：**2 passed**；驗重試不重新 PUT、不多建版本及原發布不變。這是程式層故障注入，並非真實資料庫連線中斷；暫存測試未留在版本庫。現有 `test_new_version_upload_unknown_commit_result_reconciles_idempotently` 先取得 202 再重送，只證明成功後冪等重播。
+- 沿用先前 Codex 單元／OpenAPI **32 passed** 與舊上傳真 PostgreSQL／MinIO 暫存適配測試 **11 passed、1 deselected**；AGY 非空 0021→0022 升級等證據見下方歷史紀錄，Codex 本次未重跑非空升級。新 MinIO 測試讀回真實物件並攔截 DELETE；其個別 PUT 斷言並未獨立證明恰一個 PUT 或無 multipart，舊測試及共用儲存流程提供相關證據。
+- A 使用可信 Hybrid 完成 fixture；正式 Runtime 不可偽造完成證據，真實 Hybrid Build 及接線屬 B。M2-03 已登錄 P3 技術債與正式部署先決條件不變。
+- 0022 SQL 在開發期間修訂且 revision 未變：尚未套用 0022 的庫可向前升至修正版；已套用修正版的庫不需因此重套；已套用舊版 0022 的庫僅執行 `alembic upgrade head` 不會更新函式。可拋棄的開發／測試庫可重建；須保留資料的舊版環境須先制定資料保全的向前升級方案，評估併入 B 必要 Migration。不得刪除存量或宣稱舊版環境已升級。
+
 ## 2026-12-03 M2-04-A P2 ACL 競態修正與真實 MinIO 驗收補測
 
 修正基準：`903be31d2c706d82aa216c7f0ba3523720acc40c`（分支 `dev/m2-04`，base `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`）。由 AGY 唯讀 `pro` 角色對最終差異進行獨立覆核（`architect` 一次 **PASS**；`security-reviewer` 初輪發現測試假陽性判定 **FAIL**，修正並重跑實測後複核 **PASS**）。

@@ -1,5 +1,14 @@
 # 開發進度（Codex 交接紀錄）
 
+
+## 2026-12-03 M2-04-A 正式結案與 B 交接
+
+- 專案負責人正式核准 A 獨立開發驗收 **PASS**，並放行 B；產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d`，完整驗收 `cc0f3ea..2d81681`，最終修正複驗 `903be31..2d81681`。Architect、Security Reviewer、主代理均 PASS，P0／P1／P2／P3 均 0。上輪 P2 撤權競態已修正，歷史 FAIL 與後續修正紀錄保留。
+- 本輪文件風險：僅記錄既有核准與交接，不修改產品、安全契約或 Migration；無強制升級條件，Migration／資料約束 +0、跨模組或重要 API 契約 +0、規格不明 +0，合計 0。主代理負責文件一致性、差異與機密掃描；不重新執行 A 驗收。
+- A 用可信 Hybrid fixture，真實 Build 尚未完成；M2-03 既有 P3 與目標部署門檻不變。舊版 0022 已套用環境不會自動更新函式，需區分是否可重建或另定保留資料的向前升級方案。[測試及角色實際執行證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)。
+- B 由 AGY 依 [交接](M2-04-AGY-HANDOFF.md#agy-接手-m2-04-b) 實作及開發覆核；Codex 負責獨立驗收。本輪不實作 B、不推送、不合併、不部署。
+
+
 ## 2026-12-03 M2-04-A P2 ACL 競態修正與真實 MinIO 驗收補測（dev/m2-04）
 
 - **風險重評**：承接 Codex 對 `903be31d2c706d82aa216c7f0ba3523720acc40c` 之獨立驗收 **FAIL**（P2 × 1 及新版文件 MinIO 驗收缺口）。變更涉及 `0022_m2_04_publication_and_versions.sql` 受控查詢授權函式（Tenant/ACL、Migration、並行快照與鎖序強制升級，維持高風險等級），需由 AGY 唯讀 `pro` `architect` 與 `security-reviewer` 覆核最終差異。
