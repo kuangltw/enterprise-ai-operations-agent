@@ -86,3 +86,52 @@ def test_upload_returns_503_without_database_error_details(upload_client, monkey
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "DOCUMENT_UPLOAD_UNAVAILABLE"
     assert "synthetic database detail" not in response.text
+
+
+def test_m2_04_version_and_publish_openapi_contract():
+    paths = app.openapi()["paths"]
+    version_post = paths["/api/v1/documents/{document_id}/versions"]["post"]
+    assert set(version_post["requestBody"]["content"]) == {"multipart/form-data"}
+    assert {"X-Tenant-ID", "Idempotency-Key"} <= {p["name"] for p in version_post["parameters"]}
+    assert {"HTTPBearer": []} in version_post["security"]
+    assert {"202", "401", "403", "404", "409", "413", "415", "422", "503"} <= version_post["responses"].keys()
+
+    publish_post = paths["/api/v1/documents/{document_id}/versions/{version_id}/publish"]["post"]
+    assert set(publish_post["requestBody"]["content"]) == {"application/json"}
+    assert {"200", "401", "403", "404", "409", "422", "503"} <= publish_post["responses"].keys()
+
+    status_get = paths["/api/v1/documents/{document_id}/status"]["get"]
+    assert "version_id" in {p["name"] for p in status_get["parameters"]}
+
+
+@pytest.mark.parametrize("extra_field", ["title", "trusted", "scanned"])
+def test_version_upload_rejects_extra_multipart_fields(upload_client, extra_field):
+    client, headers = upload_client
+    doc_id = uuid4()
+    response = client.post(
+        f"/api/v1/documents/{doc_id}/versions",
+        headers=headers,
+        data={extra_field: "true"},
+        files={"file": ("sop.pdf", b"%PDF-1.4", "application/pdf")},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize("payload", [
+    {"build_id": str(uuid4()), "expected_publication_revision": 0, "trusted": True},
+    {"build_id": str(uuid4()), "expected_publication_revision": 0, "scanned": True},
+    {"build_id": str(uuid4()), "expected_publication_revision": -1},
+    {"build_id": str(uuid4()), "expected_publication_revision": True},
+    {"build_id": str(uuid4()), "expected_publication_revision": 9_223_372_036_854_775_808},
+])
+def test_publish_rejects_untrusted_source_policy_or_negative_revision(upload_client, payload):
+    client, headers = upload_client
+    response = client.post(
+        f"/api/v1/documents/{uuid4()}/versions/{uuid4()}/publish",
+        headers=headers,
+        json=payload,
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+

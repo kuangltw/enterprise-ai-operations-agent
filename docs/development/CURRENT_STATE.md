@@ -8,7 +8,11 @@
 
 ## M2-04 接續開發
 
-M2-04 產品功能尚未開始，下一步由 AGY 執行 [A 工作包交接](M2-04-AGY-HANDOFF.md)。專案負責人已核准內部授權文件政策、Owner 發布、基本新版本 API、單一 Hybrid Build、本機 Ollama 及原品質門檻。依 [決策](M2-04-DECISIONS.md)、[開發計畫](M2-04-PLAN.md)、[I/O](M2-04-IO-CONTRACT.md) 和 [驗收矩陣](M2-04-ACCEPTANCE.md) 執行。掃描延後，內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效。
+M2-04-A（新版上傳與恢復、固定發布關聯、Owner 受控發布及受控查詢授權介面）已於分支 `dev/m2-04`（起點 `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`）完成實作、AGY `pro` 唯讀 `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）最終複驗 **PASS**，待交由 Codex 獨立驗收後進入 M2-04-B（真實 Hybrid Build 與 Search）。
+
+- 新增向前 Migration [0022_m2_04_publication_and_versions.py](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.py) / [.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)（revision `0022_document_publication`），建立窄權限 `agent_publication_owner`、`document_publication` Schema、`hybrid_build_evidence`、`current_publications`、`upload_recovery.claim_version` 與 `document_publication.*` 受控函式；保留 `0006`–`0021` 歷史契約與存量相容。
+- 單元／OpenAPI 契約實測 **32 passed**，一次性 PostgreSQL 16 整合實測 **8 passed、0 skipped**，並實測非空 `0021 -> 0022` 升級與 `! alembic downgrade -1` 拒斥；真實 Hybrid Build 證據接線與完整產品 Search/Ask 待 B–D 階段完成。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-實作與獨立複驗)
+- 公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效；內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。
 
 ## M2-02 歷史交接
 

@@ -1,5 +1,19 @@
 # 驗收證據索引
 
+## 2026-12-03 M2-04-A 實作與獨立複驗
+
+基底提交 `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`（分支 `dev/m2-04`）。由 AGY 唯讀 `pro` 角色執行前置設計與最終差異獨立複驗，兩角色均判定 **PASS**。
+
+| 角色 | 模型／權限 | AGY 對話 ID | 判定 |
+|---|---|---|---|
+| Architect | Gemini `pro`（`EnableWriteTools: false`） | `94bb9326-dc14-4bfe-be84-c06814c2f7fd` | PASS |
+| Security Reviewer | Gemini `pro`（`EnableWriteTools: false`） | `8ca460a3-10c2-4b31-97c2-adca9cc6bc2b` | PASS |
+
+- **單元與 OpenAPI 契約實測（`32 passed`）**：於 `apps/api` 執行 `PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15432/agent_ops" /tmp/eaia-api-venv/bin/python -B -m pytest -vv -ra -p no:cacheprovider tests/test_document_upload_api.py tests/test_auth.py tests/test_role_policy.py` → **32 passed**。
+- **一次性 PostgreSQL 16 整合與 A1–A5 實測（`8 passed, 0 skipped`）**：於一次性 `postgres:16-alpine` 容器執行 `alembic upgrade head`（`0022_document_publication`）及 `! alembic downgrade -1` 拒斥後，執行 `PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15432/agent_ops" RUN_POSTGRES_TESTS=1 /tmp/eaia-api-venv/bin/python -B -m pytest -vv -ra -p no:cacheprovider tests/test_document_status_postgres.py tests/test_m2_04_a_postgres.py tests/test_document_api_postgres.py tests/test_document_upload_state_postgres.py tests/test_documents_postgres.py tests/test_document_list_postgres.py` → **8 passed、0 skipped**。
+- **非空 `0021 -> 0022` 存量升級驗證**：於一次性 `postgres:16-alpine` 先升級至 `0021_vector_manifest_persistence` 並寫入含 `documents.current_version = 1` 之存量資料後執行 `alembic upgrade head` 順利升級至 `0022_document_publication`。
+- **未執行項目與限制**：`test_document_registry_upload_no_delete.py` 因該檔 fixture 硬性檢查 `alembic_version IN ('0012_upload_recovery', '0015_index_auth_consume')` 與 `db`/`minio:9000` 主機名未直接執行，已於 `test_m2_04_a_postgres.py` 於 `0022` 環境驗證同等 `StoredObjectMissing (503)` 契約；A 階段以 `hybrid_build_evidence` 隔離測試 fixture 驗證介面，真實 Hybrid Build 證據待 M2-04-B 接線。
+
 ## 2026-12-03 M2-03 最終獨立複驗
 
 已驗收程式基準 `148fdf7a6a0401c2452b70e13babb349a8f90190`；完整範圍 `8d47f4a..148fdf7`，最終增量 `99d2854..148fdf7`。兩位獨立審查者的模型及推理強度由 Codex 實際 `turn_context` 核對，兩角色與主代理均判定 **PASS**。

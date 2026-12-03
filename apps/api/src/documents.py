@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 from minio.error import MinioException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import parse_options_header
 from sqlalchemy import text
@@ -23,7 +23,9 @@ from urllib3.exceptions import HTTPError
 from .auth import AuthError, Principal, get_current_user, get_db
 from .document_store import DocumentStoreUnavailable, get_document_store
 from .document_uploads import (
-    IdempotencyConflict, UploadForbidden, UploadRequest, store_document_upload,
+    ActionForbidden, DocumentNotFound, IdempotencyConflict, SessionUnauthorized,
+    UploadForbidden, UploadRequest, VersionUploadRequest, _run_transaction,
+    store_document_upload, store_document_version_upload,
 )
 from .object_storage import (
     MAX_PDF_BYTES, InvalidPdf, PdfTooLarge, StoredPdfMismatch, prepare_pdf,
@@ -69,12 +71,16 @@ class DocumentList(BaseModel):
 
 
 class DocumentStatus(BaseModel):
-    """ACL 可見文件的最新版本進度；空欄位代表尚無版本。"""
+    """ACL 可見文件的版本進度與發布資訊；build 識別僅回傳給具發布資格的 Owner。"""
+
     document_id: UUID
     current_version: int | None
     latest_version: int | None
     storage_status: str | None
     indexing_status: str | None
+    publication_revision: int
+    published_build_id: UUID | None
+    publishable_build_id: UUID | None
 
 
 class DocumentUploadAccepted(BaseModel):
@@ -82,6 +88,33 @@ class DocumentUploadAccepted(BaseModel):
 
     document_id: UUID
     version_id: UUID
+
+
+class DocumentVersionUploadAccepted(BaseModel):
+    """既有文件新版本已確認儲存且已持久登錄解析工作時回傳的識別。"""
+
+    document_id: UUID
+    version_id: UUID
+    version: int
+
+
+class PublishDocumentRequest(BaseModel):
+    """受控發布請求；禁止夾帶任何來源信任或掃描宣告欄位。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    build_id: UUID
+    expected_publication_revision: StrictInt = Field(ge=0, le=9_223_372_036_854_775_807)
+
+
+class DocumentPublishResult(BaseModel):
+    """受控發布完成後的不可變發布關聯摘要。"""
+
+    document_id: UUID
+    version_id: UUID
+    version: int
+    build_id: UUID
+    publication_revision: int
 
 
 _MAX_UPLOAD_BODY = MAX_PDF_BYTES + 64 * 1024
@@ -97,10 +130,31 @@ async def _bounded_upload_body(request: Request):
     yield bytes(body)
 
 
+def _execute_upload_with_error_mapping(action):
+    """統一將上傳與資料庫領域例外轉換為 HTTP 錯誤，避免洩漏內部細節。"""
+    try:
+        return action()
+    except PdfTooLarge as exc:
+        raise AuthError(413, "PDF_TOO_LARGE", "PDF 超過大小限制") from exc
+    except InvalidPdf as exc:
+        raise AuthError(415, "INVALID_PDF", "檔案格式不符 PDF") from exc
+    except SessionUnauthorized as exc:
+        raise AuthError(401, "UNAUTHORIZED", "尚未登入或工作階段已失效") from exc
+    except DocumentNotFound as exc:
+        raise AuthError(404, "DOCUMENT_NOT_FOUND", "文件不存在或無法存取") from exc
+    except (ActionForbidden, UploadForbidden) as exc:
+        raise AuthError(403, "DOCUMENT_UPLOAD_FORBIDDEN", "沒有上傳文件的權限") from exc
+    except IdempotencyConflict as exc:
+        raise AuthError(409, "IDEMPOTENCY_CONFLICT", "無法以此冪等鍵完成上傳") from exc
+    except (DocumentStoreUnavailable, MinioException, HTTPError, OSError,
+            DBAPIError, StoredPdfMismatch) as exc:
+        raise AuthError(503, "DOCUMENT_UPLOAD_UNAVAILABLE", "目前無法確認文件已儲存") from exc
+
+
 def _store_upload(db: Session, context: TenantContext, principal: Principal, idempotency_key: UUID,
                   title: str, file: UploadFile) -> DocumentUploadAccepted:
     """驗證檔頭後委派既有交易；失敗時保留可用同鍵對帳的預約。"""
-    try:
+    def run() -> DocumentUploadAccepted:
         prepared = prepare_pdf(file.file)
         store = get_document_store()
         reserved = store_document_upload(
@@ -108,18 +162,29 @@ def _store_upload(db: Session, context: TenantContext, principal: Principal, ide
             UploadRequest(context.tenant_id, principal.user_id, principal.session_id,
                           idempotency_key, title, prepared),
         )
-    except PdfTooLarge as exc:
-        raise AuthError(413, "PDF_TOO_LARGE", "PDF 超過大小限制") from exc
-    except InvalidPdf as exc:
-        raise AuthError(415, "INVALID_PDF", "檔案格式不符 PDF") from exc
-    except UploadForbidden as exc:
-        raise AuthError(403, "DOCUMENT_UPLOAD_FORBIDDEN", "沒有上傳文件的權限") from exc
-    except IdempotencyConflict as exc:
-        raise AuthError(409, "IDEMPOTENCY_CONFLICT", "無法以此冪等鍵完成上傳") from exc
-    except (DocumentStoreUnavailable, MinioException, HTTPError, OSError,
-            DBAPIError, StoredPdfMismatch) as exc:
-        raise AuthError(503, "DOCUMENT_UPLOAD_UNAVAILABLE", "目前無法確認文件已儲存") from exc
-    return DocumentUploadAccepted(document_id=reserved.document_id, version_id=reserved.version_id)
+        return DocumentUploadAccepted(document_id=reserved.document_id, version_id=reserved.version_id)
+
+    return _execute_upload_with_error_mapping(run)
+
+
+def _store_version_upload(db: Session, context: TenantContext, principal: Principal, document_id: UUID,
+                          idempotency_key: UUID, file: UploadFile) -> DocumentVersionUploadAccepted:
+    """驗證檔頭後委派既有文件新版上傳交易；可見性與資格於資料庫鎖下判定。"""
+    def run() -> DocumentVersionUploadAccepted:
+        prepared = prepare_pdf(file.file)
+        store = get_document_store()
+        reserved = store_document_version_upload(
+            db, store.client, store.bucket,
+            VersionUploadRequest(context.tenant_id, principal.user_id, principal.session_id,
+                                 document_id, idempotency_key, prepared),
+        )
+        return DocumentVersionUploadAccepted(
+            document_id=reserved.document_id,
+            version_id=reserved.version_id,
+            version=reserved.version,
+        )
+
+    return _execute_upload_with_error_mapping(run)
 
 
 @router.post(
@@ -217,33 +282,141 @@ def get_document_metadata(
     return DocumentMetadata.model_validate(row)
 
 
+@router.post(
+    "/{document_id}/versions", status_code=202, response_model=DocumentVersionUploadAccepted,
+    responses={
+        401: {"description": "尚未登入或工作階段失效"},
+        403: {"description": "僅限具上傳資格與直接 ACL 的現任 Owner 可新增版本"},
+        404: {"description": "租戶或文件不存在或無法存取"},
+        409: {"description": "冪等鍵衝突或版本狀態不允許此操作"},
+        413: {"description": "PDF 或 multipart 請求超過大小限制"},
+        415: {"description": "媒體類型或 PDF 檔頭不符"},
+        422: {"description": "請求資料不符規定或夾帶未允許欄位"},
+        503: {"description": "目前無法確認文件已儲存，可使用相同冪等鍵重試對帳"},
+    },
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "multipart/form-data": {"schema": {
+            "type": "object", "required": ["file"], "additionalProperties": False,
+            "properties": {"file": {"type": "string", "format": "binary"}},
+        }, "encoding": {"file": {"contentType": "application/pdf"}}},
+    }}},
+)
+async def upload_document_version(
+    document_id: UUID,
+    request: Request,
+    idempotency_key: UUID = Header(alias="Idempotency-Key"),
+    context: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DocumentVersionUploadAccepted:
+    """上傳既有文件的新版本；不變更原標題、ACL 與目前發布版，202 不代表已發布。"""
+    if parse_options_header(request.headers.get("content-type", ""))[0] != b"multipart/form-data":
+        raise AuthError(415, "UNSUPPORTED_MEDIA_TYPE", "上傳須使用 multipart/form-data")
+    try:
+        form = await MultiPartParser(
+            request.headers, _bounded_upload_body(request),
+            max_files=1, max_fields=0, max_part_size=4096,
+        ).parse()
+    except (MultiPartException, FormParserError) as exc:
+        raise AuthError(422, "VALIDATION_ERROR", "multipart 請求資料不符規定") from exc
+
+    try:
+        file = form.get("file")
+        if set(form.keys()) != {"file"} or not isinstance(file, UploadFile):
+            raise AuthError(422, "VALIDATION_ERROR", "新版上傳僅接受單一 PDF 檔案欄位")
+        if file.content_type != "application/pdf":
+            raise AuthError(415, "INVALID_PDF", "檔案媒體類型須為 application/pdf")
+        return await run_in_threadpool(
+            _store_version_upload, db, context, principal, document_id, idempotency_key, file,
+        )
+    finally:
+        await form.close()
+
+
 @router.get("/{document_id}/status", response_model=DocumentStatus)
 def get_document_status(
     document_id: UUID,
+    version_id: UUID | None = None,
     context: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DocumentStatus:
-    """同一 SQL 快照重驗成員與 ACL 並讀取版本，避免撤權後洩漏狀態。"""
-    row = db.execute(text(f"""
-        SELECT d.current_version, latest.version, latest.storage_status,
-               latest.indexing_status
-        {_ACCESS_JOINS}
-        LEFT JOIN LATERAL (
-            SELECT v.version, v.storage_status, v.indexing_status
-            FROM document_versions AS v
-            WHERE v.tenant_id = d.tenant_id AND v.document_id = d.id
-            ORDER BY v.version DESC LIMIT 1
-        ) AS latest ON true
-        {_ACCESS_FILTER}
-        AND d.id = :document_id
-    """), {"tenant_id": str(context.tenant_id), "document_id": str(document_id),
-           "user_id": str(context.user_id)}).mappings().first()
-    if row is None:
-        raise AuthError(404, "DOCUMENT_NOT_FOUND", "文件不存在或無法存取")
+    """透過受控發布視圖查詢版本與發布資訊；build 識別僅回傳給合格 Owner。"""
+    try:
+        row = _run_transaction(db, """
+            SELECT * FROM document_publication.get_document_status_info(
+                :tenant, :actor, :session, :document_id, :version_id
+            )
+        """, {
+            "tenant": context.tenant_id,
+            "actor": principal.user_id,
+            "session": principal.session_id,
+            "document_id": document_id,
+            "version_id": version_id,
+        })
+    except SessionUnauthorized as exc:
+        raise AuthError(401, "UNAUTHORIZED", "尚未登入或工作階段已失效") from exc
+    except DocumentNotFound as exc:
+        raise AuthError(404, "DOCUMENT_NOT_FOUND", "文件不存在或無法存取") from exc
+    except DBAPIError as exc:
+        raise AuthError(503, "DOCUMENT_STATUS_UNAVAILABLE", "目前無法查詢文件狀態") from exc
     return DocumentStatus(
         document_id=document_id,
         current_version=row["current_version"],
-        latest_version=row["version"],
+        latest_version=row["latest_version"],
         storage_status=row["storage_status"],
         indexing_status=row["indexing_status"],
+        publication_revision=row["publication_revision"],
+        published_build_id=row["published_build_id"],
+        publishable_build_id=row["publishable_build_id"],
     )
+
+
+@router.post(
+    "/{document_id}/versions/{version_id}/publish",
+    status_code=200,
+    response_model=DocumentPublishResult,
+    responses={
+        401: {"description": "尚未登入或工作階段失效"},
+        403: {"description": "僅限具上傳資格與直接 ACL 的現任 Owner 可發布"},
+        404: {"description": "租戶、文件或版本不存在或無法存取"},
+        409: {"description": "目標建置不符、未就緒或發布 revision 衝突"},
+        422: {"description": "請求資料不符規定或夾帶未允許欄位"},
+        503: {"description": "發布狀態無法確認，請先核對目前發布狀態再重試"},
+    },
+)
+def publish_document_version(
+    document_id: UUID,
+    version_id: UUID,
+    payload: PublishDocumentRequest,
+    context: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DocumentPublishResult:
+    """由現任合格 Owner 原子切換固定發布關聯與目前版本；不接受外部來源宣告。"""
+    try:
+        row = _run_transaction(db, """
+            SELECT * FROM document_publication.publish(
+                :tenant, :actor, :session, :document_id, :version_id,
+                :build_id, :expected_revision
+            )
+        """, {
+            "tenant": context.tenant_id,
+            "actor": principal.user_id,
+            "session": principal.session_id,
+            "document_id": document_id,
+            "version_id": version_id,
+            "build_id": payload.build_id,
+            "expected_revision": payload.expected_publication_revision,
+        })
+    except SessionUnauthorized as exc:
+        raise AuthError(401, "UNAUTHORIZED", "尚未登入或工作階段已失效") from exc
+    except DocumentNotFound as exc:
+        raise AuthError(404, "DOCUMENT_NOT_FOUND", "文件不存在或無法存取") from exc
+    except (ActionForbidden, UploadForbidden) as exc:
+        raise AuthError(403, "DOCUMENT_PUBLISH_FORBIDDEN", "沒有發布此文件的權限") from exc
+    except IdempotencyConflict as exc:
+        raise AuthError(409, "PUBLICATION_CONFLICT", "目標建置或發布版本狀態衝突") from exc
+    except DBAPIError as exc:
+        raise AuthError(503, "DOCUMENT_PUBLISH_UNAVAILABLE", "目前無法確認發布結果") from exc
+    return DocumentPublishResult(**row)

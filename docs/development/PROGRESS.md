@@ -1,5 +1,18 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-04-A 實作、安全強化與雙角色獨立覆核（dev/m2-04）
+
+- **風險初評與重評**：命中全部強制升級條件（Tenant／RBAC／ACL、PostgreSQL／MinIO 跨系統交易與 Migration、並行冪等與恢復）及加分項（修改 Migration `+2`、影響 ≥3 模組與 API Contract `+2`，合計 `4`）。先由 AGY 唯讀 `pro` `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）完成前置設計審查（均 `CONDITIONAL PASS`）再動工。
+- **實作範圍**：
+  - 向前 Migration [0022_m2_04_publication_and_versions.py](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.py) / [.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)（`0022_document_publication`，禁用 `offline_mode` 與 `downgrade`）：擴充 `document_versions.upload_operation`、`uq_document_versions_tenant_doc_id_version`；保留原 `upload_recovery.claim`/`finish` 並新增 `claim_version`（不更新 `documents` 列以保全 `auth_epoch`）；精準以目標版本判定換鍵並保留未發布 `stored` 物件遺失回 `P1203 (503)` 契約；建立窄權限 `agent_publication_owner`、`document_publication.hybrid_build_evidence`、`current_publications`（`DEFERRABLE INITIALLY DEFERRED` 同步檢查）與 `get_document_status_info`、`publish`、`list_authorized_publications`、`verify_query_chunks`（支援 `expected_point_ids` 與全陣列強驗證）。
+  - API 與授權介面：[document_uploads.py](../../apps/api/src/document_uploads.py)、[documents.py](../../apps/api/src/documents.py)（新增 `POST /documents/{id}/versions`、`POST /documents/{id}/versions/{version_id}/publish`、`GET /documents/{id}/status` 擴充及 `StrictInt` + `extra="forbid"`）、[knowledge_auth.py](../../apps/api/src/knowledge_auth.py) 與 [CONTRACT.md](../api/CONTRACT.md)。
+- **實測與獨立複驗**：
+  - 單元／OpenAPI 契約（`test_document_upload_api.py`, `test_auth.py`, `test_role_policy.py`）：**32 passed**。
+  - 一次性 PostgreSQL 16 整合測試（`test_document_status_postgres.py`, `test_m2_04_a_postgres.py`, `test_document_api_postgres.py`, `test_document_upload_state_postgres.py`, `test_documents_postgres.py`, `test_document_list_postgres.py`）：**8 passed、0 skipped**。
+  - 非空 `0021 -> 0022` 存量升級與 `0001 -> 0022` 升級＋`! alembic downgrade -1` 拒斥皆通過。
+  - 最終差異覆核：AGY `pro` 唯讀 `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）均判定 **PASS**。
+- **未執行／限制**：`test_document_registry_upload_no_delete.py` 因該檔 fixture 硬性斷言 `alembic_version IN ('0012_upload_recovery', '0015_index_auth_consume')` 與 `db`/`minio:9000` 主機名未直接執行，同等 `StoredObjectMissing (503)` 契約已於 `test_m2_04_a_postgres.py` 於 `0022` 環境實測通過；真實 Hybrid Build 證據待 M2-04-B 接線。待交由 Codex 獨立驗收。
+
 ## 2026-12-03 M2-04 規格與 A 工作包交接
 
 - 範圍：需求追溯、過度設計檢討、核准決策與契約文件。無產品、Migration 或部署差異。設計涉及租戶／ACL、安全政策、交易／恢復及並行，命中強制升級。重要 API／跨模組 +2，新增規格待定 +2，未修改 Migration／資料約束 +0，合計 4。Codex 主代理定稿，Architect 與 Security Reviewer 以 `gpt-6.1-sol / high` 於文件提交前只覆核本次增量。

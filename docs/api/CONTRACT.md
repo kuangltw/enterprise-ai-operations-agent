@@ -80,8 +80,8 @@
 | GET | `/documents` | 列出可存取文件 | 成員 + ACL |
 | GET | `/documents/{id}` | 文件 Metadata（中繼資料） | ACL |
 | GET | `/documents/{id}/status` | 查看索引狀態 | ACL |
-| POST | `/documents/{id}/versions` | 上傳既有文件的新版本（M2-04 規格） | 有上傳資格及直接 ACL 的現任 Owner |
-| POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（M2-04 規格） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
+| POST | `/documents/{id}/versions` | 上傳既有文件的新版本（已實作） | 有上傳資格及直接 ACL 的現任 Owner |
+| POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（已實作） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
 | POST | `/knowledge/search` | ACL 篩選檢索 | 成員 + ACL |
 | POST | `/knowledge/ask` | 產生附來源引用的回答 | 成員 + ACL |
 | DELETE | `/documents/{id}` | 邏輯刪除 | Owner / admin |
@@ -98,7 +98,7 @@
 
 `GET /documents/{id}/status` 已實作，沿用單筆文件的有效成員資格與角色／指定使用者 ACL 判斷；無權限、已刪除或不存在均回 404 `DOCUMENT_NOT_FOUND`。回應為 `{"document_id":"<uuid>","current_version":1,"latest_version":2,"storage_status":"pending_upload","indexing_status":"pending"}`；尚無版本時後四個狀態欄位均為 `null`。`latest_version` 是版本號最大的紀錄，`current_version` 是已選版本，兩者可能不同；此端點不回傳原始文件、物件鍵或索引內容，也不代表索引已排程。
 
-### M2-04 文件版本與發布（待實作）
+### 已實作：M2-04 文件版本與發布
 
 `POST /documents/{id}/versions` 沿用上傳的身分、租戶、請求大小及冪等鍵規則。`multipart/form-data` 僅接受 `file`，保留既有標題。成功 `202` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2}`，表示儲存確認及解析工作已持久提交。相同鍵＋同一操作、文件、操作者與內容重播回同版本，新鍵代表明確新增版本，並不發布。沿用 `413`、`415`、`422` 及 `503` 的上傳語意。鍵或版本狀態衝突回通用 `409`，可見但無操作資格回 `403`。不存在、跨租戶、刪除或無文件 ACL 回統一 `404 DOCUMENT_NOT_FOUND`。
 
