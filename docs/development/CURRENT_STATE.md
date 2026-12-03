@@ -8,11 +8,13 @@
 
 ## M2-04 接續開發
 
-M2-04-A 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，完整範圍 `cc0f3ea..2d81681`；本文件結案提交不改變產品基準。B 尚未實作，交由 AGY 依 [B 開發交接](M2-04-AGY-HANDOFF.md#agy-接手-m2-04-b) 接手。
-
-- 原 P2 ACL 撤權競態已修正並經獨立定向回歸，Architect、Security Reviewer 及主代理均 PASS；P0／P1／P2／P3 均為 0。可信 Hybrid fixture 僅驗 A 的交界，真實 Hybrid Build 未完成。[證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)
-- `0022` 開發期間曾修訂同一 revision。未套用者可向前升至修正後版本；已套用修正後版本者維持現狀；已套用舊版者執行 `alembic upgrade head` 不會更新函式。可拋棄的測試庫可重建；需要保留資料者須先制定向前升級方案，評估與 B 的必要 Migration 一併處理，勿刪除存量或假稱已升級。詳見 [結案證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)。
-- 公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效；內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。
+- **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
+- **M2-04-B 已完成開發實作、單元／契約回歸與真實服務整合測試（待 Codex 獨立驗收）**：
+  - 單一 Hybrid Build 已重用既有 `VectorIndexWorker`、`SystemdEmbeddingExecutor`、Permit、Fence、Manifest 與對帳生命週期完成接線；以向前 Migration `0023_m2_04_hybrid_and_search` 註冊 `hybrid_v1` BGE-M3、擴充 `manifest_chunks` 稀疏向量儲存、接線至 `document_publication.hybrid_build_evidence`，並完整保留 `dense_v1` 雜湊、點位、存量與重播相容。
+  - `POST /api/v1/knowledge/search` 已實作，使用 Qdrant 1.13.6 Query API（同一 Collection 過濾 `prefetch` + RRF，且每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT），並透過 `knowledge_auth.py` 兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）於 PostgreSQL 權威核對 Tenant、Session、Membership、Role、ACL、已發布 build／revision、point 與 Chunk。
+  - 舊版 `0022` 三種環境狀態皆已覆蓋，含保留存量之舊版 `0022 -> 0023` 向前升級並冪等重套修正後 `list_authorized_publications` / `verify_query_chunks`。
+  - M2-03 既有 [P3 float32 讀回溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md) 已於 Worker 對帳路徑補齊 `OverflowError -> point_mismatch` 並以實測驗證。
+  - 公開來源限制、M2-03 歷史驗收、Cleaner DELETE 原限制、M2-04-C（Ask／Ollama／引用）尚未實作，以及目標環境 `mode="system"` 與專用帳號／私網端點部署前檢核（[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)）維持有效。[B 開發紀錄](PROGRESS.md#2026-12-03-m2-04-b-實作與獨立覆核devm2-04)、[實測證據](TEST_EVIDENCE.md#2026-12-03-m2-04-b-實作與整合實測證據)。
 
 ## M2-02 歷史交接
 

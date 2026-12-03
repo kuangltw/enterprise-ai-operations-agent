@@ -82,8 +82,8 @@
 | GET | `/documents/{id}/status` | 查看索引狀態 | ACL |
 | POST | `/documents/{id}/versions` | 上傳既有文件的新版本（已實作） | 有上傳資格及直接 ACL 的現任 Owner |
 | POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（已實作） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
-| POST | `/knowledge/search` | ACL 篩選檢索 | 成員 + ACL |
-| POST | `/knowledge/ask` | 產生附來源引用的回答 | 成員 + ACL |
+| POST | `/knowledge/search` | ACL 篩選檢索（已實作） | 成員 + ACL |
+| POST | `/knowledge/ask` | 產生附來源引用的回答（待實作） | 成員 + ACL |
 | DELETE | `/documents/{id}` | 邏輯刪除 | Owner / admin |
 
 上傳端點 `POST /documents` 接受 `multipart/form-data`，包含 `title`（去除首尾空白後 1–255 字元）及一個 `file`（`application/pdf`、最多 10 MiB、須有 PDF 檔頭）。整體請求上限為 10 MiB + 64 KiB。須帶入 `X-Tenant-ID` 及 UUID 格式的 `Idempotency-Key`，並使用 Bearer JWT 或瀏覽器工作階段（Cookie 請求另帶 `X-Session-Request: 1`）。
@@ -106,7 +106,7 @@
 
 `POST /documents/{id}/versions/{version_id}/publish` 接受 `{"build_id":"<uuid>","expected_publication_revision":0}`。`200` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2,"build_id":"<uuid>","publication_revision":1}`。僅允許目前合格 Owner。找不到或不可見文件、版本回同一 `404 DOCUMENT_NOT_FOUND`。目前可見且無操作資格回 `403`。目標建置不符、未就緒或 revision 衝突回 `409`，無法確認結果回 `503`，先用相同身分核對目前發布再重試。交易及重播細節見 [M2-04 I/O](../development/M2-04-IO-CONTRACT.md)。
 
-### M2-04 知識查詢（待實作）
+### M2-04 知識查詢（`/knowledge/search` 已實作；`/knowledge/ask` 待實作）
 
 兩支 API 均要求 `X-Tenant-ID` 與既有登入，Cookie 請求另帶 `X-Session-Request: 1`。`top_k` 為整數 `1–20`，預設 `5`。`query`／`question` 去首尾空白後為 1–1000 字元，另須通過固定模型輸入 token 上限，超出回 `422`。
 

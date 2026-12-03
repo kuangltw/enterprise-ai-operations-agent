@@ -1,0 +1,21 @@
+"""新增 M2-04-B Hybrid Profile、雙向量清單持久化、發布證據接線與 0022 舊版保全升級。"""
+
+from pathlib import Path
+
+from alembic import context, op
+
+revision = "0023_m2_04_hybrid_and_search"
+down_revision = "0022_document_publication"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    if context.is_offline_mode():
+        raise RuntimeError("offline_mode is disabled for 0023_m2_04_hybrid_and_search")
+    sql = Path(__file__).with_suffix(".sql").read_text(encoding="utf-8").replace("\r\n", "\n")
+    op.get_bind().connection.driver_connection.execute(sql)
+
+
+def downgrade() -> None:
+    op.execute("DO $$ BEGIN RAISE EXCEPTION 'M2-04 Hybrid 與搜尋授權結構禁止降版'; END $$")

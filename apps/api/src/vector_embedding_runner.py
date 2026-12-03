@@ -15,8 +15,15 @@ import struct
 import time
 from typing import Callable, Mapping, Sequence
 
-from .embedding_provider import EmbeddingProvider, ModelSpec, validate_embeddings
-from .vector_manifest import encode_vector
+from .embedding_provider import (
+    EmbeddingProvider,
+    HybridEmbedding,
+    ModelSpec,
+    SparseVector,
+    validate_embeddings,
+    validate_sparse_vector,
+)
+from .vector_manifest import encode_sparse_vector, encode_vector
 
 
 MAX_CHUNK_UTF8_BYTES = 16384
@@ -31,14 +38,25 @@ class ModelArtifactManifest:
     revision: str
     dimensions: int
     files: Mapping[str, str]
+    profile_version: str = "dense_v1"
+    vocab_size: int | None = None
 
     def __post_init__(self) -> None:
         if not self.model_id.strip() or not self.revision.strip() or self.revision.lower() == "latest":
             raise ValueError("model_id and immutable revision are required")
         if type(self.dimensions) is not int or not 1 <= self.dimensions <= 65536:
             raise ValueError("invalid dimensions")
+        if self.profile_version not in ("dense_v1", "hybrid_v1"):
+            raise ValueError("invalid profile_version")
+        if self.profile_version == "dense_v1":
+            if self.vocab_size is not None:
+                raise ValueError("dense_v1 artifact manifest must not set vocab_size")
+        elif type(self.vocab_size) is not int or not 1 <= self.vocab_size <= 2_000_000:
+            raise ValueError("hybrid_v1 artifact manifest requires valid vocab_size")
         if not self.files:
             raise ValueError("artifact manifest files must not be empty")
+        if self.profile_version == "hybrid_v1" and "sparse_linear.npz" not in self.files:
+            raise ValueError("hybrid_v1 artifact manifest requires sparse_linear.npz")
         for rel, digest in self.files.items():
             if not rel or rel.startswith("/") or ".." in Path(rel).parts:
                 raise ValueError(f"unsafe relative path in manifest: {rel}")
@@ -114,7 +132,7 @@ def encode_normalized_vectors(vectors: Sequence[Sequence[float]], *, expected_co
 
 
 class OnnxBgeM3Provider:
-    """離線單執行緒 CPU ONNX BGE-M3 dense embedding provider（無網路、無自動下載）。"""
+    """離線單執行緒 CPU ONNX BGE-M3 embedding provider（無網路、無自動下載）。"""
 
     def __init__(self, model_dir: Path, manifest: ModelArtifactManifest, spec: ModelSpec, *, max_tokens: int = 512) -> None:
         if (
@@ -122,6 +140,8 @@ class OnnxBgeM3Provider:
             or spec.revision != manifest.revision
             or spec.dimensions != manifest.dimensions
             or spec.normalization != "l2-float32"
+            or spec.profile_version != manifest.profile_version
+            or spec.vocab_size != manifest.vocab_size
         ):
             raise ValueError("spec does not match artifact manifest")
         self.spec = spec
@@ -135,7 +155,7 @@ class OnnxBgeM3Provider:
         os.environ["OPENBLAS_NUM_THREADS"] = "1"
         os.environ["MKL_NUM_THREADS"] = "1"
         try:
-            import numpy as np  # noqa: F401
+            import numpy as np
             import onnxruntime as ort
             from tokenizers import Tokenizer
         except ImportError as exc:
@@ -151,12 +171,51 @@ class OnnxBgeM3Provider:
             sess_options=opts,
             providers=["CPUExecutionProvider"],
         )
+        output_names = [o.name for o in self._session.get_outputs()]
+        self._token_emb_name = "token_embeddings" if "token_embeddings" in output_names else output_names[0]
+        self._sent_emb_name = "sentence_embedding" if "sentence_embedding" in output_names else output_names[-1]
         self._tokenizer = Tokenizer.from_file(str(self._verified_files["tokenizer.json"]))
         self._tokenizer.no_truncation()
         self._tokenizer.no_padding()
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """離線執行 BGE-M3 dense embedding 推論；拒絕超限輸入與非有限輸出並回傳 L2 float32 向量。"""
+        self._sparse_weight = None
+        self._sparse_bias = None
+        self._unused_token_ids: set[int] = set()
+        if spec.profile_version == "hybrid_v1":
+            if "token_embeddings" not in output_names or "sentence_embedding" not in output_names:
+                raise ValueError("ONNX model must expose named token_embeddings and sentence_embedding outputs")
+            if spec.vocab_size is None or self._tokenizer.get_vocab_size() != spec.vocab_size:
+                raise ValueError("tokenizer vocab_size does not match ModelSpec")
+            with np.load(str(self._verified_files["sparse_linear.npz"]), allow_pickle=False) as npz:
+                if "weight" not in npz or "bias" not in npz:
+                    raise ValueError("sparse_linear.npz missing weight or bias")
+                weight = np.asarray(npz["weight"])
+                bias = np.asarray(npz["bias"])
+                if (
+                    weight.dtype != np.float32
+                    or bias.dtype != np.float32
+                    or weight.shape != (spec.dimensions,)
+                    or bias.shape != (1,)
+                    or not np.all(np.isfinite(weight))
+                    or not np.all(np.isfinite(bias))
+                ):
+                    raise ValueError("invalid sparse_linear.npz tensor shape or dtype")
+                self._sparse_weight = weight.copy()
+                self._sparse_bias = float(bias[0])
+            special_map_path = self._verified_files.get("special_tokens_map.json")
+            if special_map_path is not None:
+                special_map = json.loads(special_map_path.read_text(encoding="utf-8"))
+                for key in ("cls_token", "eos_token", "pad_token", "unk_token"):
+                    tok_val = special_map.get(key)
+                    tok_str = tok_val.get("content") if isinstance(tok_val, dict) else tok_val
+                    if isinstance(tok_str, str):
+                        tid = self._tokenizer.token_to_id(tok_str)
+                        if tid is not None:
+                            self._unused_token_ids.add(int(tid))
+            if not self._unused_token_ids:
+                self._unused_token_ids = {0, 1, 2, 3}
+
+    def _run_onnx(self, texts: Sequence[str]):
         import numpy as np
 
         clean = validate_embedding_inputs(texts)
@@ -174,9 +233,61 @@ class OnnxBgeM3Provider:
             n = len(enc.ids)
             input_ids[i, :n] = enc.ids
             attention_mask[i, :n] = enc.attention_mask
-        outputs = self._session.run(None, {"input_ids": input_ids, "attention_mask": attention_mask})
-        dense = outputs[0][:, 0, :] if outputs[0].ndim == 3 else outputs[0]
-        return encode_normalized_vectors(dense.tolist(), expected_count=len(clean), dimensions=self.spec.dimensions)
+        token_emb, sent_emb = self._session.run(
+            [self._token_emb_name, self._sent_emb_name],
+            {"input_ids": input_ids, "attention_mask": attention_mask},
+        )
+        return clean, encodings, token_emb, sent_emb
+
+    def count_tokens(self, text: str) -> int:
+        """回傳不截斷的 token 數，供 API 輸入上限檢查使用。"""
+        if not isinstance(text, str) or "\x00" in text:
+            raise ValueError("invalid text for tokenization")
+        return len(self._tokenizer.encode(text).ids)
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """離線執行 BGE-M3 dense embedding 推論；拒絕超限輸入與非有限輸出並回傳 L2 float32 向量。"""
+        clean, _, _, sent_emb = self._run_onnx(texts)
+        return encode_normalized_vectors(sent_emb.tolist(), expected_count=len(clean), dimensions=self.spec.dimensions)
+
+    def embed_hybrid(self, texts: Sequence[str]) -> list[HybridEmbedding]:
+        """單次離線執行 BGE-M3 Dense + Sparse 雙向量推論。"""
+        import numpy as np
+
+        if self.spec.profile_version != "hybrid_v1" or self._sparse_weight is None or self._sparse_bias is None:
+            raise ValueError("embed_hybrid requires hybrid_v1 OnnxBgeM3Provider")
+        assert self.spec.vocab_size is not None
+        clean, encodings, token_emb, sent_emb = self._run_onnx(texts)
+        if not np.all(np.isfinite(token_emb)):
+            raise ValueError("non-finite token_embeddings from ONNX")
+        dense_vectors = encode_normalized_vectors(
+            sent_emb.tolist(), expected_count=len(clean), dimensions=self.spec.dimensions
+        )
+        results: list[HybridEmbedding] = []
+        for idx, (enc, dense) in enumerate(zip(encodings, dense_vectors)):
+            n = len(enc.ids)
+            raw_weights = np.maximum(
+                np.float32(0.0),
+                (token_emb[idx, :n, :].astype(np.float32) @ self._sparse_weight + np.float32(self._sparse_bias)).astype(
+                    np.float32
+                ),
+            )
+            agg: dict[int, float] = {}
+            for tok_id, w in zip(enc.ids, raw_weights.tolist()):
+                if tok_id not in self._unused_token_ids and w > 0.0:
+                    if w > agg.get(tok_id, 0.0):
+                        agg[tok_id] = float(w)
+            sorted_pairs = sorted(agg.items())
+            sp_idx, sp_bytes = encode_sparse_vector(
+                [k for k, _ in sorted_pairs],
+                [v for _, v in sorted_pairs],
+                vocab_size=self.spec.vocab_size,
+            )
+            sp_vals = tuple(struct.unpack(f"<{len(sp_idx)}f", sp_bytes)) if sp_idx else ()
+            sparse = SparseVector(indices=sp_idx, values=sp_vals)
+            validate_sparse_vector(sparse, vocab_size=self.spec.vocab_size)
+            results.append(HybridEmbedding(dense=dense, sparse=sparse))
+        return results
 
 
 class PersistentEmbeddingFenceStore:

@@ -1,6 +1,23 @@
 # 開發進度（Codex 交接紀錄）
 
 
+## 2026-12-03 M2-04-B 實作與獨立覆核（dev/m2-04）
+
+- **風險初評與重評**：命中強制升級條件（Tenant／RBAC／ACL、PostgreSQL／Qdrant 跨系統一致性與 Migration `0023_m2_04_hybrid_and_search`、並行／冪等／對帳復原）及加分項（修改 Migration `+2`、影響 ≥3 模組與重要 API Contract `+2`，合計 `4`）。實作前由 AGY 唯讀 `pro` `architect`（`10b5a52d-8341-4292-8ad1-16480375c2fd`）與 `security-reviewer`（`2712055d-5594-4b60-bc03-fed279b783f6`）完成前置設計審查（均 `CONDITIONAL PASS`）再動工。
+- **B1 模型能力與官方數值對照**：
+  - 確認固定 `BAAI/bge-m3`（`revision=5617a9f61b028005a4858fdac845db406aefb181`）ONNX 單次推論輸出 `token_embeddings` `[batch, seq_len, 1024]` 與 `sentence_embedding` `[batch, 1024]`；透過自官方 `sparse_linear.pt` 匯出之 `sparse_linear.npz`（`vocab_size=250002`、SHA-256 `f063b3738963fbba2ca762f9f4d8b3180a75854942c553720a33947315aea3d1`）於本機測試模型目錄 `/tmp/eaia-models/bge-m3-hybrid-5617a9f6` 計算 `hybrid_v1` Sparse 權重。
+  - 以獨立 `/tmp/eaia-flagembedding-venv`（`FlagEmbedding==1.4.2`, `torch==2.6.0+cpu`）執行 `scripts/testing/verify_bge_m3_numerical_parity.py`：Dense 6/6 全數通過（`cosine >= 0.99999995`、`l2_diff <= 1.79e-6`），Hybrid Sparse 6/6 全數通過（`keys_match=True`、`max_abs_diff <= 3.576e-7`）。
+- **實作範圍**：
+  - **向前 Migration（[0023_m2_04_hybrid_and_search.py](../../apps/api/migrations/versions/0023_m2_04_hybrid_and_search.py) / [.sql](../../apps/api/migrations/versions/0023_m2_04_hybrid_and_search.sql)）**：禁用 `offline_mode` 與 `downgrade`；擴充 `model_registry`／`manifests` `profile_version` 與 `vocab_size`、註冊 `hybrid_v1` BGE-M3；擴充 `manifest_chunks` `sparse_indices`／`sparse_values_f32` 與 `enforce_manifest_chunk_profile_row` 觸發器；為 `document_publication.hybrid_build_evidence` 建立 `fk_hbe_manifest_profile`／`fk_hbe_model_profile` 並僅授予 `agent_vector_owner` `SELECT, INSERT`；更新 `scope`、`worker_runtime_binding`、`record_manifest_with_chunks`（保留活躍 `stage_permits` 阻擋與 `sp.job_id = work.id` 綁定）、`load_manifest_for_reconcile`、`complete_build`、`reconcile_build`；冪等重套修正後之 `list_authorized_publications` 與 `verify_query_chunks`（涵蓋舊版 `0022` 存量保全升級）並執行完整 Postflight 權限閉包驗證。
+  - **單一 Hybrid Build 與 Qdrant 讀回對帳**：[embedding_provider.py](../../apps/api/src/embedding_provider.py)、[vector_manifest.py](../../apps/api/src/vector_manifest.py)、[vector_embedding_runner.py](../../apps/api/src/vector_embedding_runner.py)、[vector_embedding_sandbox.py](../../apps/api/src/vector_embedding_sandbox.py)、[index_systemd_embedding.py](../../apps/api/src/index_systemd_embedding.py)、[qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py)、[vector_index_worker.py](../../apps/api/src/vector_index_worker.py)，重用單一 Worker／Permit／Fence／Manifest／對帳流程，支援 named `dense`／`sparse` 向量持久化、部分寫入／缺 Sparse／點位錯配／`OverflowError -> point_mismatch` 對帳與接線 `document_publication.hybrid_build_evidence`，保留 `dense_v1` 雜湊／點位／重播相容。
+  - **Search API 與契約**：[knowledge_search.py](../../apps/api/src/knowledge_search.py)、[settings.py](../../apps/api/src/settings.py)、[main.py](../../apps/api/src/main.py)、[CONTRACT.md](../api/CONTRACT.md)，實作 `POST /api/v1/knowledge/search`，使用 `LocalOnnxQueryEmbedder`、每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT、Qdrant 1.13.6 Query API 過濾 `prefetch` + RRF（Sparse 空查詢時降回 Dense-only）、顯式最高分跨模型去重與兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）。
+- **實測與獨立覆核**：
+  - 單元與 OpenAPI 契約回歸（9 套件）：**84 passed, 17 subtests passed**（`4.74s`）。
+  - 真實 PostgreSQL 16 + Qdrant v1.13.6 + BGE-M3 ONNX + `systemd --user` + 舊版 `0022 -> 0023` 保全升級整合測試（`test_m2_04_b_postgres_qdrant.py` + `test_m2_04_a_postgres.py`）：**9 passed, 0 failed, 0 skipped**（`30.89s`）。
+  - 差異覆核：AGY 唯讀 `pro` `architect`（`af94fab6-f18b-41af-be06-642a07c39c0a`）與 `security-reviewer`（`6e08da0c-7436-402d-b329-80d096376ead`）最終覆核皆判定 **CONDITIONAL PASS**（P0／P1／P2 各 0 項；放行條件為實跑 B1 官方 Sparse 比對腳本並同步文件與 Gitleaks 掃描，均已於提交前完成）。
+- **未實作與剩餘風險**：不實作 M2-04-C（Ask／Ollama／引用）與病毒掃描；正式部署仍須核對 `mode="system"`、專用帳號、私網端點與實體模型目錄（[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)）。待交由 Codex 獨立驗收。
+
+
 ## 2026-12-03 M2-04-A 正式結案與 B 交接
 
 - 專案負責人正式核准 A 獨立開發驗收 **PASS**，並放行 B；產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d`，完整驗收 `cc0f3ea..2d81681`，最終修正複驗 `903be31..2d81681`。Architect、Security Reviewer、主代理均 PASS，P0／P1／P2／P3 均 0。上輪 P2 撤權競態已修正，歷史 FAIL 與後續修正紀錄保留。

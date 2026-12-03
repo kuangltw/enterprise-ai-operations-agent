@@ -48,7 +48,7 @@ pytestmark = pytest.mark.skipif(
     reason="需明確啟用 PostgreSQL 整合測試",
 )
 
-MODEL_SPEC_HASH = "416983be0c46060c5ef1831578ca758911ecc5ee262f79fc46c5326fc8d9c137"
+MODEL_SPEC_HASH = "8907de79dd1c0c60e7593f3cd6b628f43cd4318ffe535136f89a81d34096725d"
 
 
 class FakeMinio:
@@ -259,23 +259,26 @@ def _create_verified_build_fixture(
         INSERT INTO vector_index.manifests
             (tenant_id, manifest_id, job_id, grant_id, build_id, lease_id, lease_token, binding_id,
              document_id, version_id, source_generation, model_spec_hash, source_completion_hash,
-             manifest_hash, expected_point_count, parser_version, chunker_version, dimensions)
+             manifest_hash, expected_point_count, parser_version, chunker_version, dimensions,
+             profile_version, vocab_size)
         VALUES (:t, :mid, :jid, :gid, :bid, :lid, :tok, :bind, :d, :v, :g, :mh, :ch, :mfh, 1,
-                'pdf-v1', 'chunk-v1', 1024)
+                'pdf-v1', 'chunk-v1', 1024, 'hybrid_v1', 250002)
     """), {
         "t": str(tenant_id), "mid": str(manifest_id), "jid": str(job_id), "gid": str(grant_id),
         "bid": str(build_id), "lid": str(lease_id), "tok": str(lease_token), "bind": str(binding_id),
         "d": str(doc_id), "v": str(ver_id), "g": str(gen), "mh": MODEL_SPEC_HASH,
         "ch": completion_hash, "mfh": manifest_hash,
     })
+    import struct as _struct
     admin_conn.execute(text("""
         INSERT INTO vector_index.manifest_chunks
             (tenant_id, manifest_id, build_id, chunk_index,
-             page_start, page_end, content_hash, point_id, vector_f32)
-        VALUES (:t, :mid, :bid, 0, 1, 1, :chash, :pid, :vec)
+             page_start, page_end, content_hash, point_id, vector_f32, sparse_indices, sparse_values_f32)
+        VALUES (:t, :mid, :bid, 0, 1, 1, :chash, :pid, :vec, :sidx, :sval)
     """), {
         "t": str(tenant_id), "mid": str(manifest_id), "bid": str(build_id),
         "chash": content_hash, "pid": str(point_id), "vec": b"\x00" * 4096,
+        "sidx": [10], "sval": _struct.pack("<f", 0.5),
     })
     admin_conn.execute(text("""
         UPDATE vector_index.builds SET state = 'verified', verified_at = clock_timestamp()

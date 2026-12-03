@@ -156,6 +156,8 @@ class VectorIndexWorker:
                 dimensions=int(raw["dimensions"]),
                 input_policy=raw.get("input_policy", "reject_over_limit"),
                 normalization=raw.get("normalization", "l2-float32"),
+                profile_version=raw.get("profile_version", "dense_v1"),
+                vocab_size=int(raw["vocab_size"]) if raw.get("vocab_size") is not None else None,
             )
         except Exception as exc:
             raise UnsafeWorkerConfiguration(f"unable to verify local sandbox manifest: {exc}") from exc
@@ -181,6 +183,8 @@ class VectorIndexWorker:
             or self.model_spec.dimensions != binding.dimensions
             or self.model_spec.input_policy != binding.input_policy
             or self.model_spec.normalization != binding.normalization
+            or self.model_spec.profile_version != binding.profile_version
+            or self.model_spec.vocab_size != binding.vocab_size
         ):
             raise UnsafeWorkerConfiguration("model_spec does not match DB model_registry")
 
@@ -189,6 +193,7 @@ class VectorIndexWorker:
             or self.qdrant_store.config.collection_name != binding.expected_collection_name
             or self.qdrant_store.config.model_spec_hash != binding.model_spec_hash
             or self.qdrant_store.config.dimensions != binding.dimensions
+            or self.qdrant_store.config.profile_version != binding.profile_version
         ):
             raise UnsafeWorkerConfiguration("qdrant_store config does not match DB tenant/model/collection binding")
 
@@ -355,6 +360,8 @@ class VectorIndexWorker:
                     deadline=overall_deadline,
                     permit_hook=_issue_permit,
                     release_texts_hook=_release_texts,
+                    profile_version=self.model_spec.profile_version,
+                    vocab_size=self.model_spec.vocab_size,
                 )
             except EmbeddingCleanupUnconfirmed as exc:
                 unit_name = exc.unit_name or unit_holder[0] or f"unassigned-{claimed.build_id}"
@@ -379,16 +386,30 @@ class VectorIndexWorker:
             rows = rows_holder
             total_chunks = permit.total_chunk_count
 
+            is_hybrid = self.model_spec.profile_version == "hybrid_v1"
             for row, vec in zip(rows, vectors, strict=True):
-                manifest_chunks.append(
-                    Chunk(
-                        index=row.chunk_index,
-                        page_start=row.page_start,
-                        page_end=row.page_end,
-                        content_hash=row.content_hash,
-                        vector=vec,
+                if is_hybrid:
+                    manifest_chunks.append(
+                        Chunk(
+                            index=row.chunk_index,
+                            page_start=row.page_start,
+                            page_end=row.page_end,
+                            content_hash=row.content_hash,
+                            vector=vec.dense,
+                            sparse_indices=vec.sparse.indices,
+                            sparse_values=vec.sparse.values,
+                        )
                     )
-                )
+                else:
+                    manifest_chunks.append(
+                        Chunk(
+                            index=row.chunk_index,
+                            page_start=row.page_start,
+                            page_end=row.page_end,
+                            content_hash=row.content_hash,
+                            vector=vec,
+                        )
+                    )
             next_idx = permit.batch_end + 1
 
         assert total_chunks is not None
@@ -397,12 +418,26 @@ class VectorIndexWorker:
     def _persist_full_manifest(self, claimed: Any, manifest: Manifest) -> None:
         """於單一交易內將完整 Manifest 與所有 float32 區塊持久化至 DB（不含明文）。"""
         _assert_safe_engine(self.db_engine)
+        is_hybrid = manifest.profile_version == "hybrid_v1"
+        sparse_counts: list[int] | None = None
+        sparse_indices_flat: list[int] | None = None
+        sparse_values_f32: list[bytes] | None = None
+        if is_hybrid:
+            sparse_counts = []
+            sparse_indices_flat = []
+            sparse_values_f32 = []
+            for chunk in manifest.chunks:
+                if chunk.sparse_indices is None or chunk.sparse_values_bytes is None:
+                    raise ValueError("hybrid_v1 manifest chunk missing sparse data")
+                sparse_counts.append(len(chunk.sparse_indices))
+                sparse_indices_flat.extend(chunk.sparse_indices)
+                sparse_values_f32.append(chunk.sparse_values_bytes)
         with self.db_engine.begin() as db:
             db.execute(
                 text(
                     "SELECT * FROM vector_index.record_manifest_with_chunks("
                     ":j, :tok, :bld, :gen, :mh, :cnt, :pv, :cv, "
-                    ":idxs, :ps, :pe, :chs, :pids, :vecs)"
+                    ":idxs, :ps, :pe, :chs, :pids, :vecs, :scnts, :sidxs, :svals)"
                 ),
                 {
                     "j": claimed.job_id,
@@ -419,6 +454,9 @@ class VectorIndexWorker:
                     "chs": [c.content_hash for c in manifest.chunks],
                     "pids": [c.point_id for c in manifest.chunks],
                     "vecs": [c.vector_bytes for c in manifest.chunks],
+                    "scnts": sparse_counts,
+                    "sidxs": sparse_indices_flat,
+                    "svals": sparse_values_f32,
                 },
             ).one()
 
@@ -929,6 +967,8 @@ class VectorIndexWorker:
                     content_hash=r.content_hash,
                     point_id=r.point_id,
                     vector_bytes=bytes(r.vector_f32),
+                    sparse_indices=tuple(r.sparse_indices) if r.sparse_indices is not None else None,
+                    sparse_values_bytes=bytes(r.sparse_values_f32) if r.sparse_values_f32 is not None else None,
                 )
                 for r in rows
             ],

@@ -1,6 +1,50 @@
 # 驗收證據索引
 
 
+## 2026-12-03 M2-04-B 實作與整合實測證據
+
+開發分支：`dev/m2-04`（承接 M2-04-A 產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d` 與結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`）。所有測試皆於最終程式碼狀態實測通過，測試後已清除一次性 Docker 容器（`eaia-pg-b`、`eaia-pg-old`、`eaia-qdrant-b`）。
+
+### 1. AGY 唯讀 `pro` 雙角色審查紀錄
+
+| 階段 | 角色 | 模型／權限 | AGY 對話 ID | 判定 |
+|---|---|---|---|---|
+| 前置審查 | Architect | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `10b5a52d-8341-4292-8ad1-16480375c2fd` | CONDITIONAL PASS |
+| 前置審查 | Security Reviewer | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `2712055d-5594-4b60-bc03-fed279b783f6` | CONDITIONAL PASS |
+| 差異覆核（初輪） | Security Reviewer | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `6e08da0c-7436-402d-b329-80d096376ead` | CONDITIONAL PASS（無 P0/P1） |
+| 差異覆核（初輪） | Architect | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `af94fab6-f18b-41af-be06-642a07c39c0a` | FAIL（3 P1 + 3 P2 + P3，已全數修復） |
+| 最終複驗 | Architect | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `af94fab6-f18b-41af-be06-642a07c39c0a` | CONDITIONAL PASS（P0/P1/P2 = 0；已補跑 B1 並同步文件／掃描） |
+| 最終複驗 | Security Reviewer | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `6e08da0c-7436-402d-b329-80d096376ead` | CONDITIONAL PASS（P0/P1/P2 = 0；已補跑 B1 並同步文件／掃描） |
+
+### 2. B1 BGE-M3 ONNX 雙向量能力與官方 `FlagEmbedding` 數值對照（真實模型）
+
+- 資產處理方式：`/tmp/eaia-models/bge-m3-5617a9f6`（`BAAI/bge-m3`, `revision=5617a9f61b028005a4858fdac845db406aefb181`）實測單次推論同時輸出 `token_embeddings` `[batch, seq_len, 1024]` 與 `sentence_embedding` `[batch, 1024]`；自官方 PyTorch `sparse_linear.pt` 匯出 `sparse_linear.npz`（`vocab_size=250002`、SHA-256 `f063b3738963fbba2ca762f9f4d8b3180a75854942c553720a33947315aea3d1`）組裝本機測試資產目錄 `/tmp/eaia-models/bge-m3-hybrid-5617a9f6`（`hybrid_v1` `model_spec_hash=8907de79dd1c0c60e7593f3cd6b628f43cd4318ffe535136f89a81d34096725d`）。
+- 執行指令：`/tmp/eaia-flagembedding-venv/bin/python -B scripts/testing/verify_bge_m3_numerical_parity.py`（`FlagEmbedding==1.4.2`, `torch==2.6.0+cpu`, `onnxruntime==1.32.0`）。
+- 實測結果：exit 0；Dense 6/6 案例全數通過（`cosine` `0.9999999595..1.0000000359`，`l2_diff` `1.307e-06..1.790e-06`，`max_abs_diff` `1.378e-07..2.123e-07`）；Hybrid Sparse 6/6 案例全數通過（`keys_match: true`，`token_count` `3..24`，`max_abs_diff` `1.490e-07..3.576e-07`）。
+
+### 3. 單元與 OpenAPI 契約回歸（`84 passed, 17 subtests passed`）
+
+- 執行指令：`cd apps/api && PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15436/agent_ops" /tmp/eaia-b-venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_m2_04_b_unit_and_search.py tests/test_embedding_provider.py tests/test_vector_manifest.py tests/test_vector_embedding_runner.py tests/test_qdrant_vector_store.py tests/test_vector_worker_error_and_reconcile.py tests/test_document_upload_api.py tests/test_auth.py tests/test_role_policy.py`
+- 實測結果：`84 passed, 18 warnings, 17 subtests passed in 4.74s`（涵蓋 Search API `LocalOnnxQueryEmbedder`、最高分去重、`RuntimeError -> 503`、OpenAPI `responses`、`OverflowError -> point_mismatch`、Qdrant client 與現有上傳／認證／RBAC 回歸；本套件內不含真 DB／Qdrant）。
+
+### 4. 真實 PostgreSQL 16 + Qdrant v1.13.6 + BGE-M3 + `systemd --user` + 舊版 `0022 -> 0023` 整合測試（`9 passed, 0 skipped`）
+
+- 環境：一次性 `postgres:16-alpine`（`15436` 升至 `0023`、獨立 `15437` 測試舊版 `0022 -> 0023`）、一次性 `qdrant/qdrant:v1.13.6`（`JWT_RBAC=true`, `16333`）、真實 BGE-M3 ONNX 模型與 `systemd --user` 隔離執行器。
+- 執行指令：`cd apps/api && PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 RUN_M2_04_B_INTEGRATION_TESTS=1 RUN_POSTGRES_TESTS=1 QDRANT_URL=http://127.0.0.1:16333 QDRANT_JWT_SECRET=synthetic_qdrant_admin_key TEST_ADMIN_DATABASE_URL="postgresql+psycopg://agent_ops:synthetic_pg_pw@127.0.0.1:15436/agent_ops" TEST_OLD_0022_ADMIN_URL="postgresql+psycopg://agent_ops:synthetic_pg_pw@127.0.0.1:15437/agent_ops" DATABASE_URL="postgresql+psycopg://agent_ops:synthetic_pg_pw@127.0.0.1:15436/agent_ops" JWT_SIGNING_KEY=synthetic_jwt_signing_key_for_m2_04_b_test_only_123456 /tmp/eaia-b-venv/bin/python -B -m pytest -v -p no:cacheprovider tests/test_m2_04_b_postgres_qdrant.py tests/test_m2_04_a_postgres.py`
+- 實測結果：`9 passed, 4 warnings in 30.89s`（`0 failed, 0 skipped`）：
+  - `test_b1_real_bge_m3_hybrid_single_vs_batch_parity`
+  - `test_b2_real_hybrid_build_reconcile_and_a_publication_wiring`
+  - `test_b2_qdrant_partial_write_missing_sparse_mismatch_and_restart_reconcile`
+  - `test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant`
+  - `test_0022_old_revision_upgrade_to_0023_preserves_data_and_fixes_acl_race`
+  - `test_a1_a2_version_upload_concurrency_recovery_and_isolation`
+  - `test_a3_a4_a5_publication_isolation_revocation_and_db_privileges`
+  - `test_a4_a5_rebuild_barrier_revocation_and_point_id`
+  - `test_p2_acl_race_does_not_adopt_unlocked_acl_or_allow_precommit_revocation`
+- 升級與降版拒絕驗證：`0001 -> 0023`、`0022 -> 0023` 升級通過，`! alembic downgrade -1` 拒斥通過。
+- 範圍限制說明：本機測試使用 `systemd --user`（`mode="user"`）；正式部署須依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 於目標主機驗證 `mode="system"`、專用帳號、私網端點與實體模型資產。
+
+
 ## 2026-12-03 M2-04-A Codex 獨立驗收與正式結案
 
 專案負責人核准 **PASS** 並放行 B。Branch `dev/m2-04`，Base `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`，accepted product HEAD `2d8168131f4df515bb577d5632f1aaa905953a4d`；完整 `cc0f3ea..2d81681`，修正複驗 `903be31..2d81681`。Architect、Security Reviewer 與主代理均 PASS，P0／P1／P2／P3 均 0。此為開發驗收，非正式部署驗收。
