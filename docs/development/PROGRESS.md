@@ -1,5 +1,18 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-04-A P2 ACL 競態修正與真實 MinIO 驗收補測（dev/m2-04）
+
+- **風險重評**：承接 Codex 對 `903be31d2c706d82aa216c7f0ba3523720acc40c` 之獨立驗收 **FAIL**（P2 × 1 及新版文件 MinIO 驗收缺口）。變更涉及 `0022_m2_04_publication_and_versions.sql` 受控查詢授權函式（Tenant/ACL、Migration、並行快照與鎖序強制升級，維持高風險等級），需由 AGY 唯讀 `pro` `architect` 與 `security-reviewer` 覆核最終差異。
+- **P2 ACL 競態重現與最小修正**：
+  - **真實 PostgreSQL 16 重現**：於 `list_authorized_publications` / `verify_query_chunks` 持有前序鎖並阻塞於 `vector_index.builds FOR SHARE` 時，另起交易 `INSERT document_acl` 並提交，原實作於 `RETURN QUERY` 重新執行未鎖定 `EXISTS (document_acl)` 導致誤採新 ACL 並放行；且另起交易於查詢提交前 `DELETE document_acl` 並提交後，查詢仍回傳已撤權之機密條文內容（`revoked_before_t1_commit = True`）。
+  - **最小修正決策（[0022_m2_04_publication_and_versions.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)）**：於 `list_authorized_publications` 與 `verify_query_chunks` 在既有 `L6 -> L7 (document_acl FOR SHARE) -> L8 (document_user_acl FOR SHARE)` 步驟中，直接將實際取得 `FOR SHARE` 鎖定之 `document_id` 集合彙整固定至 `allowed_doc_ids` 陣列，並將 `RETURN QUERY` 過濾條件替換為 `d.id = ANY(allowed_doc_ids)`；同時於 `verify_query_chunks` 以單一 `RETURN QUERY` 搭配 `GET DIAGNOSTICS valid_count = ROW_COUNT` 取代雙陳述 `strict_all` 檢查，消除雙陳述間的 READ COMMITTED 快照漂移。不引入全域鎖、不改動外部 API/I/O 契約、不放寬權限邊界。
+  - **競態回歸測試（[test_m2_04_a_postgres.py](../../apps/api/tests/test_m2_04_a_postgres.py)）**：`test_p2_acl_race_does_not_adopt_unlocked_acl_or_allow_precommit_revocation` 涵蓋 `verify_query_chunks` 與 `list_authorized_publications`：掃描後於 `L15`/`L17` 鎖阻塞期間新增之未鎖定 ACL 不被採用；查詢交易提交前嘗試 `DELETE document_acl`（獨立 `SET LOCAL lock_timeout = '100ms'` 與參數化 `DELETE`）明確命中 `SQLSTATE 55P03` 被阻擋；查詢提交釋放鎖後 `DELETE` 刪除 1 筆成功且後續查詢立即回 `KnowledgeContextChanged` / 排除該文件。
+- **真實 PostgreSQL + 真實 MinIO 新版文件驗收（[test_m2_04_a_minio_postgres.py](../../apps/api/tests/test_m2_04_a_minio_postgres.py)）**：
+  - 以一次性真實 PostgreSQL 16（`agent_runtime` LOGIN 角色）與真實 MinIO（`NoDeleteClient` 全程攔截並禁止 HTTP `DELETE`，MinIO IAM Policy 僅授 `ListBucket`/`GetBucketLocation`/`GetObject`/`PutObject`）實測 4 項情境：(1) 既有已發布 `v1` 下透過 `POST /documents/{id}/versions` 上傳 >6 MiB `v2`、真實單一 `PUT` 與 SHA-256 讀回驗證；(2) `PUT` 回覆遺失後同冪等鍵重試改走 `verify` 校驗且零新 `PUT`；(3) 換鍵完成 `v2` 後延遲 `PUT` 寫入退役舊鍵與重送 `finish_upload` 遭 `IdempotencyConflict` 拒絕；(4) 交易提交結果不明之同冪等鍵 HTTP 重送冪等重播 `202` 且不新建 `v3` 或重發 `PUT`。四項皆驗證既有 `v1` 發布關聯（`current_publications`、`documents.current_version`）與 MinIO 物件不受影響，且全程零 `DELETE`。
+- **實測與獨立複驗**：
+  - 真實 PG 16 + 真實 MinIO 整合測試：**13 passed, 0 skipped**；修復 `55P03` 與 `list_authorized_publications` 測試後 PG 16 回歸：**9 passed, 0 skipped**；單元／OpenAPI 契約回歸：**32 passed**；`0022` `! alembic downgrade -1` 拒斥驗證通過。
+  - **雙角色覆核與環境限制揭露**：AGY 唯讀 `architect`（`55710aae-f9dd-43c8-8c68-0195d1bd95ff`，`Model: "pro"`、`EnableWriteTools: false`、`EnableSubagentTools: false`）判定 **PASS**；`security-reviewer`（`1f29fc59-136a-46c4-8608-5764b0255bba`，`Model: "pro"`、`EnableWriteTools: false`、`EnableSubagentTools: false`）初輪抓出 `SET LOCAL` 與 `DELETE` 合併執行導致 `42601` 假陽性判定 **FAIL**，修正為獨立 `execute()` 與 `55P03` 斷言並補齊 `list_authorized_publications` 測試重跑通過後，複核判定 **PASS**。註：AGY `invoke_subagent` 僅暴露 `Model: "pro"`（無獨立推理深度參數），且兩位子代理皆為唯讀未直接執行測試命令，實跑結果由主代理於一次性本地 PG 16 / MinIO 容器驗證。
+
 ## 2026-12-03 M2-04-A 實作、安全強化與雙角色獨立覆核（dev/m2-04）
 
 - **風險初評與重評**：命中全部強制升級條件（Tenant／RBAC／ACL、PostgreSQL／MinIO 跨系統交易與 Migration、並行冪等與恢復）及加分項（修改 Migration `+2`、影響 ≥3 模組與 API Contract `+2`，合計 `4`）。先由 AGY 唯讀 `pro` `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）完成前置設計審查（均 `CONDITIONAL PASS`）再動工。

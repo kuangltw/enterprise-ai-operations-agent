@@ -1036,6 +1036,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   m_role text;
   doc_ids uuid[];
+  role_acl_doc_ids uuid[] := ARRAY[]::uuid[];
+  user_acl_doc_ids uuid[] := ARRAY[]::uuid[];
+  allowed_doc_ids uuid[] := ARRAY[]::uuid[];
 BEGIN
   SET LOCAL lock_timeout = '2000ms';
   SET LOCAL statement_timeout = '5000ms';
@@ -1063,10 +1066,21 @@ BEGIN
 
   IF cardinality(doc_ids) > 0 THEN
     PERFORM 1 FROM public.documents d WHERE d.tenant_id = t AND d.id = ANY(doc_ids) ORDER BY d.id FOR SHARE;
-    PERFORM 1 FROM public.document_acl da WHERE da.tenant_id = t AND da.document_id = ANY(doc_ids)
-      AND da.role = m_role ORDER BY da.document_id, da.role FOR SHARE;
-    PERFORM 1 FROM public.document_user_acl dua WHERE dua.tenant_id = t AND dua.document_id = ANY(doc_ids)
-      AND dua.user_id = u ORDER BY dua.document_id, dua.user_id FOR SHARE;
+    SELECT COALESCE(array_agg(da.document_id ORDER BY da.document_id), ARRAY[]::uuid[])
+      INTO role_acl_doc_ids
+      FROM (
+        SELECT da.document_id FROM public.document_acl da
+        WHERE da.tenant_id = t AND da.document_id = ANY(doc_ids) AND da.role = m_role
+        ORDER BY da.document_id, da.role FOR SHARE
+      ) AS da;
+    SELECT COALESCE(array_agg(dua.document_id ORDER BY dua.document_id), ARRAY[]::uuid[])
+      INTO user_acl_doc_ids
+      FROM (
+        SELECT dua.document_id FROM public.document_user_acl dua
+        WHERE dua.tenant_id = t AND dua.document_id = ANY(doc_ids) AND dua.user_id = u
+        ORDER BY dua.document_id, dua.user_id FOR SHARE
+      ) AS dua;
+    allowed_doc_ids := ARRAY(SELECT DISTINCT x FROM unnest(role_acl_doc_ids || user_acl_doc_ids) AS x ORDER BY x);
     PERFORM 1 FROM document_publication.current_publications cp WHERE cp.tenant_id = t
       AND cp.document_id = ANY(doc_ids) ORDER BY cp.document_id FOR SHARE;
   END IF;
@@ -1095,14 +1109,11 @@ BEGIN
       ON (ua.id, ua.tenant_id, ua.document_id, ua.version_id, ua.generation, ua.state)
        = (ag.attempt_id, t, cp.document_id, cp.version_id, dv.storage_generation, 'stored')
     WHERE cp.tenant_id = t AND d.status = 'active' AND d.current_version = cp.version
+      AND d.id = ANY(allowed_doc_ids)
       AND dv.recovery_managed AND dv.storage_status = 'stored' AND dv.indexing_status = 'ready'
       AND NOT EXISTS (SELECT 1 FROM vector_index.execution_blocks eb
                       WHERE eb.tenant_id = t AND eb.state = 'blocked'
                         AND (eb.job_id = hbe.job_id OR eb.build_id = hbe.build_id))
-      AND (EXISTS (SELECT 1 FROM public.document_acl da
-                   WHERE (da.tenant_id, da.document_id, da.role) = (t, d.id, m_role))
-        OR EXISTS (SELECT 1 FROM public.document_user_acl dua
-                   WHERE (dua.tenant_id, dua.document_id, dua.user_id) = (t, d.id, u)))
     ORDER BY cp.document_id;
 END $$;
 
@@ -1136,6 +1147,9 @@ DECLARE
   n_items integer;
   sorted_doc_ids uuid[];
   sorted_ver_ids uuid[];
+  role_acl_doc_ids uuid[] := ARRAY[]::uuid[];
+  user_acl_doc_ids uuid[] := ARRAY[]::uuid[];
+  allowed_doc_ids uuid[] := ARRAY[]::uuid[];
   valid_count integer;
   distinct_pair_count integer;
 BEGIN
@@ -1200,13 +1214,24 @@ BEGIN
     FROM public.document_versions dv
     WHERE dv.tenant_id = t AND dv.id = ANY(candidate_version_ids);
 
-  -- 分步依 PK 升序加鎖 L6 -> L7 -> L8 -> L10 -> L11 -> L12 -> L13 -> L15 -> L17，杜絕 Deadlock
+  -- 分步依 PK 升序加鎖 L6 -> L7 -> L8 -> L10 -> L11 -> L12 -> L13 -> L15 -> L17，並固定已鎖定之 ACL 清單
   IF cardinality(sorted_doc_ids) > 0 THEN
     PERFORM 1 FROM public.documents d WHERE d.tenant_id = t AND d.id = ANY(sorted_doc_ids) ORDER BY d.id FOR SHARE;
-    PERFORM 1 FROM public.document_acl da WHERE da.tenant_id = t AND da.document_id = ANY(sorted_doc_ids)
-      AND da.role = m_role ORDER BY da.document_id, da.role FOR SHARE;
-    PERFORM 1 FROM public.document_user_acl dua WHERE dua.tenant_id = t AND dua.document_id = ANY(sorted_doc_ids)
-      AND dua.user_id = u ORDER BY dua.document_id, dua.user_id FOR SHARE;
+    SELECT COALESCE(array_agg(da.document_id ORDER BY da.document_id), ARRAY[]::uuid[])
+      INTO role_acl_doc_ids
+      FROM (
+        SELECT da.document_id FROM public.document_acl da
+        WHERE da.tenant_id = t AND da.document_id = ANY(sorted_doc_ids) AND da.role = m_role
+        ORDER BY da.document_id, da.role FOR SHARE
+      ) AS da;
+    SELECT COALESCE(array_agg(dua.document_id ORDER BY dua.document_id), ARRAY[]::uuid[])
+      INTO user_acl_doc_ids
+      FROM (
+        SELECT dua.document_id FROM public.document_user_acl dua
+        WHERE dua.tenant_id = t AND dua.document_id = ANY(sorted_doc_ids) AND dua.user_id = u
+        ORDER BY dua.document_id, dua.user_id FOR SHARE
+      ) AS dua;
+    allowed_doc_ids := ARRAY(SELECT DISTINCT x FROM unnest(role_acl_doc_ids || user_acl_doc_ids) AS x ORDER BY x);
   END IF;
   IF cardinality(sorted_ver_ids) > 0 THEN
     PERFORM 1 FROM public.document_versions dv WHERE dv.tenant_id = t AND dv.id = ANY(sorted_ver_ids) ORDER BY dv.id FOR SHARE;
@@ -1226,64 +1251,6 @@ BEGIN
   IF NOT EXISTS (SELECT FROM public.sessions WHERE id = s AND user_id = u
                  AND revoked_at IS NULL AND expires_at > clock_timestamp()) THEN
     RAISE SQLSTATE 'P1206';
-  END IF;
-
-  IF strict_all THEN
-    WITH req AS (
-      SELECT r.req_ver, r.req_idx, r.req_bld, r.req_rev, r.req_pid
-      FROM unnest(
-        candidate_version_ids, candidate_chunk_indices, expected_build_ids, expected_revisions,
-        COALESCE(expected_point_ids, array_fill(NULL::uuid, ARRAY[n_items]))
-      ) AS r(req_ver, req_idx, req_bld, req_rev, req_pid)
-    ),
-    matched AS (
-      SELECT r.req_ver, r.req_idx
-      FROM req r
-      JOIN document_publication.current_publications cp
-        ON (cp.tenant_id, cp.version_id, cp.build_id, cp.revision) = (t, r.req_ver, r.req_bld, r.req_rev)
-      JOIN public.documents d ON (d.tenant_id, d.id) = (t, cp.document_id)
-      JOIN public.document_versions dv ON (dv.tenant_id, dv.document_id, dv.id, dv.version)
-        = (t, cp.document_id, cp.version_id, cp.version)
-      JOIN public.document_storage_keys dsk
-        ON (dsk.namespace, dsk.tenant_id, dsk.document_id, dsk.document_version_id, dsk.generation, dsk.state)
-         = ('documents', t, cp.document_id, cp.version_id, dv.storage_generation, 'live')
-      JOIN public.document_index_jobs dij
-        ON (dij.tenant_id, dij.document_version_id, dij.status) = (t, cp.version_id, 'completed')
-      JOIN vector_index.builds vb ON (vb.tenant_id, vb.id, vb.state) = (t, cp.build_id, 'verified')
-      JOIN document_publication.hybrid_build_evidence hbe
-        ON (hbe.tenant_id, hbe.build_id, hbe.document_id, hbe.version_id, hbe.source_generation, hbe.source_completion_hash)
-         = (t, cp.build_id, cp.document_id, cp.version_id, dv.storage_generation, dij.completion_hash)
-      JOIN vector_index.jobs vj ON (vj.tenant_id, vj.id, vj.status) = (t, hbe.job_id, 'completed')
-      JOIN vector_index.admission va ON (va.tenant_id, va.grant_id, va.job_id) = (t, hbe.grant_id, hbe.job_id)
-      JOIN vector_index.model_registry mr ON mr.model_spec_hash = hbe.model_spec_hash AND mr.state = 'active'
-      JOIN vector_index.grants vg ON (vg.tenant_id, vg.id) = (t, hbe.grant_id)
-      JOIN index_auth_grant.accepted ag ON ag.job_id = vg.source_parse_job_id
-      JOIN upload_recovery.attempts ua
-        ON (ua.id, ua.tenant_id, ua.document_id, ua.version_id, ua.generation, ua.state)
-         = (ag.attempt_id, t, cp.document_id, cp.version_id, dv.storage_generation, 'stored')
-      JOIN vector_index.manifest_chunks mc
-        ON (mc.tenant_id, mc.build_id, mc.chunk_index) = (t, cp.build_id, r.req_idx)
-      JOIN public.document_chunks dc
-        ON (dc.tenant_id, dc.document_version_id, dc.chunk_index) = (t, cp.version_id, r.req_idx)
-      WHERE d.status = 'active' AND d.current_version = cp.version
-        AND dv.recovery_managed AND dv.storage_status = 'stored' AND dv.indexing_status = 'ready'
-        AND dc.generation = dv.storage_generation
-        AND dc.content_hash = mc.content_hash
-        AND dc.page_start = mc.page_start
-        AND dc.page_end = mc.page_end
-        AND (r.req_pid IS NULL OR mc.point_id = r.req_pid)
-        AND NOT EXISTS (SELECT 1 FROM vector_index.execution_blocks eb
-                        WHERE eb.tenant_id = t AND eb.state = 'blocked'
-                          AND (eb.job_id = hbe.job_id OR eb.build_id = hbe.build_id))
-        AND (EXISTS (SELECT 1 FROM public.document_acl da
-                     WHERE (da.tenant_id, da.document_id, da.role) = (t, d.id, m_role))
-          OR EXISTS (SELECT 1 FROM public.document_user_acl dua
-                     WHERE (dua.tenant_id, dua.document_id, dua.user_id) = (t, d.id, u)))
-    )
-    SELECT count(*)::integer INTO valid_count FROM matched;
-    IF valid_count <> n_items THEN
-      RAISE SQLSTATE 'P1207';
-    END IF;
   END IF;
 
   RETURN QUERY
@@ -1324,6 +1291,7 @@ BEGIN
     JOIN public.document_chunks dc
       ON (dc.tenant_id, dc.document_version_id, dc.chunk_index) = (t, cp.version_id, r.req_idx)
     WHERE d.status = 'active' AND d.current_version = cp.version
+      AND d.id = ANY(allowed_doc_ids)
       AND dv.recovery_managed AND dv.storage_status = 'stored' AND dv.indexing_status = 'ready'
       AND dc.generation = dv.storage_generation
       AND dc.content_hash = mc.content_hash
@@ -1333,11 +1301,14 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM vector_index.execution_blocks eb
                       WHERE eb.tenant_id = t AND eb.state = 'blocked'
                         AND (eb.job_id = hbe.job_id OR eb.build_id = hbe.build_id))
-      AND (EXISTS (SELECT 1 FROM public.document_acl da
-                   WHERE (da.tenant_id, da.document_id, da.role) = (t, d.id, m_role))
-        OR EXISTS (SELECT 1 FROM public.document_user_acl dua
-                   WHERE (dua.tenant_id, dua.document_id, dua.user_id) = (t, d.id, u)))
     ORDER BY r.ord;
+
+  IF strict_all THEN
+    GET DIAGNOSTICS valid_count = ROW_COUNT;
+    IF valid_count <> n_items THEN
+      RAISE SQLSTATE 'P1207';
+    END IF;
+  END IF;
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA document_publication FROM PUBLIC, agent_runtime;

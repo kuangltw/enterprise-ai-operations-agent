@@ -13,6 +13,8 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+import threading
+import time
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -942,3 +944,172 @@ def test_a4_a5_rebuild_barrier_revocation_and_point_id(m2_04_env):
     with Session(env["runtime_engine"]) as db:
         pub_ids = {p.document_id for p in list_authorized_publications(db, tenant_a, mgr_id, mgr_sess)}
         assert hist_doc not in pub_ids
+
+
+def test_p2_acl_race_does_not_adopt_unlocked_acl_or_allow_precommit_revocation(m2_04_env):
+    """重現並驗證 P2 ACL 競態修正：查詢不得採用掃描後才新增之未鎖定 ACL，亦不允許提交前撤權。"""
+    env = m2_04_env
+    client = env["client"]
+    admin = env["admin"]
+    tenant_a = env["tenant_a"]
+    owner_id, owner_h, _ = env["owner"]
+    mgr_id, _, mgr_sess = env["manager"]
+
+    r1 = client.post(
+        "/api/v1/documents",
+        headers={**owner_h, "Idempotency-Key": str(uuid4())},
+        data={"title": "P2 ACL 競態測試"},
+        files={"file": ("v1.pdf", b"%PDF-1.4\np2-race", "application/pdf")},
+    )
+    assert r1.status_code == 202
+    doc_id = UUID(r1.json()["document_id"])
+    ver1_id = UUID(r1.json()["version_id"])
+
+    b1 = _create_verified_build_fixture(
+        admin, tenant_id=tenant_a, doc_id=doc_id, ver_id=ver1_id, actor_id=owner_id,
+        chunk_text="機密條文內容", hybrid=True,
+    )
+    assert client.post(
+        f"/api/v1/documents/{doc_id}/versions/{ver1_id}/publish",
+        headers=owner_h,
+        json={"build_id": str(b1), "expected_publication_revision": 0},
+    ).status_code == 200
+
+    # 情境一：T1 完成 document_acl 掃描（0 筆）後阻塞於 builds FOR SHARE；T2 插入新 ACL 並提交；
+    # 修正後 T1 只認 L7/L8 實際鎖定之 allowed_doc_ids，絕不採用未鎖定之新 ACL，strict_all=False 回空、strict_all=True 拒斥。
+    t2_conn = engine.connect()
+    t2_tx = t2_conn.begin()
+    t2_conn.execute(text("SELECT 1 FROM vector_index.builds WHERE tenant_id = :t AND id = :b FOR UPDATE"),
+                    {"t": str(tenant_a), "b": str(b1)})
+
+    t1_rows = {}
+
+    def run_t1_after_insert():
+        with Session(env["runtime_engine"]) as db:
+            t1_rows["chunks"] = verify_query_chunks(
+                db, tenant_a, mgr_id, mgr_sess,
+                [ChunkAuthorizationRef(ver1_id, 0, b1, 1)], strict_all=False,
+            )
+
+    th = threading.Thread(target=run_t1_after_insert)
+    th.start()
+    blocked = 0
+    for _ in range(50):
+        blocked = t2_conn.execute(text("""
+            SELECT count(*) FROM pg_stat_activity
+            WHERE state = 'active' AND wait_event_type = 'Lock' AND query LIKE '%verify_query_chunks%'
+        """)).scalar()
+        if blocked:
+            break
+        time.sleep(0.05)
+    assert blocked == 1
+    t2_conn.execute(text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'manager')"),
+                    {"t": str(tenant_a), "d": str(doc_id)})
+    t2_tx.commit()
+    t2_conn.close()
+    th.join(timeout=5)
+    assert t1_rows["chunks"] == []
+
+    # 情境二：已有 ACL 時，T1 執行 verify_query_chunks 並於 commit 前持 FOR SHARE；
+    # T3 嘗試於 T1 commit 前撤銷 ACL 必須被 T1 阻塞（NOWAIT 必失敗），確保撤權絕不會先於查詢提交而讓已撤權資料回傳。
+    with Session(env["runtime_engine"]) as db:
+        chunks = verify_query_chunks(
+            db, tenant_a, mgr_id, mgr_sess,
+            [ChunkAuthorizationRef(ver1_id, 0, b1, 1)], strict_all=True,
+        )
+        # verify_query_chunks 已於內部 commit()；另起交易直接呼叫 SQL 驗證交易提交前之鎖持有狀態
+        assert len(chunks) == 1
+
+    with Session(env["runtime_engine"]) as db_hold:
+        held = db_hold.execute(text("""
+            SELECT * FROM document_publication.verify_query_chunks(
+                :t, :u, :s, :vs, :cs, :bs, :rs, true, NULL
+            )
+        """), {
+            "t": tenant_a, "u": mgr_id, "s": mgr_sess,
+            "vs": [ver1_id], "cs": [0], "bs": [b1], "rs": [1],
+        }).mappings().all()
+        assert len(held) == 1
+        with engine.connect() as t3_conn:
+            with t3_conn.begin():
+                t3_conn.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                with pytest.raises(DBAPIError) as exc_info:
+                    t3_conn.execute(
+                        text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'manager'"),
+                        {"t": str(tenant_a), "d": str(doc_id)},
+                    )
+                assert exc_info.value.orig.sqlstate == "55P03"
+        db_hold.commit()
+
+    # T1 commit 釋放鎖後，撤權 DELETE 可順利刪除 1 筆，且後續查詢立即因缺權限失敗
+    with engine.begin() as revoke_conn:
+        deleted = revoke_conn.execute(
+            text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'manager'"),
+            {"t": str(tenant_a), "d": str(doc_id)},
+        )
+        assert deleted.rowcount == 1
+    with Session(env["runtime_engine"]) as db:
+        with pytest.raises(KnowledgeContextChanged):
+            verify_query_chunks(
+                db, tenant_a, mgr_id, mgr_sess,
+                [ChunkAuthorizationRef(ver1_id, 0, b1, 1)], strict_all=True,
+            )
+
+    # 情境三：對 list_authorized_publications 驗證相同競態邊界（掃描後新增未鎖定 ACL 不採用；commit 前撤權被 55P03 阻塞）
+    t4_conn = engine.connect()
+    t4_tx = t4_conn.begin()
+    t4_conn.execute(
+        text("SELECT 1 FROM document_publication.current_publications WHERE tenant_id = :t AND document_id = :d FOR UPDATE"),
+        {"t": str(tenant_a), "d": str(doc_id)},
+    )
+    list_rows = {}
+
+    def run_list_after_insert():
+        with Session(env["runtime_engine"]) as db:
+            list_rows["pubs"] = [p.document_id for p in list_authorized_publications(db, tenant_a, mgr_id, mgr_sess)]
+
+    th_list = threading.Thread(target=run_list_after_insert)
+    th_list.start()
+    list_blocked = 0
+    for _ in range(50):
+        list_blocked = t4_conn.execute(text("""
+            SELECT count(*) FROM pg_stat_activity
+            WHERE state = 'active' AND wait_event_type = 'Lock' AND query LIKE '%list_authorized_publications%'
+        """)).scalar()
+        if list_blocked:
+            break
+        time.sleep(0.05)
+    assert list_blocked == 1
+    t4_conn.execute(
+        text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'manager')"),
+        {"t": str(tenant_a), "d": str(doc_id)},
+    )
+    t4_tx.commit()
+    t4_conn.close()
+    th_list.join(timeout=5)
+    assert doc_id not in list_rows["pubs"]
+
+    with Session(env["runtime_engine"]) as db_list_hold:
+        listed = db_list_hold.execute(text("""
+            SELECT document_id FROM document_publication.list_authorized_publications(:t, :u, :s)
+        """), {"t": tenant_a, "u": mgr_id, "s": mgr_sess}).scalars().all()
+        assert doc_id in listed
+        with engine.connect() as t5_conn:
+            with t5_conn.begin():
+                t5_conn.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                with pytest.raises(DBAPIError) as list_exc:
+                    t5_conn.execute(
+                        text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'manager'"),
+                        {"t": str(tenant_a), "d": str(doc_id)},
+                    )
+                assert list_exc.value.orig.sqlstate == "55P03"
+        db_list_hold.commit()
+
+    with engine.begin() as revoke_conn:
+        deleted = revoke_conn.execute(
+            text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'manager'"),
+            {"t": str(tenant_a), "d": str(doc_id)},
+        )
+        assert deleted.rowcount == 1
+    with Session(env["runtime_engine"]) as db:
+        assert doc_id not in [p.document_id for p in list_authorized_publications(db, tenant_a, mgr_id, mgr_sess)]

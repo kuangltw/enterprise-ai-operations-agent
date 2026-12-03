@@ -1,5 +1,22 @@
 # 驗收證據索引
 
+## 2026-12-03 M2-04-A P2 ACL 競態修正與真實 MinIO 驗收補測
+
+修正基準：`903be31d2c706d82aa216c7f0ba3523720acc40c`（分支 `dev/m2-04`，base `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`）。由 AGY 唯讀 `pro` 角色對最終差異進行獨立覆核（`architect` 一次 **PASS**；`security-reviewer` 初輪發現測試假陽性判定 **FAIL**，修正並重跑實測後複核 **PASS**）。
+
+| 角色 | 模型／權限 | AGY 對話 ID | 判定 |
+|---|---|---|---|
+| Architect | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `55710aae-f9dd-43c8-8c68-0195d1bd95ff` | PASS |
+| Security Reviewer | Gemini `pro`（`EnableWriteTools: false`、`EnableSubagentTools: false`） | `1f29fc59-136a-46c4-8608-5764b0255bba` | PASS（初輪 FAIL → 修正重驗後 PASS） |
+
+- **P2 ACL 競態重現（真實 PostgreSQL 16）**：於 `postgres:16-alpine`（`0022_document_publication`）對 `verify_query_chunks` 執行三交易交錯實測：T1 完成 `document_acl` 掃描（0 筆）並阻塞於 `vector_index.builds FOR SHARE` 後，T2 `INSERT document_acl` 並提交；T1 解鎖後於 `RETURN QUERY` 新快照誤採該 ACL 取得 `'機密條文內容'`，且 T3 於 T1 提交前 `DELETE document_acl` 並提交（`revoked_before_t1_commit: True`）後，T1 仍回傳該內容。
+- **真實 PostgreSQL 16 + 真實 MinIO 整合測試（`13 passed, 0 skipped`）**：於一次性 `postgres:16-alpine`（`0022_document_publication`）與一次性 MinIO（映像 `14cea493d9a3`，透過 `NoDeleteClient` 攔截並阻擋所有 HTTP `DELETE`）執行：
+  `cd apps/api && PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15434/agent_ops" MINIO_ENDPOINT="127.0.0.1:19000" MINIO_ROOT_USER="synthetic_minio_root" MINIO_ROOT_PASSWORD="synthetic_minio_pw" RUN_POSTGRES_TESTS=1 RUN_M2_04_MINIO_TESTS=1 /tmp/eaia-api-venv/bin/python -B -m pytest -vv -ra -p no:cacheprovider tests/test_m2_04_a_minio_postgres.py tests/test_m2_04_a_postgres.py tests/test_document_status_postgres.py tests/test_document_api_postgres.py tests/test_document_upload_state_postgres.py tests/test_documents_postgres.py tests/test_document_list_postgres.py` → **13 passed, 0 skipped**（`10.54s`）。
+- **修復 `55P03` 假陽性與補齊 `list_authorized_publications` 競態後之 PostgreSQL 16 回歸（`9 passed, 0 skipped`）**：於新一次性 `postgres:16-alpine`（`alembic upgrade head` -> `0022_document_publication`）執行：
+  `cd apps/api && PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15434/agent_ops" RUN_POSTGRES_TESTS=1 /tmp/eaia-api-venv/bin/python -B -m pytest -vv -ra -p no:cacheprovider tests/test_m2_04_a_postgres.py tests/test_document_status_postgres.py tests/test_document_api_postgres.py tests/test_document_upload_state_postgres.py tests/test_documents_postgres.py tests/test_document_list_postgres.py` → **9 passed, 0 skipped**（`9.52s`）。
+- **單元與 OpenAPI 契約回歸（`32 passed`）**：於 `apps/api` 執行 `PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL="postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:15434/agent_ops" /tmp/eaia-api-venv/bin/python -B -m pytest -vv -ra -p no:cacheprovider tests/test_document_upload_api.py tests/test_auth.py tests/test_role_policy.py` → **32 passed**（`3.95s`）。
+- **環境與證據揭露**：AGY 子代理工具介面僅可指定 `Model: "pro"` 與 `EnableWriteTools: false`、`EnableSubagentTools: false`（無額外推理強度設定，亦未於子代理內直接執行測試命令）；PG 16 與 MinIO 整合測試皆於本機一次性 Docker 容器執行並在測試完成後移除。
+
 ## 2026-12-03 M2-04-A 實作與獨立複驗
 
 基底提交 `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`（分支 `dev/m2-04`）。由 AGY 唯讀 `pro` 角色執行前置設計與最終差異獨立複驗，兩角色均判定 **PASS**。

@@ -8,10 +8,10 @@
 
 ## M2-04 接續開發
 
-M2-04-A（新版上傳與恢復、固定發布關聯、Owner 受控發布及受控查詢授權介面）已於分支 `dev/m2-04`（起點 `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`）完成實作、AGY `pro` 唯讀 `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）最終複驗 **PASS**，待交由 Codex 獨立驗收後進入 M2-04-B（真實 Hybrid Build 與 Search）。
+M2-04-A（新版上傳與恢復、固定發布關聯、Owner 受控發布及受控查詢授權介面）已於分支 `dev/m2-04`（起點 `cc0f3ea1e36209bdeb86b3c2b023396e8fef1510`）完成初版實作，並依 Codex 獨立驗收（`903be31d2c706d82aa216c7f0ba3523720acc40c`，結論 `FAIL`：P2 ACL 競態 × 1 及新版文件真實 MinIO 驗收缺口）完成定向修正與補測；AGY 唯讀 `pro` `architect`（`55710aae-f9dd-43c8-8c68-0195d1bd95ff`）與 `security-reviewer`（`1f29fc59-136a-46c4-8608-5764b0255bba`）均已對最終差異核定 **PASS**，待交由 Codex 獨立覆驗後進入 M2-04-B（真實 Hybrid Build 與 Search）。
 
-- 新增向前 Migration [0022_m2_04_publication_and_versions.py](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.py) / [.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)（revision `0022_document_publication`），建立窄權限 `agent_publication_owner`、`document_publication` Schema、`hybrid_build_evidence`、`current_publications`、`upload_recovery.claim_version` 與 `document_publication.*` 受控函式；保留 `0006`–`0021` 歷史契約與存量相容。
-- 單元／OpenAPI 契約實測 **32 passed**，一次性 PostgreSQL 16 整合實測 **8 passed、0 skipped**，並實測非空 `0021 -> 0022` 升級與 `! alembic downgrade -1` 拒斥；真實 Hybrid Build 證據接線與完整產品 Search/Ask 待 B–D 階段完成。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-實作與獨立複驗)
+- 新增向前 Migration [0022_m2_04_publication_and_versions.py](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.py) / [.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)（revision `0022_document_publication`），建立窄權限 `agent_publication_owner`、`document_publication` Schema、`hybrid_build_evidence`、`current_publications`、`upload_recovery.claim_version` 與 `document_publication.*` 受控函式；並於 `list_authorized_publications` 與 `verify_query_chunks` 固定 `L7/L8 FOR SHARE` 鎖定之 `allowed_doc_ids` 及單一陳述 `GET DIAGNOSTICS ROW_COUNT` 嚴格檢查，消除 READ COMMITTED 快照競態；保留 `0006`–`0021` 歷史契約與存量相容。
+- 單元／OpenAPI 契約實測 **32 passed**，真實 PostgreSQL 16 + 真實 MinIO（`NoDeleteClient` 阻擋 HTTP `DELETE`）整合實測 **13 passed、0 skipped**，以及修復 `55P03` 鎖阻塞驗證與補齊 `list_authorized_publications` 競態後的 PostgreSQL 16 回歸 **9 passed、0 skipped**；真實 Hybrid Build 證據接線與完整產品 Search/Ask 待 B–D 階段完成。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-p2-acl-競態修正與真實-minio-驗收補測)
 - 公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效；內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。
 
 ## M2-02 歷史交接
