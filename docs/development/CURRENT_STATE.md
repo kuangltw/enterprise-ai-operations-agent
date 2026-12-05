@@ -9,7 +9,7 @@
 ## M2-04 接續開發
 
 - **M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
-  - 待主人確認：部署前必要驗收新增的兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
+  - 主人 2026-12-05 確認：部署前必要驗收納入兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
   - 未完成：未參與修正的 Codex 獨立驗收（本輪 Codex 額度已達停止線）；D 的品質、效能與完整全鏈尚未執行。
 
 - **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。

@@ -176,8 +176,8 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 - （M2-04-B）核對 Qdrant 主密鑰（`QDRANT_BROKER_JWT_SECRET`）的存放與注入來源僅 Broker 帳號可讀，API 帳號無法讀取該來源，亦不在 API 共用 `.env` 或 Search API 可讀設定中。
 - （M2-04-B）確認 API 帳號無法修改 Broker 載入的程式碼、虛擬環境與設定（程式完整性），socket 目錄僅 Broker 帳號可寫、API 帳號僅能連線。
 - （M2-04-B）確定並實作 Broker 的正式部署方式（目前 `docker compose` 尚無 Broker 服務），並以目標部署重跑三帳號隔離驗證；開發端 WSL2 證據不代表正式環境隔離（開發環境 `/mnt/c` DrvFS 全域可讀，`sudo -n true` 僅為單項提權探測）。
-- （M2-04-C，落實 I/O 契約 C「關閉雲端路由」，待主人確認納入）目標 Ollama 服務單元設定 `OLLAMA_NO_CLOUD=1`，並以雲端模型名稱請求 `/api/chat` 須得 `403 ollama cloud is disabled` 作為啟用證據；設定 `OLLAMA_NUM_PARALLEL`、`OLLAMA_MAX_QUEUE`，使各 API worker 的 `OLLAMA_MAX_CONCURRENCY` 總和不超過服務端並行＋佇列。
-- （M2-04-C，待主人確認納入）目標 Ollama 版本與 `OLLAMA_EXPECTED_VERSION` 一致，並在該版本重跑 `tests/test_m2_04_c_ollama_real.py`（超出 context 拒絕、斷線取消、位元組上界）；換版或換模型須重跑後才更新設定，模型更換須於維護期間進行。
+- （M2-04-C，落實 I/O 契約 C「關閉雲端路由」，主人 2026-12-05 確認納入）目標 Ollama 服務單元設定 `OLLAMA_NO_CLOUD=1`，並以雲端模型名稱請求 `/api/chat` 須得 `403 ollama cloud is disabled` 作為啟用證據；設定 `OLLAMA_NUM_PARALLEL`、`OLLAMA_MAX_QUEUE`，使各 API worker 的 `OLLAMA_MAX_CONCURRENCY` 總和不超過服務端並行＋佇列。
+- （M2-04-C，主人 2026-12-05 確認納入）目標 Ollama 版本與 `OLLAMA_EXPECTED_VERSION` 一致，並在該版本重跑 `tests/test_m2_04_c_ollama_real.py`（超出 context 拒絕、斷線取消、位元組上界）；換版或換模型須重跑後才更新設定，模型更換須於維護期間進行。
 ## 12. M2-04-B 單一 Hybrid Build 與知識檢索開發驗收
 
 **2026-12-05 開發驗收 PASS，專案負責人正式核准結案並放行 M2-04-C。** 驗收範圍 `3983717..7f8600d`（修正提交 `cb3f03b`、`7f8600d`），由未參與修正的 Codex 獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）判定 PASS；修正期間另經 hc Architect／Security Reviewer 三輪複驗（Security PASS、Architect CONDITIONAL PASS，P3 已處理）。[驗收紀錄](../development/M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。
