@@ -1217,3 +1217,38 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 ## 2026-12-05 M2-04-C 部署前驗收項目確認
 
 - 主人確認將兩條 Ollama 項目正式納入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)：`OLLAMA_NO_CLOUD=1` 與 403 啟用證據、並行／佇列上限；固定 Ollama 版本並於該版本重跑真實測試。僅文件變更，風險 0 分。
+
+## 2026-12-06 M2-04-C 真實環境完整重驗與修正（待主人決定交付）
+
+- **起因**：主人要求停止交付收尾。原因是修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，主人要求以最終程式快照實跑真實整合，不得沿用舊證據或推論。
+- **風險評分**：命中強制條件 Concurrency（解析名額、併發名額）與 Recovery（逾時回收）；加分 0。審查改派 Claude 唯讀備援，原因是 Codex 五小時額度已達門檻；結論標「同模型獨立審查（備援）」。
+- **本輪修正**：
+  - [ollama_adapter.py](../../apps/api/src/ollama_adapter.py)：
+    - 解析名額上限等於併發上限。
+    - 解析結果只接受 loopback 與私網位址，排除 link-local 與未指定位址。
+    - 期限監看與解析等待改用單調時鐘輪詢。原本用 `threading.Timer`，會被 WSL2 實際時鐘倒退拉長約 1.5 秒；這是在單元測試偶發失敗後定位到的缺陷。
+  - [knowledge_ask.py](../../apps/api/src/knowledge_ask.py)、[main.py](../../apps/api/src/main.py)：錯誤回應沿用 Ask 的 trace_id。
+  - 測試：
+    - 新增 [test_m2_04_c_postgres_real_ollama.py](../../apps/api/tests/test_m2_04_c_postgres_real_ollama.py)，以全真實 PG、Qdrant、BGE-M3、Ollama 驗證 R1／R2 撤權。
+    - 真實 Ollama 測試補上：主機名路徑、公網解析拒絕、DNS 黑洞與拒絕、端點層併發名額、逾時與 fd 回收。
+    - 新增時鐘倒退回歸測試。
+- **驗收**：第 3 輪完整重驗，程式快照 `APPS_TREE=75813e6`，WSL `~/m204c/evidence-run3/` 共 71 檔，總結束碼 0。詳見[測試證據](TEST_EVIDENCE.md)最上方一節。
+  - p0 預設套件：355 passed、377 skipped、0 failed。
+  - p0b 時鐘倒退：通過。修正前的程式會失敗，負向對照另存於 `~/m204c/evidence-negctl-27c9e22/`。
+  - p0c 單元測試：連續 10 次通過。
+  - p1 `127.0.0.1` 路徑：18 passed；p2 `ollama` 主機名路徑：17 passed。p1／p2 只允許 skip 三項專用測試。
+  - p3、p3b、p3c（公網、DNS 黑洞、DNS 拒絕）：都通過。
+  - p5 B/A 三帳號：12 passed；p6 API app PostgreSQL：10 passed；p6b Redis：1 passed。
+  - p7／p8：與 `b6edea8` 基準的失敗完全相同。
+- **審查**：同模型獨立審查（備援）共三輪。
+  - 第 1 輪：證據 3 項 P2，已關閉。
+  - 第 2 輪：文件宣稱 Compose 有 Ollama，1 項 P2，已改正。
+  - 第 3 輪：新審查員，**本輪差異 P0／P1／P2 = 0**，6 項 P3。文件類 P3 已處理。
+  - 仍待處理的 P3：監看到期與關閉競態（舊版也有）、時鐘倒退判定只計倒退。
+- **既有問題（非 C 引入，P2）**：[版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)。A 的 MinIO 新版上傳 4 項與 0012 文件狀態 1 項，沒有可通過的真實證據。依規則 P2 預設阻斷交付，**待主人決定**：修正，或以例外接受。
+- **部署待辦**：Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址；用 loopback 時，`Host: ollama` 會被回 403。repo 的 Compose 目前沒有 Ollama 服務。是否納入部署前必要驗收，待主人決定。
+- **未完成**：
+  - Codex 跨模型獨立驗收，待額度恢復後由主人決定是否補做。
+  - D（品質、效能、完整全鏈）。
+  - Python 3.12 實跑。
+- 未推送、未合併、未標記里程碑完成。

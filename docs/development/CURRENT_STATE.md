@@ -1,6 +1,6 @@
 # 當前交接摘要
 
-更新於 2026-12-05。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
+更新於 2026-12-06。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
 - Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - float32 讀回溢位的 Operation 對帳稽核缺口列為 [P3 非阻斷追蹤](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。目前仍封閉失敗。
@@ -8,7 +8,10 @@
 
 ## M2-04 接續開發
 
-- **M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
+- **M2-04-C 2026-12-06 真實環境完整重驗通過，待主人決定交付。**
+  - 第 3 輪快照 `APPS_TREE=75813e6`：預設套件 355 passed；兩條連線路徑、DNS、併發、逾時、全真實 R1／R2 的真實整合全數通過。同模型獨立審查（備援）結論為本輪差異 P0–P2 = 0。
+  - 待主人決定：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)（不是 C 引入）的處置；部署待辦「Ollama 綁非 loopback 私網位址」是否納入部署前必要驗收；是否在 Codex 額度恢復後補做跨模型驗收。[紀錄](PROGRESS.md#2026-12-06-m2-04-c-真實環境完整重驗與修正待主人決定交付)、[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-c-真實環境完整重驗第-3-輪綁定程式快照)。
+- 以下是 2026-12-05 首次開發時的紀錄，數字已被上述重驗取代：**M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
   - 主人 2026-12-05 確認：部署前必要驗收納入兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
   - 未完成：未參與修正的 Codex 獨立驗收（本輪 Codex 額度已達停止線）；D 的品質、效能與完整全鏈尚未執行。
 

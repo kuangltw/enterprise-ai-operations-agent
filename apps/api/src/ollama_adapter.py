@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import http.client
+import ipaddress
 import json
 import math
 import re
@@ -151,6 +152,46 @@ def _semaphore_for(limit: int) -> threading.BoundedSemaphore:
         return sem
 
 
+# 期限輪詢間隔。期限一律以單調時鐘判斷、以 time.sleep 分段等待：實測 WSL2（Python 3.14、glibc 2.39）
+# 的 threading 計時等待（Timer、Event.wait、Thread.join(timeout)）會被 CLOCK_REALTIME 倒退拉長
+# （約 1.5 秒），time.sleep 走 CLOCK_MONOTONIC 不受影響。正式主機的 NTP 校時也可能讓實際時鐘倒退。
+_DEADLINE_POLL_SECONDS = 0.02
+
+
+def _sleep_until(done: Callable[[], bool], end: float, clock: Callable[[], float] = time.monotonic) -> None:
+    """在 `done()` 為真或單調時鐘到達 `end` 前，以短間隔 time.sleep 等待（不受實際時鐘倒退影響）。"""
+    while not done():
+        remaining = end - clock()
+        if remaining <= 0:
+            return
+        time.sleep(min(remaining, _DEADLINE_POLL_SECONDS))
+
+
+class _DeadlineWatchdog(threading.Thread):
+    """到達整體期限時執行 `on_expire`（對 socket 執行 shutdown）；`cancel()` 後不再執行。
+
+    不用 threading.Timer：其等待會被實際時鐘倒退拉長，期限因而延後（見 `_DEADLINE_POLL_SECONDS`）。
+    """
+
+    def __init__(self, deadline: float, clock: Callable[[], float], on_expire: Callable[[], None]) -> None:
+        super().__init__(daemon=True)
+        self._deadline = deadline
+        self._clock = clock
+        self._on_expire = on_expire
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        while not self._cancelled:
+            remaining = self._deadline - self._clock()
+            if remaining <= 0:
+                self._on_expire()
+                return
+            time.sleep(min(remaining, _DEADLINE_POLL_SECONDS))
+
+
 # 本機名稱固定對應 loopback，不經 DNS；只有 Compose 服務名需要解析。
 _STATIC_ADDRESSES = {
     "localhost": (socket.AF_INET, "127.0.0.1"),
@@ -158,8 +199,24 @@ _STATIC_ADDRESSES = {
     "::1": (socket.AF_INET6, "::1"),
 }
 # 同時進行中的背景解析上限（含呼叫端已逾時、仍卡在 getaddrinfo 的執行緒）。
-MAX_INFLIGHT_RESOLUTIONS = 2
+# 不得小於模型併發上限：同一時間每個名額持有者最多一個進行中的解析，否則正常並行請求會被誤判為 503。
+MAX_INFLIGHT_RESOLUTIONS = MAX_CONCURRENCY
 _resolution_slots = threading.BoundedSemaphore(MAX_INFLIGHT_RESOLUTIONS)
+
+
+def _is_local_address(address: str) -> bool:
+    """位址為 loopback 或私網時回傳 True；無法解析的字串視為不符。
+
+    排除未指定位址與 link-local（169.254/16、fe80::/10）：後者含雲端 metadata 端點，
+    不應作為模型服務位址。
+    """
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.is_unspecified or ip.is_link_local:
+        return False
+    return ip.is_loopback or ip.is_private
 
 
 def _resolve(host: str, port: int, timeout: float) -> list[tuple]:
@@ -193,7 +250,8 @@ def _resolve(host: str, port: int, timeout: float) -> list[tuple]:
     except Exception:
         _resolution_slots.release()
         raise OllamaUnavailable("Ollama 連線失敗或逾時") from None
-    worker.join(timeout)
+    # 不用 worker.join(timeout)：其等待會被實際時鐘倒退拉長；改以單調時鐘輪詢。
+    _sleep_until(lambda: not worker.is_alive(), time.monotonic() + timeout)
     if worker.is_alive() or "addrs" not in result:
         raise OllamaUnavailable("Ollama 連線失敗或逾時")
     return result["addrs"]
@@ -240,9 +298,15 @@ class OllamaChatClient:
         return remaining
 
     def _open_socket(self, deadline: float) -> socket.socket:
-        """在整體期限內解析並逐一嘗試位址；每次嘗試前重算剩餘時間。"""
+        """在整體期限內解析並逐一嘗試位址；每次嘗試前重算剩餘時間。
+
+        解析結果只接受 loopback 或私網位址：主機名（Compose 服務名）若因 DNS search domain
+        等設定解析到公網，授權 Chunk 會以明文送出，因此跳過非私網位址，全部不符即失敗。
+        """
         addrs = self._resolver(self.config.host, self.config.port, self._remaining(deadline))
         for family, socktype, proto, _canon, sockaddr in addrs:
+            if not _is_local_address(sockaddr[0]):
+                continue
             sock: socket.socket | None = None
             try:
                 sock = socket.socket(family, socktype, proto)
@@ -263,7 +327,7 @@ class OllamaChatClient:
         """單次 HTTP 請求；期限、狀態碼、大小或 JSON 任一不符即 OllamaUnavailable。不重送。
 
         資源與期限：
-        - 解析與連線由 `_open_socket` 在期限內完成；之後啟動計時器，截止時對 socket 執行
+        - 解析與連線由 `_open_socket` 在期限內完成；之後啟動期限監看執行緒（`_DeadlineWatchdog`，單調時鐘），截止時對 socket 執行
           shutdown，使 `http.client` 內部任何多次 `recv` 立即失敗（單次 timeout 會累加）。
         - 本模組自行持有原始 socket。`Connection: close` 時 `http.client` 會把連線所有權轉給
           HTTPResponse，因此 finally 依序關閉回應、連線，再對原始 socket 執行 shutdown 與 close；
@@ -272,7 +336,7 @@ class OllamaChatClient:
         sock: socket.socket | None = None
         conn: http.client.HTTPConnection | None = None
         resp: http.client.HTTPResponse | None = None
-        watchdog: threading.Timer | None = None
+        watchdog: _DeadlineWatchdog | None = None
         try:
             # 初始化也在同一個例外與清理邊界內：任何資源取得失敗都轉成固定錯誤並完整清理。
             sock = self._open_socket(deadline)
@@ -286,8 +350,7 @@ class OllamaChatClient:
                 except OSError:
                     pass
 
-            watchdog = threading.Timer(max(deadline - self._clock(), 0.0), _expire)
-            watchdog.daemon = True
+            watchdog = _DeadlineWatchdog(deadline, self._clock, _expire)
             watchdog.start()
             sock.settimeout(self._remaining(deadline))
             payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
