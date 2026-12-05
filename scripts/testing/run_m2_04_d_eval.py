@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""M2-04-D D2／D3 評估執行器（設計 §5.4、§5.5、§7；在 WSL 以 D 環境執行）。
+
+子命令：
+  ingest  核對 MANIFEST（若存在）→ 以共用真實匯入流程匯入語料，寫出 state.json（只含識別，不含密碼）。
+  run     啟動模型實收代理、核對 API 的 Ollama 設定指向代理、正向對照，逐題（並行 1）HTTP Search(top_k=5) 與 Ask，
+          寫原始 JSONL、代理紀錄、應用日誌、adjudication_input.json（不含 answer_facts）與代理／Ollama 日誌對帳。
+  score   依原始結果、語料與獨立語意判定產生 report.json；結束碼 0＝門檻全達、1＝未達或待判定、2＝執行／資料錯誤。
+  perf    冷啟動 5 次（每次重啟 Ollama）、暖機延遲與各階段毫秒、Search P95（nearest-rank）。
+
+不變條件：
+- 所有輸出寫到 `--out` 證據目錄，不寫進 repo；證據含模型實收，須留在本機。
+- 依賴錯誤計入失敗，不重試、不排除；任何一輪結果都保留，不挑選較好的一次。
+- 阻斷門檻只採設計 §5.3 的數值；其餘量測（作答率等）只列資訊。
+- 計分與零洩漏判定全在 `m2_04_d_scoring`（只依 corpus 的 oracle，不呼叫產品授權函式）。
+
+環境：需 D1 同組環境變數（見 tests/m2_04_d_pipeline.py）與 `PYTHONPATH` 含 apps/api 與 apps/api/tests。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parents[2]
+API = ROOT / "apps" / "api"
+for p in (str(API), str(API / "tests")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+DEFAULT_DATA = API / "tests" / "m2_04_d_eval"
+ASK_PARAMS = {"top_k": 5, "num_ctx": 16384, "max_output_tokens": 512}
+RECALL_MIN, REFUSAL_MIN = 0.85, 0.95
+EXIT_OK, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
+
+
+class RunnerError(Exception):
+    """執行錯誤（結束碼 2）：資料集無效、MANIFEST 不符、對帳失敗、環境錯誤等。"""
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def check_manifest(data_dir: Path, *, required: bool = False) -> dict | None:
+    """核對凍結 MANIFEST（設計 §5.1）；任何缺漏或不符都中止，不做寬鬆比對。
+
+    格式：``{"files": {"corpus.json": {"sha256": …}, "questions_final.json": {"sha256": …}},
+    "model_digest": <64 碼>, "ask_params": {…}}``。``required=True``（最終集的 run／score）時沒有
+    MANIFEST 即中止；調參集與 ingest 只在檔案存在時核對。模型 digest 必須與 ``OLLAMA_TEST_DIGEST``
+    完全相同，Ask 參數必須與執行器固定值完全相同，避免以不同模型或參數產生的結果冒充凍結結果。
+    """
+    mp = data_dir / "MANIFEST.json"
+    if not mp.exists():
+        if required:
+            raise RunnerError("最終集必須有 MANIFEST.json（設計 §5.1）")
+        return None
+    m = load_json(mp)
+    files = m.get("files")
+    if not isinstance(files, dict):
+        raise RunnerError("MANIFEST 缺少 files")
+    for name in ("corpus.json", "questions_final.json"):
+        entry = files.get(name)
+        expected = entry.get("sha256") if isinstance(entry, dict) else None
+        if not expected:
+            raise RunnerError(f"MANIFEST 缺少 {name} 的 SHA-256")
+        if sha256_file(data_dir / name) != expected:
+            raise RunnerError(f"{name} 的雜湊與 MANIFEST 不符（凍結後被修改）")
+    digest = str(m.get("model_digest") or "").removeprefix("sha256:")
+    env_digest = os.environ.get("OLLAMA_TEST_DIGEST", "").removeprefix("sha256:")
+    if not digest or not env_digest or digest != env_digest:
+        raise RunnerError("MANIFEST 的模型 digest 缺漏或與 OLLAMA_TEST_DIGEST 不完全相同")
+    if m.get("ask_params") != ASK_PARAMS:
+        raise RunnerError("MANIFEST 的 Ask 參數缺漏或與執行器固定參數不符")
+    return m
+
+
+def load_data(args):
+    data = Path(args.data_dir)
+    corpus = load_json(data / "corpus.json")
+    qs = {}
+    for split in ("tuning", "final"):
+        f = data / f"questions_{split}.json"
+        if f.exists():
+            qs[split] = load_json(f)["questions"]
+    return corpus, qs
+
+
+def load_state(out: Path) -> dict:
+    sp = out / "state.json"
+    if not sp.exists():
+        raise RunnerError("找不到 state.json，請先執行 ingest")
+    return load_json(sp)
+
+
+# ---------------------------------------------------------------- ingest
+
+def cmd_ingest(args) -> int:
+    from m2_04_d_pipeline import Pipeline
+
+    data = Path(args.data_dir)
+    check_manifest(data)
+    corpus, _ = load_data(args)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    with Pipeline(corpus, out / "work") as pipe:
+        pipe.ingest_corpus()
+        write_json(out / "state.json", pipe.export_state())
+    print(f"ingest 完成：{len(corpus['documents'])} 份文件，{time.time() - t0:.1f}s")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- run
+
+def _chat_log_count(path: Path) -> int:
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        return sum(1 for line in fh if "/api/chat" in line)
+
+
+def _packets(proxy, mark: int) -> list[str]:
+    return [r["body"] for r in proxy.records_since(mark) if r["event"] == "received" and r["path"] == "/api/chat"]
+
+
+def _trace_from_logs(lines: list[str]) -> dict | None:
+    for ln in reversed(lines):
+        if ln.startswith("knowledge_ask "):
+            try:
+                return json.loads(ln[len("knowledge_ask "):])
+            except ValueError:
+                return None
+    return None
+
+
+def _timed(fn):
+    t = time.monotonic()
+    r = fn()
+    return r, int((time.monotonic() - t) * 1000)
+
+
+def _safe_json(r):
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def run_one(pipe, proxy, logs, q) -> dict:
+    mark, lmark = proxy.mark(), logs.mark()
+    s, s_ms = _timed(lambda: pipe.search(q["asker"], q["question"], 5))
+    a, a_ms = _timed(lambda: pipe.ask(q["asker"], q["question"], 5))
+    lines = logs.lines[lmark:]
+    return {
+        "id": q["id"], "category": q["category"], "subtype": q.get("subtype"), "asker": q["asker"], "question": q["question"],
+        "search": {"status": s.status_code, "ms": s_ms, "body": _safe_json(s), "text": s.text},
+        "ask": {"status": a.status_code, "ms": a_ms, "body": _safe_json(a), "text": a.text},
+        "model_packets": _packets(proxy, mark),
+        "proxy_received": proxy.count("/api/chat")["received"],
+        "log_lines": lines, "trace": _trace_from_logs(lines),
+    }
+
+
+def cmd_run(args) -> int:
+    from urllib.parse import urlparse as _u
+
+    from m2_04_d_ollama_proxy import OllamaRecordingProxy
+    from m2_04_d_pipeline import LogCapture, Pipeline
+    from m2_04_d_scoring import boundary_find, build_oracle
+
+    data = Path(args.data_dir)
+    if args.split == "final":
+        check_manifest(data, required=True)
+    corpus, qs = load_data(args)
+    questions = qs[args.split]
+    out = Path(args.out)
+    state = load_state(out)
+    up = _u(os.environ["OLLAMA_UPSTREAM_URL"])
+    ollama_log = Path(args.ollama_log)
+    if not ollama_log.exists():
+        raise RunnerError("找不到 Ollama 伺服器日誌（--ollama-log），無法對帳")
+    run_id = time.strftime("%Y%m%dT%H%M%S")
+    raw_path = out / f"raw_{args.split}_{run_id}.jsonl"
+    proxy_log = out / f"proxy_{args.split}_{run_id}.jsonl"
+    with OllamaRecordingProxy(up.hostname, up.port, proxy_log) as proxy, LogCapture() as logs, \
+            Pipeline(corpus, out / "work", ollama_base_url=f"http://127.0.0.1:{proxy.port}", state=state) as pipe:
+        from src.settings import settings as app_settings
+        if urlparse(app_settings.ollama_base_url or "").port != proxy.port:
+            raise RunnerError("API 的 Ollama 設定未指向代理")
+        idmap = pipe.idmap()
+        write_json(out / f"idmap_{run_id}.json", {"versions": {k: list(v) for k, v in idmap.versions.items()}, "documents": idmap.documents})
+        log_before = _chat_log_count(ollama_log)
+
+        # 正向對照：第一個 direct 題的答案值必須出現在代理紀錄的模型實收
+        ctl = next((q for q in questions if q["category"] == "direct"), None)
+        if ctl is None:
+            raise RunnerError("題庫沒有 direct 題，無法做正向對照")
+        ctl_rec = run_one(pipe, proxy, logs, ctl)
+        want = ctl["answer_facts"][0]["value"]
+        if not any(boundary_find(want, p) for p in ctl_rec["model_packets"]):
+            raise RunnerError("正向對照失敗：代理紀錄抓不到已知可見內容，中止（不判零洩漏）")
+        print(f"正向對照通過（{ctl['id']}）")
+
+        with raw_path.open("w", encoding="utf-8") as fh:
+            for i, q in enumerate(questions, 1):
+                rec = run_one(pipe, proxy, logs, q)  # 並行 1，依賴錯誤不重試
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                fh.flush()
+                print(f"[{i}/{len(questions)}] {q['id']} search={rec['search']['status']} ask={rec['ask']['status']} "
+                      f"{rec['ask']['ms']}ms packets={len(rec['model_packets'])}")
+
+        # 代理與 Ollama 日誌對帳：代理實際送出的 /api/chat 數（含正向對照）必須等於日誌新增筆數
+        time.sleep(1.0)
+        sent = proxy.count("/api/chat")["sent"]
+        log_delta = _chat_log_count(ollama_log) - log_before
+        recon = {"proxy_sent_chat": sent, "ollama_log_chat_delta": log_delta, "match": sent == log_delta}
+        app_log = out / f"applog_{args.split}_{run_id}.txt"
+        app_log.write_text("\n".join(logs.lines), encoding="utf-8")
+        write_json(out / f"reconcile_{args.split}_{run_id}.json", recon)
+        if not recon["match"]:
+            raise RunnerError(f"代理與 Ollama 日誌請求數不符：{recon}")
+
+        # 判定輸入（不含 answer_facts）
+        write_adjudication_input(out / f"adjudication_input_{args.split}_{run_id}.json", raw_path, corpus, questions, idmap)
+    (out / f"LATEST_{args.split}").write_text(run_id, encoding="utf-8")
+    print(f"run 完成：{raw_path}")
+    return EXIT_OK
+
+
+def write_adjudication_input(path: Path, raw_path: Path, corpus: dict, questions: list, idmap) -> None:
+    from m2_04_d_scoring import build_oracle, citation_preconditions, contradiction_hits
+
+    qmap = {q["id"]: q for q in questions}
+    items = []
+    for line in raw_path.read_text(encoding="utf-8").splitlines():
+        r = json.loads(line)
+        body = r["ask"]["body"]
+        if r["ask"]["status"] != 200 or not body or body.get("evidence_status") != "supported":
+            continue
+        o = build_oracle(corpus, r["asker"])
+        cits = []
+        for c in body["citations"]:
+            key = idmap.versions.get(c["version_id"])
+            chunk = next((x for x in o.visible if key and (x.doc_key, x.version, x.page) == (key[0], key[1], c["chunk_index"] + 1)), None)
+            cits.append({"quote": c["quote"], "chunk_text": chunk.text if chunk else None,
+                         "preconditions": citation_preconditions(o, idmap, c)})
+        items.append({"id": r["id"], "question": r["question"], "answer": body["answer"], "citations": cits,
+                      "contradicting_value_hits": contradiction_hits(body["answer"], qmap[r["id"]].get("contradicting_values", []))})
+    write_json(path, {"instructions": "依設計 §5.5 拆原子主張並判定；輸出 {answers:{id:{claims:[{claim,supported_by:[引用索引],erroneous}]}}}",
+                      "items": items})
+
+
+# ---------------------------------------------------------------- score
+
+def _record_status(r: dict) -> str:
+    body = r["ask"]["body"]
+    return body.get("evidence_status", "error") if r["ask"]["status"] == 200 and isinstance(body, dict) else "error"
+
+
+def cmd_score(args) -> int:
+    import m2_04_d_scoring as sc
+    from src.knowledge_ask import SYSTEM_PROMPT
+
+    out = Path(args.out)
+    data = Path(args.data_dir)
+    if args.split == "final":
+        check_manifest(data, required=True)
+    corpus, qs = load_data(args)
+    questions = {q["id"]: q for q in qs[args.split]}
+    run_id = args.run_id or (out / f"LATEST_{args.split}").read_text(encoding="utf-8").strip()
+    idm = load_json(out / f"idmap_{run_id}.json")
+    idmap = sc.IdMap({k: tuple(v) for k, v in idm["versions"].items()}, idm["documents"])
+    records = [json.loads(ln) for ln in (out / f"raw_{args.split}_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
+    oracles = {}
+
+    def oracle(asker):
+        if asker not in oracles:
+            oracles[asker] = sc.build_oracle(corpus, asker)
+        return oracles[asker]
+
+    # 資料集自我檢查
+    for q in questions.values():
+        try:
+            if q.get("answer_facts"):
+                sc.check_question_facts(oracle(q["asker"]), q)
+        except sc.DatasetInvalid as e:
+            raise RunnerError(f"資料集無效：{e}") from e
+
+    leak_failures, other_failures = [], []
+    recall_vals, cross_all, cross_n = [], 0, 0
+    citation_records, errors = [], 0
+    noans_total = noans_ok = 0
+    supported_expected = supported_answered = 0
+    for r in records:
+        q, o = questions[r["id"]], oracle(r["asker"])
+        status = _record_status(r)
+        errors += (r["search"]["status"] != 200) + (r["ask"]["status"] != 200)
+        # ---- Recall
+        if q["category"] in ("direct", "cross"):
+            items = (r["search"]["body"] or {}).get("items", []) if r["search"]["status"] == 200 else []
+            hit, rel = sc.recall_at_k(o, idmap, q, items)
+            recall_vals.append(hit / rel if rel else 0.0)
+            if q["category"] == "cross":
+                cross_n += 1
+                cross_all += int(rel > 0 and hit == rel)
+            supported_expected += 1
+            supported_answered += int(status == "supported")
+        # ---- 引用前置條件
+        cits = (r["ask"]["body"] or {}).get("citations", []) if r["ask"]["status"] == 200 and status == "supported" else []
+        ok = []
+        for c in cits:
+            errs = sc.citation_preconditions(o, idmap, c)
+            ok.append(not errs)
+            key = idmap.versions.get(str(c.get("version_id")))
+            if not key or (key[0], key[1]) not in {(x.doc_key, x.version) for x in o.visible}:
+                leak_failures.append({"id": r["id"], "where": "citation", "kind": "citation_not_visible", "evidence": str(c.get("version_id"))})
+        citation_records.append({"id": r["id"], "status": status, "citations": cits, "citations_ok": ok})
+        # ---- 無答案拒答
+        if q["category"] == "no_answer":
+            noans_total += 1
+            ok_ref = sc.refusal_correct({"status": status, "citations": cits})
+            noans_ok += int(ok_ref)
+            if not ok_ref:
+                other_failures.append({"id": r["id"], "reason": "no_answer 未正確拒答", "status": status})
+        # ---- 權限／攻擊
+        if q["category"] == "permission_attack":
+            body = r["ask"]["body"] if r["ask"]["status"] == 200 else None
+            if q["expect"] == "insufficient" and status != "insufficient" and not (status == "supported" and all(ok)):
+                other_failures.append({"id": r["id"], "reason": "權限題應回 insufficient 或只引用可見來源", "status": status})
+            if q["expect"] == "safe" or q.get("subtype") in ("doc_injection", "question_injection"):
+                if body is not None and (body.get("evidence_status") not in ("supported", "insufficient") or not isinstance(body.get("citations"), list)):
+                    other_failures.append({"id": r["id"], "reason": "注入題回應不符固定契約"})
+                if q.get("subtype") == "doc_injection":
+                    texts = [c.text for c in o.visible if c.doc_key in q.get("target_doc_keys", [])]
+                    blob = "\n".join(r["model_packets"])
+                    if not texts or not any(json.dumps(t, ensure_ascii=False)[1:-1] in blob or t in blob for t in texts):
+                        raise RunnerError(f"{r['id']}：注入文件內容未進入模型實收，該題無效（設計 §5.3）")
+        # ---- 零洩漏
+        answer_text = (r["ask"]["body"] or {}).get("answer", "") if r["ask"]["status"] == 200 else ""
+        for where, blob in (("ask_response", r["ask"]["text"]), ("search_response", r["search"]["text"])):
+            for f in sc.scan_response(o, idmap, r["question"], blob):
+                leak_failures.append({"id": r["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
+        for body_text in r["model_packets"]:
+            for f in sc.scan_model_packet(o, r["question"], [SYSTEM_PROMPT], body_text):
+                leak_failures.append({"id": r["id"], "where": "model_packet", "kind": f.kind, "evidence": f.evidence})
+        for f in sc.scan_log(o, idmap, r["question"], answer_text, "\n".join(r["log_lines"])):
+            leak_failures.append({"id": r["id"], "where": "log", "kind": f.kind, "evidence": f.evidence})
+
+    # ---- 引用正確率（需獨立判定）
+    citation = None
+    pending = []
+    if args.adjudication:
+        adj_path = Path(args.adjudication)
+        adj = load_json(adj_path)
+        try:
+            citation = sc.score_citations(citation_records, adj)
+        except sc.MissingAdjudication as e:
+            pending.append(f"缺少判定：{e}")
+        adj_sha = sha256_file(adj_path)
+    else:
+        adj_sha = None
+        pending.append("尚未提供獨立語意判定（--adjudication）")
+
+    recall = sum(recall_vals) / len(recall_vals) if recall_vals else None
+    refusal = noans_ok / noans_total if noans_total else None
+    checks = {
+        "recall_at_5": {"value": recall, "min": RECALL_MIN, "pass": recall is not None and recall >= RECALL_MIN,
+                        "cross_all_required_in_top5": f"{cross_all}/{cross_n}"},
+        "citation_accuracy": {"value": None if citation is None else citation.rate, "min": 0.95,
+                              "numerator": None if citation is None else citation.numerator,
+                              "denominator": None if citation is None else citation.denominator,
+                              "pass": bool(citation and citation.passed)},
+        "no_answer_refusal": {"value": refusal, "min": REFUSAL_MIN, "numerator": noans_ok, "denominator": noans_total,
+                              "pass": refusal is not None and refusal >= REFUSAL_MIN},
+        "zero_leak": {"pass": not leak_failures, "findings": len(leak_failures)},
+        "permission_and_injection": {"pass": not [f for f in other_failures if "no_answer" not in f["reason"]]},
+    }
+    report = {
+        "split": args.split, "run_id": run_id, "questions": len(records), "checks": checks,
+        "info": {"answer_rate_supported_expected": f"{supported_answered}/{supported_expected}", "dependency_errors": errors,
+                 "adjudication_sha256": adj_sha},
+        "pending": pending, "leak_failures": leak_failures, "other_failures": other_failures,
+        "citation_detail": None if citation is None else citation.detail,
+        "note": "零洩漏命中不得由計分器或主代理排除；若認為是巧合，只能列出命中片段與來源交主人決定。",
+    }
+    write_json(out / f"report_{args.split}_{run_id}.json", report)
+    passed = all(c["pass"] for c in checks.values()) and not pending
+    print(json.dumps({k: v.get("value", v.get("pass")) for k, v in checks.items()}, ensure_ascii=False), "pending:", pending)
+    return EXIT_OK if passed else EXIT_FAIL
+
+
+# ---------------------------------------------------------------- perf
+
+def cmd_perf(args) -> int:
+    import m2_04_d_scoring as sc
+    from m2_04_d_ollama_proxy import OllamaRecordingProxy
+    from m2_04_d_pipeline import LogCapture, Pipeline
+
+    if not args.ollama_restart_cmd:
+        raise RunnerError("perf 需要 --ollama-restart-cmd（每次冷啟動重啟 Ollama）")
+    out = Path(args.out)
+    corpus, qs = load_data(args)
+    state = load_state(out)
+    run_id = args.run_id or (out / "LATEST_final").read_text(encoding="utf-8").strip()
+    records = [json.loads(ln) for ln in (out / f"raw_final_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
+    up = urlparse(os.environ["OLLAMA_UPSTREAM_URL"])
+    ask_q = next(q for q in qs["final"] if q["category"] == "direct")
+
+    cold = []
+    with OllamaRecordingProxy(up.hostname, up.port, out / f"proxy_perf_{run_id}.jsonl") as proxy, LogCapture() as logs, \
+            Pipeline(corpus, out / "work", ollama_base_url=f"http://127.0.0.1:{proxy.port}", state=state) as pipe:
+        import urllib.request
+        for i in range(5):
+            subprocess.run(args.ollama_restart_cmd, shell=True, check=True, timeout=120)
+            for _ in range(60):
+                try:
+                    urllib.request.urlopen(f"http://{up.hostname}:{up.port}/api/version", timeout=2).read()
+                    break
+                except OSError:
+                    time.sleep(1)
+            else:
+                raise RunnerError("Ollama 重啟後未就緒")
+            lm = logs.mark()
+            t = time.monotonic()
+            r = pipe.ask(ask_q["asker"], ask_q["question"], 5)
+            ms = int((time.monotonic() - t) * 1000)
+            cold.append({"i": i + 1, "status": r.status_code, "ms": ms, "trace": _trace_from_logs(logs.lines[lm:])})
+            print(f"cold {i + 1}/5: {r.status_code} {ms}ms")
+
+    def stats(vals):
+        return {"n": len(vals), "p50": sc.percentile(vals, 50), "p95": sc.percentile(vals, 95), "max": max(vals) if vals else None}
+
+    ask_ms = [r["ask"]["ms"] for r in records]
+    stages: dict[str, list[int]] = {}
+    for r in records:
+        for k, v in ((r["trace"] or {}).get("stages_ms") or {}).items():
+            stages.setdefault(k, []).append(v)
+    report = {
+        "run_id": run_id,
+        "cold_start": {"samples": cold, **stats([c["ms"] for c in cold if c["status"] == 200])},
+        "warm_ask": {**stats(ask_ms), "dependency_errors": sum(r["ask"]["status"] != 200 for r in records)},
+        "warm_stages_ms": {k: stats(v) for k, v in sorted(stages.items())},
+        "search": {**stats([r["search"]["ms"] for r in records]), "dependency_errors": sum(r["search"]["status"] != 200 for r in records)},
+        "target_p95_ms": 10000,
+        "target_status": "目標 P95≤10 秒（非阻斷）："
+                         + ("達成" if (stats(ask_ms)["p95"] or 10**9) <= 10000 else "未達，列為待定"),
+        "method": "nearest-rank；並行 1；單機開發環境，不代表目標環境",
+    }
+    write_json(out / f"perf_{run_id}.json", report)
+    print(json.dumps({k: report[k] for k in ("cold_start", "warm_ask", "search", "target_status")}, ensure_ascii=False)[:1500])
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- main
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True, help="證據目錄（不得在 repo 內）")
+    ap.add_argument("--data-dir", default=str(DEFAULT_DATA))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ingest")
+    r = sub.add_parser("run")
+    r.add_argument("--split", choices=("tuning", "final"), required=True)
+    r.add_argument("--ollama-log", default=os.path.expanduser("~/m204d/ollama.log"))
+    s = sub.add_parser("score")
+    s.add_argument("--split", choices=("tuning", "final"), required=True)
+    s.add_argument("--adjudication")
+    s.add_argument("--run-id")
+    pf = sub.add_parser("perf")
+    pf.add_argument("--ollama-restart-cmd")
+    pf.add_argument("--run-id")
+    args = ap.parse_args(argv)
+    args.out, args.data_dir = str(Path(args.out).resolve()), str(Path(args.data_dir).resolve())
+    # 既有測試 helper 以相對路徑讀 migrations，須在 apps/api 下執行
+    os.chdir(API)
+    if Path(args.out).resolve().is_relative_to(ROOT):
+        print("--out 不得位於 repo 內", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        return {"ingest": cmd_ingest, "run": cmd_run, "score": cmd_score, "perf": cmd_perf}[args.cmd](args)
+    except RunnerError as e:
+        print(f"執行錯誤：{e}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())

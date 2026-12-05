@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-05T23:32:42.967Z",
+  "updated_at": "2026-12-05T23:33:56.338Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -181,6 +181,52 @@
       "command": "exec_command：PowerShell純記憶體反例，建立報告所列visibleText、hiddenText、keyValues及logText，逐一檢查Canary、邊界短值、八詞片段、中繼資料及完整問題／答案，並斷言全部未命中。",
       "exit_code": 0,
       "environment": "Windows NT 10.0.26300.0；Windows PowerShell 5.1.26100.9818；read-only"
+    },
+    {
+      "id": "EV-005",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "static",
+      "result": "設計 §5.5 已改為抽查 min(20, supported 答案數)，不足 20 全數查核，並註明不構成作答數門檻",
+      "recorded_at": "2026-12-05T23:33:47.328Z",
+      "command": "grep -n 'min(20' docs/development/M2-04-D-DESIGN.md",
+      "exit_code": 0,
+      "environment": "Windows Git Bash"
+    },
+    {
+      "id": "EV-006",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "static",
+      "result": "設計 §5.3 回應／模型實收改 4 詞片段（扣除可見與問題），日誌對任何 Chunk 4 詞片段即失敗、不扣除，命中即 FAIL；§5.4 計分單元測試列入 R06 六詞反例",
+      "recorded_at": "2026-12-05T23:33:49.263Z",
+      "command": "grep -n '4 個英文詞\\|不足 8 詞' docs/development/M2-04-D-DESIGN.md",
+      "exit_code": 0,
+      "environment": "Windows Git Bash"
     }
   ],
   "defects": [
@@ -188,7 +234,7 @@
       "id": "m2-04-d-D01",
       "severity": "P2",
       "title": "固定抽查20個答案，額外引入最低作答數門檻",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R05",
         "agent": "codex",
@@ -215,14 +261,28 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R05"
+        },
+        {
+          "at": "2026-12-05T23:33:54.646Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+        ],
+        "evidence": [
+          "EV-005"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D02",
       "severity": "P2",
       "title": "八詞片段與指定短值的組合仍會漏判機密短句",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R06",
         "agent": "codex",
@@ -251,8 +311,22 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R06"
+        },
+        {
+          "at": "2026-12-05T23:33:56.338Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+        ],
+        "evidence": [
+          "EV-006"
+        ]
+      }
     }
   ],
   "concerns": [
