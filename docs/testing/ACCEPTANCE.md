@@ -176,3 +176,17 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 - （M2-04-B）核對 Qdrant 主密鑰（`QDRANT_BROKER_JWT_SECRET`）的存放與注入來源僅 Broker 帳號可讀，API 帳號無法讀取該來源，亦不在 API 共用 `.env` 或 Search API 可讀設定中。
 - （M2-04-B）確認 API 帳號無法修改 Broker 載入的程式碼、虛擬環境與設定（程式完整性），socket 目錄僅 Broker 帳號可寫、API 帳號僅能連線。
 - （M2-04-B）確定並實作 Broker 的正式部署方式（目前 `docker compose` 尚無 Broker 服務），並以目標部署重跑三帳號隔離驗證；開發端 WSL2 證據不代表正式環境隔離（開發環境 `/mnt/c` DrvFS 全域可讀，`sudo -n true` 僅為單項提權探測）。
+## 12. M2-04-B 單一 Hybrid Build 與知識檢索開發驗收
+
+**2026-12-05 開發驗收 PASS，專案負責人正式核准結案並放行 M2-04-C。** 驗收範圍 `3983717..7f8600d`（修正提交 `cb3f03b`、`7f8600d`），由未參與修正的 Codex 獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）判定 PASS；修正期間另經 hc Architect／Security Reviewer 三輪複驗（Security PASS、Architect CONDITIONAL PASS，P3 已處理）。[驗收紀錄](../development/M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。
+
+| 開發驗收項目 | 已驗證成果 |
+|---|---|
+| B1 單一 Hybrid Build | 固定 revision BGE-M3 Dense＋Sparse、`hybrid_v1` 模型規格與 0023 向前 Migration，保留 `dense_v1` 相容 |
+| B2 對帳與發布閘門 | 缺 Dense／Sparse、向量錯配、部分寫入及寫入回覆遺失皆對帳後才發布；新 Python 行程僅依持久資料完成對帳 |
+| B3 搜尋隔離 | 同租戶未發布版本、舊版、admin-only、偽候選與跨租戶資料不回傳亦不取文；PostgreSQL 權威核對最終授權 |
+| B4 依賴故障 | 初始驗權與 Broker 端點查核失敗回去識別 503 |
+| Qdrant 主密鑰隔離 | 主密鑰僅存於獨立 Token Broker；三帳號（維運者／Broker／API）真實整合 2 次各 12 passed、0 skipped |
+
+限制：此結論不代表正式部署驗收，Broker 相關條件已列入上方[部署前必要驗收](#部署前必要驗收)。WSL2 時鐘倒退相關間歇失敗維持 P3 `Unreproduced / Tracked`；B2 未驗證 SIGKILL、lease 逾時回收與 systemd 重啟。M2-04-C（Ask、本機 Ollama、引用）依 [M2-04 驗收矩陣](../development/M2-04-ACCEPTANCE.md)開發，C／D 案例仍待執行。
+

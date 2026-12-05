@@ -1,6 +1,6 @@
 # M2-04 驗收矩陣
 
-狀態：A1–A5 已於 `2d81681` 獨立開發驗收 PASS，專案負責人已放行 B；B–D 為待執行案例。A 以可信 Hybrid fixture 驗證交界，B／D 仍須以真實 Hybrid Build 重驗。詳見 [A 結案證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)。基準與證據以 [專案驗收](../testing/ACCEPTANCE.md#2-sop-knowledge知識問答)、[I/O](M2-04-IO-CONTRACT.md)及 [HTTP 契約](../api/CONTRACT.md)為準。使用合成測試資料，對真實文件的產品政策見 [SECURITY](../security/SECURITY.md)。
+狀態：A1–A5 已於 `2d81681` 獨立開發驗收 PASS；B1–B4 已於 `7f8600d` 獨立開發驗收 PASS，專案負責人 2026-12-05 核准結案並放行 C（[B 驗收](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)）；C–D 為待執行案例。A 以可信 Hybrid fixture 驗證交界，B／D 仍須以真實 Hybrid Build 重驗。詳見 [A 結案證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)。基準與證據以 [專案驗收](../testing/ACCEPTANCE.md#2-sop-knowledge知識問答)、[I/O](M2-04-IO-CONTRACT.md)及 [HTTP 契約](../api/CONTRACT.md)為準。使用合成測試資料，對真實文件的產品政策見 [SECURITY](../security/SECURITY.md)。
 
 | ID／依賴 | 驗證與通過準則 | 既有案例 |
 |---|---|---|
