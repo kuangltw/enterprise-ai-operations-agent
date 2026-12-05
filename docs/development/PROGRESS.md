@@ -1193,3 +1193,4 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 風險評分：設定解析影響 Search fail-closed 前提，屬已審 Broker 信任邊界內；加分項 0，總分 0；修正後交回同一驗收者複驗。
 - 修正與測試見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-05-m2-04-b-獨立驗收-p2-補充空白-broker-uid-設定載入)：B 單元 35 passed；預設全集 242 passed、0 failed、355 skipped。
 - 同日另以 `.gitattributes` 固定 Shell 腳本 LF，消除 7 項既有失敗（提交 `0c9038c`）。
+- Codex 獨立驗收複驗（同一驗收者 `t47`，範圍 `3983717..7f8600d`）：**PASS**，無新增 P0–P3；此結論不代表正式部署驗收。下一步：專案負責人正式核准結案並決定是否放行 M2-04-C。

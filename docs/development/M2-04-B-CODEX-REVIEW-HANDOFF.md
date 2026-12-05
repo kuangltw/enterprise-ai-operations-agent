@@ -70,3 +70,13 @@
 
 - 請依 AGENTS.md 獨立驗收最終差異。
 - 本回覆不構成驗收通過，也不代表正式部署驗收。
+
+## 2026-12-05 Codex 獨立驗收結果
+
+- 驗收者：hc 終端 `t47`（`m204b-accept`），未參與修正與前三輪複驗。主代理以 `hc get` 核對啟動參數為 `codex -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -a never`，報告自述執行紀錄為 gpt-6.1-sol／high／read-only／approval never。
+- 第 1 輪（範圍 `3983717..cb3f03b`）：原 P2 主密鑰隔離、B2、B3、B4 均判定可關閉；新發現 P2×1（空白 `QDRANT_TOKEN_BROKER_UID` 使 `settings.py` 載入失敗）、P3×2，結論 REQUEST CHANGES。
+- 修正 `7f8600d`：空白 UID 視為未設定（Search 回 503），非整數仍於載入時拒絕，並補設定載入回歸；兩項 P3 已處理。B 單元 35 passed；`apps/api` 預設全集 242 passed、0 failed、355 skipped、70 subtests passed。
+- 第 2 輪（範圍 `3983717..7f8600d`）：**PASS**，上一輪三項均關閉，無新增 P0–P3；同意本增量沿用前次兩次三帳號整合證據，不重跑真實整合。
+- 驗收者未自行執行測試（沙箱內無可用 Python、WSL 存取遭拒），測試數字為主代理執行並記錄之結果，經驗收者核對原始輸出。
+- 維持有效限制：正式主機帳號與提權防護（含 capabilities）、秘密來源與 Broker 程式完整性、私網端點、`systemd --system` 仍待部署驗證；WSL2 時鐘倒退相關間歇失敗維持 P3 `Unreproduced / Tracked`。
+- 待辦：專案負責人正式核准 M2-04-B 結案，並決定是否放行 M2-04-C。
