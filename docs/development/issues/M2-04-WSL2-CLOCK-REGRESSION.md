@@ -49,3 +49,15 @@
 
 - M2-04-C 開發時以 `clock_gettime(CLOCK_REALTIME) - time.monotonic()` 實測：WSL2 實際時鐘約每 30 秒倒退約 1.5 秒；`threading.Timer`、`Event.wait`、`Thread.join(timeout)` 的等待會被拉長同樣幅度。見 [TEST_EVIDENCE](../TEST_EVIDENCE.md)。
 - 這與上方現象 (a)（`ended_at` 早於 `issued_at` 約 1.17 秒）相符，但 B2 本身沒有重新調查，也沒有受控重現。本問題狀態**不變**，仍為 `Unreproduced / Tracked`。
+
+## 2026-12-06 相關發現：JWT iat 401（已修正；本問題狀態不變）
+
+- **現象**：第 6 輪驗收的 p6（evidence-run6，已封存為 `evidence-run6-p6jwt-archive-20261206T063502`）`tests/test_document_api_postgres.py:112` 實際得到 401。
+- **原因（已決定性重現）**：JWT 的 `iat` 截到整秒；登入後 WSL2 實際時鐘倒退約 1.15 秒，PyJWT 因 `verify_iat` 丟出 `ImmatureSignatureError`。以 `patch jwt.api_jwt.datetime` 倒退 1.15 秒可穩定重現。
+- **性質**：M1 起即存在的既有行為，非本輪引入；屬失敗關閉（拒絕請求，未放行）。正式主機 NTP 步進校時也可能觸發。
+- **修正（`dc7a121`）**：關閉 PyJWT 的 `verify_iat`，改自行檢查 `iat` 為整數、`iat <= now + 5 秒`（`_IAT_CLOCK_SKEW_SECONDS`）、`iat <= exp`；`exp` 也須為整數；`exp`／`nbf` 維持零容許，不延長 token 壽命；簽章、HS256、issuer、audience 與必要宣告不變。
+- **驗證**：
+  - run7（快照 `dc7a121`）p6 API app PostgreSQL：10 passed。
+  - 修正前的 `c7bf5e1` `tokens.py` 搭配目前測試（p0g-neg）如預期 7 failed，含倒退 1.15 秒案例。
+  - R08 審查 PASS（P0–P3 = 0）。
+- **界線**：本修正不代表 B2 間歇失敗已修復；B2 的成因研判仍依上方調查紀錄，本問題仍為 `Unreproduced / Tracked`，不得宣稱 Fixed。正式環境的 JWT 行為未驗證。

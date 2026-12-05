@@ -1,5 +1,74 @@
 # 驗收證據索引
 
+## 2026-12-06 M2-04-C 第 4 輪完整重驗（綁定程式快照 dc7a121）
+
+本節取代下一節「2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）」，成為 C 的有效證據。第 3 輪節保留以供追溯，其程式快照 `75813e6` 已不是目前程式，不得沿用其證據。
+
+### 1. 程式快照與證據位置
+
+- commit `dc7a12128faea95a85a379d468245d97efe1b02b`（`dev/m2-04`），`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
+- 原始證據：WSL `~/m204c/evidence-run7/`，共 130 個檔案。`SHA256SUMS` 本身的 SHA-256 為 `37030cbb1c3c447b88f50dc8d70862f158801ea189283acd2600c0ab8ec7e450`。
+- 總控腳本：WSL `~/m204c/run_all3.sh`，以 `set -euo pipefail` 執行，任一步失敗即中止。
+- 執行時間：2026-12-06 06:35:02～06:52:59（+08:00），總結束碼 0，輸出 `ALL-PHASES-OK`。
+
+### 2. 環境
+
+- 主機與工具：WSL2 Ubuntu；Python 3.14.7（`/tmp/eaia-b-venv`）；Docker Desktop WSL 整合。
+- 一次性容器（`--rm`，各段前重建，只綁 127.0.0.1）：
+  - PostgreSQL `postgres:16-alpine` ×4：15436 與 15438 為 head、15437 為 0022、15439 與 15440 為 head（以各段指定為準）。
+  - Qdrant `qdrant/qdrant:v1.13.6`。
+  - MinIO，固定 digest `14cea493…`。
+  - Redis `7-alpine`。
+- Ollama `0.32.14`，模型 `qwen3.5:latest`（digest `6488c96f…`），`OLLAMA_NO_CLOUD=1`、`NUM_PARALLEL=1`；非 loopback 測試綁私網位址 `172.29.110.32`。
+- 正式映像對照：`python:3.12-slim`（digest `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`，Python 3.12.16），僅用於 p0d。
+
+### 3. 各階段結果
+
+| 階段 | 範圍 | 結果 |
+|---|---|---|
+| p0 | 預設套件（不啟用整合旗標），772 項 | **395 passed、377 skipped、0 failed** |
+| p0b | 真實時鐘倒退下的期限（期間實際倒退 -1.946／-1.971／-1.914 秒） | **1 passed**；`chat_max` 1.002 s、`resolve_max` 0.301 s |
+| p0b-neg | 負向對照：快照 `27c9e22` 程式＋目前測試 | 如預期失敗：`assert 2.94 < 1.3` |
+| p0f-neg | 負向對照：`5747cec` 監看程式＋目前測試 | 如預期失敗：`cancel()` 在回呼執行中提前返回 |
+| p0g-neg | 負向對照：`c7bf5e1` 的 `tokens.py`＋目前 `test_tokens.py` | 如預期 **7 failed／8 passed／0 error**，含倒退 1.15 秒案例 |
+| p0c | C 單元測試連續 10 次 | 每次 **116 passed／1 skipped**（skip 為需 `RUN_CLOCK_STEP_TESTS` 的時鐘倒退測試） |
+| p0d | `python:3.12-slim`（Python 3.12.16）C 單元 | **116 passed／1 skipped**；時鐘倒退測試 **1 passed**（倒退 3 次，`chat_max` 1.002、`resolve_max` 0.301） |
+| p0e | 16 個忙碌迴圈（`nproc` 16，load average 19.19）下監看測試重複 30 次 | 每次 **5 passed** |
+| p1 | 127.0.0.1：真實 Ollama、C2 可觀測假接收端、C2 全真實模型 | **18 passed、3 skipped**（只允許 3 項專用測試） |
+| p2 | 主機名 `ollama` 解析到私網：真實 Ollama、C2 全真實模型 | **17 passed、3 skipped**（同上） |
+| p3 | `ollama` 解析到公網 `8.8.8.8` | **1 passed** |
+| p3b | DNS 黑洞 | **1 passed** |
+| p3c | DNS 拒絕 | **1 passed** |
+| p5 | B／A 真實整合：三帳號（`eaia-qbroker`、`eaia-qapi`）＋0022 舊庫升級 | **12 passed** |
+| p6 | 經 API app 的 PostgreSQL 整合 | **10 passed** |
+| p6b | Redis 整合 | **1 passed** |
+| p7 | `run_key_registry.py` 隔離執行器 | 各段 **9／9／10／1（11 deselected）／30（1 deselected）／1 passed**；最後一段為 head 上的文件狀態測試 |
+| p8 | `test_m2_04_a_minio_postgres.py`（head＋MinIO） | **4 passed** |
+
+p7 與 p8 原為既有問題，已於本輪修正，見 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)。
+
+### 4. 第 6 輪 p6 JWT 401 與 dc7a121
+
+- evidence-run6 的 p6 在 `tests/test_document_api_postgres.py:112` 得到 401（已封存為 `evidence-run6-p6jwt-archive-20261206T063502`），原因為 JWT `iat` 截到整秒，遇 WSL2 時鐘倒退約 1.15 秒。
+- 修正後（`dc7a121`）本輪 run7 的 p6 為 10 passed。細節見 [M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md) 的 2026-12-06 相關發現。
+
+### 5. 作廢與封存（均未刪除）
+
+- `evidence-run3` 改名為 `evidence-run3-archive-20261206T005556/`（見下方第 3 輪節）。
+- `evidence-run4-dockerdown-archive-20261206T060136`：Docker Desktop 停止，環境重建即中止。
+- `evidence-run4-voided-archive-20261206T060653`：R05 發現後主動作廢。
+- `evidence-run5-checkerbug-archive-20261206T061150`：負向對照實際以期限斷言失敗，但腳本檢查器比對 pytest 改寫後訊息的方式錯誤而中止；檢查器已修正，run7 使用修正後的腳本。
+- `evidence-run6-p6jwt-archive-20261206T063502`：p6 JWT `iat` 401，觸發 `dc7a121` 修正。
+
+### 6. 限制與剩餘風險
+
+- **審查**：R04–R08 由 Codex `GPT-6.1-Sol / high`（hc 終端 `t4w`，`-s read-only -a never`）完成；畫面顯示模型為 GPT-6.1-Sol high。審查結論見 [PROGRESS](PROGRESS.md) 第 4 輪節。
+- **未做**：D（品質、效能、完整全鏈）。
+- **未於目標環境執行**：部署前必要驗收（含 `OLLAMA_HOST` 私網綁定、`OLLAMA_NO_CLOUD`、固定版本重跑）。本輪證據僅限開發主機 WSL2。
+- repo 的 Compose 目前**沒有** Ollama 服務。
+- JWT `iat` 修正的正式環境驗證未做；正式主機 NTP 步進校時也可能觸發同類問題。
+- B2 間歇失敗仍為 `Unreproduced / Tracked`，本輪證據不證明其已消失。
+
 ## 2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）
 
 主人要求：修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，必須以最終程式實跑真實整合，不得沿用舊證據或推論。
@@ -16,7 +85,7 @@
   - `APPS_TREE=75813e6e3a048e85a81dd1c45ad73dfb57d5a172`
   - 快照 commit `7365a3c7`（不在分支上）。
 - 測試結束後重新計算工作樹的 `apps/` tree，仍是 `75813e6`。
-- 原始證據放在 WSL `~/m204c/evidence-run3/`，共 71 個檔案。
+- 原始證據目錄已於 2026-12-06 改名加時間戳記封存為 WSL `~/m204c/evidence-run3-archive-20261206T005556/`（原路徑 `~/m204c/evidence-run3/` 已不存在），共 71 個檔案。
   - `SHA256SUMS` 本身的 SHA-256 是 `e207fcd9f4ee9af3f30b15727048d0b3b00e181d4e50a58881c1f221f8e4f1a3`，`sha256sum -c` 全數 OK。
   - 每段日誌開頭都記錄快照、uid、指令、起訖時間與結束碼，並附 JUnit XML。
   - 兩份 Ollama 服務日誌（`ollama-loopback.log`、`ollama-private.log`）也已納入。
