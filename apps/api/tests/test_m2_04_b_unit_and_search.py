@@ -420,3 +420,220 @@ def test_b3_b4_search_api_openapi_and_security_contract(monkeypatch):
         assert client.post("/api/v1/knowledge/search", json={"query": "ok"}).status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+def test_qdrant_token_broker_isolates_secret_and_enforces_whitelist(monkeypatch):
+    import http.client
+    import socket
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    import jwt
+    from src.knowledge_search import KnowledgeDependencyUnavailable, get_qdrant_search_store
+    from src.qdrant_token_broker import (
+        QdrantBrokerConfigurationError,
+        QdrantTokenBrokerServer,
+        QdrantTokenBrokerSettings,
+    )
+    from src.settings import Settings, settings as app_settings
+
+    # 1. API Settings 絕不可持有 Qdrant 管理主密鑰
+    assert not hasattr(app_settings, "qdrant_jwt_secret")
+    assert "qdrant_jwt_secret" not in Settings.model_fields
+    assert QdrantTokenBrokerSettings.model_config.get("env_file") is None
+
+    # 2. Broker 啟動必須拒絕弱密鑰、空白名單與 nobody 授權
+    with tempfile.TemporaryDirectory(prefix="eaia-qb-") as tmp_dir:
+        sock_path = Path(tmp_dir) / "b.sock"
+        secret = "synthetic-qdrant-broker-test-secret-32b!"
+        with pytest.raises(QdrantBrokerConfigurationError):
+            QdrantTokenBrokerServer(
+                socket_path=sock_path,
+                jwt_secret="short-secret",
+                allowed_model_spec_hashes=frozenset({HYBRID_V1_HASH}),
+            )
+        with pytest.raises(QdrantBrokerConfigurationError):
+            QdrantTokenBrokerServer(
+                socket_path=sock_path,
+                jwt_secret=secret,
+                allowed_model_spec_hashes=frozenset(),
+            )
+        with pytest.raises(QdrantBrokerConfigurationError):
+            QdrantTokenBrokerServer(
+                socket_path=sock_path,
+                jwt_secret=secret,
+                allowed_model_spec_hashes=frozenset({HYBRID_V1_HASH}),
+                allowed_peer_uids=frozenset({65534}),
+            )
+
+        broker = QdrantTokenBrokerServer(
+            socket_path=sock_path,
+            jwt_secret=secret,
+            allowed_model_spec_hashes=frozenset({HYBRID_V1_HASH}),
+        )
+        t = threading.Thread(target=broker.serve_forever, daemon=True)
+        t.start()
+        try:
+            tid = uuid4()
+            monkeypatch.setattr(app_settings, "qdrant_url", "http://127.0.0.1:6333")
+            monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+            monkeypatch.setattr(app_settings, "knowledge_search_timeout_seconds", 5.0)
+
+            store = get_qdrant_search_store(tid, HYBRID_V1_HASH)
+            decoded = jwt.decode(store._api_token, secret, algorithms=["HS256"])
+            expected_col = f"vec_{tid.hex}_{HYBRID_V1_HASH[:12]}"
+            assert decoded["access"] == [{"collection": expected_col, "access": "r"}]
+
+            # 直接向 UDS 挑戰非法欄位與未授權 model_spec_hash
+            for bad_body, expected_status in [
+                (b'{"tenant_id":"' + str(tid).encode() + b'","model_spec_hash":"' + HYBRID_V1_HASH.encode() + b'","access":"rw"}', 400),
+                (b'{"tenant_id":"' + str(tid).upper().encode() + b'","model_spec_hash":"' + HYBRID_V1_HASH.encode() + b'"}', 400),
+                (b'{"tenant_id":"' + str(tid).encode() + b'","model_spec_hash":"' + ("a" * 64).encode() + b'"}', 403),
+            ]:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(2.0)
+                s.connect(str(sock_path))
+                req = (
+                    f"POST /v1/tokens/read HTTP/1.1\r\nHost: localhost\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {len(bad_body)}\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode() + bad_body
+                s.sendall(req)
+                raw_resp = s.recv(4096)
+                s.close()
+                assert f" {expected_status} ".encode() in raw_resp.splitlines()[0]
+
+            # 非本機 HTTP Qdrant URL 與超出上限逾時必 fail-closed
+            monkeypatch.setattr(app_settings, "qdrant_url", "http://qdrant.example.com:6333")
+            with pytest.raises(KnowledgeDependencyUnavailable):
+                get_qdrant_search_store(tid, HYBRID_V1_HASH)
+            monkeypatch.setattr(app_settings, "qdrant_url", "http://127.0.0.1:6333")
+            monkeypatch.setattr(app_settings, "knowledge_search_timeout_seconds", 30.0)
+            with pytest.raises(KnowledgeDependencyUnavailable):
+                get_qdrant_search_store(tid, HYBRID_V1_HASH)
+        finally:
+            broker.shutdown()
+            t.join(timeout=2.0)
+
+        # Socket 關閉／失聯時必 fail-closed
+        monkeypatch.setattr(app_settings, "knowledge_search_timeout_seconds", 5.0)
+        with pytest.raises(KnowledgeDependencyUnavailable):
+            get_qdrant_search_store(uuid4(), HYBRID_V1_HASH)
+
+
+def test_b4_auth_and_tenant_context_db_outage_returns_503(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from src.auth import get_current_user, get_db
+    from src.settings import settings as app_settings
+    from src.tokens import issue_access_token
+
+    monkeypatch.setattr(
+        app_settings,
+        "jwt_signing_key",
+        "synthetic_jwt_signing_key_for_m2_04_b_test_only_123456",
+    )
+    valid_tok = issue_access_token(uuid4(), uuid4(), app_settings.jwt_signing_key).token
+    headers = {"Authorization": f"Bearer {valid_tok}", "X-Tenant-ID": str(uuid4())}
+
+    class _BrokenExecuteSession:
+        def execute(self, *args, **kwargs):
+            raise OperationalError("SELECT 1", {}, Exception("pg-secret-dsn-down"))
+
+        def rollback(self):
+            pass
+
+    def _broken_execute_db():
+        yield _BrokenExecuteSession()
+
+    # 1. get_current_user 階段 DB 失聯 -> 503（無內部錯誤字串洩漏）
+    app.dependency_overrides[get_db] = _broken_execute_db
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        r_auth_db = client.post("/api/v1/knowledge/search", headers=headers, json={"query": "庫存"})
+        assert r_auth_db.status_code == 503
+        assert r_auth_db.json()["error"]["details"] == {}
+        assert "pg-secret-dsn-down" not in r_auth_db.text
+
+        # 無效憑證在 DB 故障時仍應優先回 401（不碰失效 DB）
+        r_bad_tok = client.post(
+            "/api/v1/knowledge/search",
+            headers={"Authorization": "Bearer invalid.jwt.token", "X-Tenant-ID": str(uuid4())},
+            json={"query": "庫存"},
+        )
+        assert r_bad_tok.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+    # 2. get_tenant_context 階段 DB 失聯 -> 503（不誤回 404 或 500）
+    uid = uuid4()
+    sid = uuid4()
+    app.dependency_overrides[get_current_user] = lambda: Principal(uid, sid, "u@example.invalid")
+    app.dependency_overrides[get_db] = _broken_execute_db
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        r_tenant_db = client.post("/api/v1/knowledge/search", headers=headers, json={"query": "庫存"})
+        assert r_tenant_db.status_code == 503
+        assert r_tenant_db.json()["error"]["details"] == {}
+        assert "pg-secret-dsn-down" not in r_tenant_db.text
+    finally:
+        app.dependency_overrides.clear()
+
+    # 3. get_db 本身連線建立即拋 OperationalError -> 由全域 SQLAlchemyError 兜底回 503
+    def _broken_connect_db():
+        raise OperationalError("CONNECT", {}, Exception("pg-connect-refused"))
+
+    app.dependency_overrides[get_db] = _broken_connect_db
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        r_conn = client.post("/api/v1/knowledge/search", headers=headers, json={"query": "庫存"})
+        assert r_conn.status_code == 503
+        assert r_conn.json()["error"]["details"] == {}
+        assert "pg-connect-refused" not in r_conn.text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_qdrant_token_broker_peer_credentials_fail_closed_and_hardening(monkeypatch, tmp_path):
+    """Broker 對端身分缺失、nobody/nogroup、過寬 socket_mode 與 symlink 路徑皆必須封閉失敗。"""
+    import os
+    import socket
+
+    from src import qdrant_token_broker as qb
+
+    class _Conn:
+        def __init__(self, uid, gid):
+            import struct
+            self._raw = struct.pack("iII", 1, uid, gid)
+
+        def getsockopt(self, *_args):
+            return self._raw
+
+    # 缺少 SO_PEERCRED 時不得放行
+    monkeypatch.delattr(socket, "SO_PEERCRED", raising=False)
+    assert qb._check_peer_credentials(_Conn(1000, 1000), frozenset({1000}), frozenset()) is False
+    monkeypatch.setattr(socket, "SO_PEERCRED", 17, raising=False)
+    assert qb._check_peer_credentials(_Conn(1000, 1000), frozenset({1000}), frozenset()) is True
+    assert qb._check_peer_credentials(_Conn(1001, 1001), frozenset({1000}), frozenset()) is False
+    assert qb._check_peer_credentials(_Conn(65534, 1000), frozenset({65534}), frozenset()) is False
+    assert qb._check_peer_credentials(_Conn(1000, 65534), frozenset({1000}), frozenset({65534})) is False
+
+    # nogroup 授權與過寬 socket_mode 於組態階段被拒
+    base = {"jwt_secret": "x" * 32, "allowed_model_spec_hashes": "a" * 64, "socket_path": str(tmp_path / "s.sock")}
+    with pytest.raises(qb.QdrantBrokerConfigurationError):
+        qb.QdrantTokenBrokerSettings(**base, allowed_peer_gids="65534").validated_peer_ids()
+    with pytest.raises(qb.QdrantBrokerConfigurationError):
+        qb.QdrantTokenBrokerSettings(**base, socket_mode=0o666).validated_socket_mode()
+    assert "x" * 32 not in repr(qb.QdrantTokenBrokerSettings(**base))
+
+    # UDS 路徑：相對路徑、symlink、非 socket 檔皆拒絕
+    regular = tmp_path / "plain"
+    regular.write_text("x")
+    link = tmp_path / "link"
+    os.symlink(regular, link)
+    for bad in ("rel.sock", str(link), str(regular), "/tmp/" + "a" * 120):
+        with pytest.raises(qb.QdrantBrokerConfigurationError):
+            qb.validate_uds_path(bad, must_exist=True)
+    # TTL 上限
+    with pytest.raises(qb.QdrantBrokerConfigurationError):
+        qb.QdrantTokenIssuer(jwt_secret="x" * 32, allowed_model_spec_hashes=frozenset({"a" * 64}), ttl_seconds=61)

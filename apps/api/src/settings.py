@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     minio_bucket: str | None = None
     minio_secure: bool = True
     qdrant_url: str | None = None
-    qdrant_jwt_secret: str | None = None
+    qdrant_token_broker_socket: str | None = None
     knowledge_embedding_model_dir: str | None = None
     knowledge_embedding_manifest_path: str | None = None
     knowledge_search_timeout_seconds: float = 10.0

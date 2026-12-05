@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Request, Response, Security, status
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from redis.exceptions import RedisError
 
@@ -92,14 +93,21 @@ def get_current_user(
     claims = verify_access_token(token, signing_key)
     if claims is None:
         raise AuthError(401, "UNAUTHENTICATED", "登入憑證無效")
-    row = db.execute(text("""
-        SELECT u.id, u.email FROM users AS u
-        JOIN sessions AS s ON s.user_id = u.id
-        WHERE u.id = :user_id AND u.status = 'active'
-          AND s.id = :session_id AND s.revoked_at IS NULL
-          AND s.expires_at > :now
-    """), {"user_id": str(claims.user_id), "session_id": str(claims.session_id),
-           "now": datetime.now(timezone.utc)}).mappings().first()
+    try:
+        row = db.execute(text("""
+            SELECT u.id, u.email FROM users AS u
+            JOIN sessions AS s ON s.user_id = u.id
+            WHERE u.id = :user_id AND u.status = 'active'
+              AND s.id = :session_id AND s.revoked_at IS NULL
+              AND s.expires_at > :now
+        """), {"user_id": str(claims.user_id), "session_id": str(claims.session_id),
+               "now": datetime.now(timezone.utc)}).mappings().first()
+    except SQLAlchemyError as exc:
+        try:
+            db.rollback()
+        except SQLAlchemyError:
+            pass
+        raise AuthError(503, "AUTH_UNAVAILABLE", "身分驗證服務尚未就緒") from exc
     if row is None:
         raise AuthError(401, "UNAUTHENTICATED", "登入工作階段已失效")
     return Principal(claims.user_id, claims.session_id, row["email"])
@@ -124,10 +132,17 @@ def authenticate(body: LoginRequest, request: Request, db: Session,
         raise AuthError(429, "LOGIN_RATE_LIMITED", "登入嘗試過於頻繁")
     if not email or " " in email or "@" not in email:
         raise AuthError(401, "INVALID_CREDENTIALS", "帳號或密碼錯誤")
-    rows = db.execute(text("""
-        SELECT id, password_hash, status FROM users
-        WHERE lower(email) = :email LIMIT 2
-    """), {"email": email}).mappings().all()
+    try:
+        rows = db.execute(text("""
+            SELECT id, password_hash, status FROM users
+            WHERE lower(email) = :email LIMIT 2
+        """), {"email": email}).mappings().all()
+    except SQLAlchemyError as exc:
+        try:
+            db.rollback()
+        except SQLAlchemyError:
+            pass
+        raise AuthError(503, "AUTH_UNAVAILABLE", "身分驗證服務尚未就緒") from exc
     stored_hash = rows[0]["password_hash"] if len(rows) == 1 else _DUMMY_HASH
     if not verify_password(body.password, stored_hash) or len(rows) != 1 or rows[0]["status"] != "active":
         raise AuthError(401, "INVALID_CREDENTIALS", "帳號或密碼錯誤")
@@ -135,12 +150,19 @@ def authenticate(body: LoginRequest, request: Request, db: Session,
     user_id = UUID(str(rows[0]["id"]))
     session_id = uuid4()
     issued = issue_access_token(user_id, session_id, signing_key)
-    db.execute(text("""
-        INSERT INTO sessions (id, user_id, expires_at)
-        VALUES (:id, :user_id, :expires_at)
-    """), {"id": str(session_id), "user_id": str(user_id),
-           "expires_at": issued.expires_at})
-    db.commit()
+    try:
+        db.execute(text("""
+            INSERT INTO sessions (id, user_id, expires_at)
+            VALUES (:id, :user_id, :expires_at)
+        """), {"id": str(session_id), "user_id": str(user_id),
+               "expires_at": issued.expires_at})
+        db.commit()
+    except SQLAlchemyError as exc:
+        try:
+            db.rollback()
+        except SQLAlchemyError:
+            pass
+        raise AuthError(503, "AUTH_UNAVAILABLE", "身分驗證服務尚未就緒") from exc
     return issued
 
 

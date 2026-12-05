@@ -24,6 +24,12 @@ def auth_error_handler(request: Request, exc: AuthError) -> JSONResponse:
     return error_response(request, exc.status_code, exc.code, exc.message)
 
 
+@app.exception_handler(SQLAlchemyError)
+def sqlalchemy_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    # 保護 get_db 依賴建立階段或未明確映射之資料庫失聯，一律以去識別 503 回應。
+    return error_response(request, 503, "SERVICE_UNAVAILABLE", "服務暫時無法使用")
+
+
 def error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
     # 以統一錯誤格式回應呼叫端，並處理請求追蹤識別。
     request_id = request.headers.get("X-Request-ID", "")

@@ -9,7 +9,7 @@
 ## M2-04 接續開發
 
 - **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
-- **M2-04-B 已完成開發實作、單元／契約回歸與真實服務整合測試（待 Codex 獨立驗收）**：
+- **M2-04-B 開發已提交，但 Codex 獨立驗收未通過（Request Changes）**：P2 為 Search API 持有 Qdrant 管理簽章密鑰；原定 B2／B3 真實整合證據不足，B4 初始驗權 DB 故障回應待實測。[AGY 修正與複驗交接](M2-04-B-CODEX-REVIEW-HANDOFF.md)。以下為開發端原提交的實作與證據，不能視為已通過獨立驗收：
   - 單一 Hybrid Build 已重用既有 `VectorIndexWorker`、`SystemdEmbeddingExecutor`、Permit、Fence、Manifest 與對帳生命週期完成接線；以向前 Migration `0023_m2_04_hybrid_and_search` 註冊 `hybrid_v1` BGE-M3、擴充 `manifest_chunks` 稀疏向量儲存、接線至 `document_publication.hybrid_build_evidence`，並完整保留 `dense_v1` 雜湊、點位、存量與重播相容。
   - `POST /api/v1/knowledge/search` 已實作，使用 Qdrant 1.13.6 Query API（同一 Collection 過濾 `prefetch` + RRF，且每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT），並透過 `knowledge_auth.py` 兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）於 PostgreSQL 權威核對 Tenant、Session、Membership、Role、ACL、已發布 build／revision、point 與 Chunk。
   - 舊版 `0022` 三種環境狀態皆已覆蓋，含保留存量之舊版 `0022 -> 0023` 向前升級並冪等重套修正後 `list_authorized_publications` / `verify_query_chunks`。

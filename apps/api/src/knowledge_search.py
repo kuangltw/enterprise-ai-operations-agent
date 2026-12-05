@@ -8,17 +8,20 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import http.client
 import json
+import math
 from pathlib import Path
+import re
+import socket
 import threading
-import time
 from typing import Any, Protocol
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request
-import jwt
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import AuthError, Principal, get_current_user, get_db
@@ -36,6 +39,7 @@ from .knowledge_auth import (
     list_authorized_publications,
     verify_query_chunks,
 )
+from .qdrant_token_broker import QdrantBrokerConfigurationError, validate_uds_path
 from .qdrant_vector_store import (
     QdrantCollectionConfig,
     QdrantStoreError,
@@ -211,24 +215,117 @@ def get_query_embedder() -> QueryEmbedder:
         return _cached_embedder
 
 
-def _mint_readonly_qdrant_token(collection_name: str) -> str:
-    """簽發短效（<= 60s）單一 collection 唯讀 JWT，嚴禁靜態共用權杖或寫刪權限。"""
-    if not settings.qdrant_jwt_secret:
-        raise KnowledgeDependencyUnavailable("尚未設定 Qdrant 唯讀存取憑證")
-    now = int(time.time())
-    payload = {
-        "exp": now + 60,
-        "access": [{"collection": collection_name, "access": "r"}],
-    }
-    return jwt.encode(payload, settings.qdrant_jwt_secret, algorithm="HS256")
+_JWS_COMPACT_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+_MAX_BROKER_RESPONSE_BYTES = 4096
+_MAX_SEARCH_TIMEOUT_SECONDS = 25.0
+_BROKER_IO_MAX_TIMEOUT_SECONDS = 2.0
+_ALLOWED_PLAIN_QDRANT_HOSTS = frozenset({"qdrant", "localhost", "127.0.0.1", "::1"})
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """透過受控 Unix Domain Socket 與獨立 Qdrant Token Broker 通訊。"""
+
+    def __init__(self, socket_path: Path, timeout: float) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._socket_path = socket_path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(str(self._socket_path))
+        except Exception:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+def _validated_search_timeout() -> float:
+    timeout = settings.knowledge_search_timeout_seconds
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool):
+        raise KnowledgeDependencyUnavailable("知識庫查詢逾時設定無效")
+    timeout_f = float(timeout)
+    if not math.isfinite(timeout_f) or timeout_f <= 0.0 or timeout_f > _MAX_SEARCH_TIMEOUT_SECONDS:
+        raise KnowledgeDependencyUnavailable("知識庫查詢逾時設定超出安全上限")
+    return timeout_f
+
+
+def _validated_qdrant_url() -> str:
+    raw_url = settings.qdrant_url
+    if not raw_url or not raw_url.strip():
+        raise KnowledgeDependencyUnavailable("尚未設定 Qdrant 服務位址")
+    parsed = urlparse(raw_url.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host not in _ALLOWED_PLAIN_QDRANT_HOSTS:
+        raise KnowledgeDependencyUnavailable("非本機 Qdrant 連線必須使用 HTTPS")
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise KnowledgeDependencyUnavailable("Qdrant 服務位址格式無效")
+    return raw_url.strip()
+
+
+def _fetch_readonly_qdrant_token(tenant_id: UUID, model_spec_hash: str, *, expected_collection: str) -> str:
+    """自獨立 Unix Domain Socket Broker 取得單一 collection 之短效唯讀 JWT。"""
+    raw_socket = settings.qdrant_token_broker_socket
+    if not raw_socket:
+        raise KnowledgeDependencyUnavailable("尚未設定 Qdrant 唯讀權杖 Broker")
+    try:
+        socket_path = validate_uds_path(raw_socket, must_exist=True)
+    except QdrantBrokerConfigurationError as exc:
+        raise KnowledgeDependencyUnavailable("Qdrant 唯讀權杖通道設定無效") from exc
+
+    search_timeout = _validated_search_timeout()
+    io_timeout = min(_BROKER_IO_MAX_TIMEOUT_SECONDS, search_timeout)
+    payload = json.dumps(
+        {"tenant_id": str(tenant_id).lower(), "model_spec_hash": model_spec_hash},
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    conn = _UnixHTTPConnection(socket_path, timeout=io_timeout)
+    try:
+        conn.request(
+            "POST",
+            "/v1/tokens/read",
+            body=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(payload)),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        raw_body = resp.read(_MAX_BROKER_RESPONSE_BYTES + 1)
+    except Exception as exc:
+        raise KnowledgeDependencyUnavailable("無法自 Qdrant 權杖 Broker 取得憑證") from exc
+    finally:
+        conn.close()
+
+    if resp.status != 200 or len(raw_body) > _MAX_BROKER_RESPONSE_BYTES:
+        raise KnowledgeDependencyUnavailable("Qdrant 權杖 Broker 拒絕或回應異常")
+    try:
+        data = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise KnowledgeDependencyUnavailable("Qdrant 權杖 Broker 回應格式無效") from exc
+    if not isinstance(data, dict):
+        raise KnowledgeDependencyUnavailable("Qdrant 權杖 Broker 回應結構異常")
+    token = data.get("token")
+    collection = data.get("collection")
+    if type(token) is not str or not _JWS_COMPACT_RE.fullmatch(token):
+        raise KnowledgeDependencyUnavailable("Qdrant 唯讀權杖格式無效")
+    if type(collection) is not str or collection != expected_collection:
+        raise KnowledgeDependencyUnavailable("Qdrant 唯讀權杖集合綁定不符")
+    return token
 
 
 def get_qdrant_search_store(tenant_id: UUID, model_spec_hash: str) -> QdrantVectorStore:
-    """建立僅綁定單一租戶、單一 Hybrid Collection 與唯讀權限的 Qdrant 客戶端。"""
-    if not settings.qdrant_url:
-        raise KnowledgeDependencyUnavailable("尚未設定 Qdrant 服務位址")
+    """建立僅綁定單一租戶、單一 Hybrid Collection 與受限唯讀憑證的 Qdrant 客戶端。"""
+    base_url = _validated_qdrant_url()
+    timeout_seconds = _validated_search_timeout()
     collection_name = f"vec_{tenant_id.hex}_{model_spec_hash[:12]}"
-    token = _mint_readonly_qdrant_token(collection_name)
+    token = _fetch_readonly_qdrant_token(
+        tenant_id,
+        model_spec_hash,
+        expected_collection=collection_name,
+    )
     config = QdrantCollectionConfig(
         collection_name=collection_name,
         tenant_id=str(tenant_id),
@@ -238,10 +335,10 @@ def get_qdrant_search_store(tenant_id: UUID, model_spec_hash: str) -> QdrantVect
         profile_version="hybrid_v1",
     )
     return QdrantVectorStore(
-        base_url=settings.qdrant_url,
+        base_url=base_url,
         api_token=token,
         config=config,
-        timeout_seconds=settings.knowledge_search_timeout_seconds,
+        timeout_seconds=timeout_seconds,
     )
 
 
@@ -385,7 +482,7 @@ def search_knowledge(
         pubs = list_authorized_publications(
             db, context.tenant_id, principal.user_id, principal.session_id
         )
-    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, DBAPIError) as exc:
+    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
         raise _map_auth_or_db_error(exc) from exc
 
     if not pubs:
@@ -454,7 +551,7 @@ def search_knowledge(
             candidate_refs,
             strict_all=False,
         )
-    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, DBAPIError) as exc:
+    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
         raise _map_auth_or_db_error(exc) from exc
 
     if not fetched:
@@ -480,7 +577,7 @@ def search_knowledge(
             final_refs,
             strict_all=True,
         )
-    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, DBAPIError) as exc:
+    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
         raise _map_auth_or_db_error(exc) from exc
 
     items = [

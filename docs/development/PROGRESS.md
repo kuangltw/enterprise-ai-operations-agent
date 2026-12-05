@@ -1,5 +1,11 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-04-B Codex 獨立驗收與 AGY 修正交接
+
+- 候選 `39837171554fc909a7f009982eb69589b64e8d0b`、基線 `93384aa2d21790a3f7000f6f0ea04effdb83c860`：**Request Changes**。安全覆核確認 P2：API 持有 Qdrant 管理簽章主密鑰；B2／B3 原定整合驗收案例未齊；B4 初始驗權 DB 故障的 503 契約待實測。[完整發現與 AGY 交接](M2-04-B-CODEX-REVIEW-HANDOFF.md)。
+- Codex 獨立回歸 **84 passed、17 subtests passed**；本輪未重跑真實服務整合或模型對照。架構與安全角色依唯讀角色指令完成差異審查；實際模型及工具層級唯讀證據未核對，不以此宣稱完成符合政策的最終複驗。
+- 本輪交接文件風險評估：僅記錄審查結果，不改產品、安全契約或 Migration；強制條件未命中，三個加分項各 0，合計 0。主代理檢查文件差異；未執行產品測試、未推送、合併或部署。
+
 
 ## 2026-12-03 M2-04-B 實作與獨立覆核（dev/m2-04）
 
@@ -1102,3 +1108,17 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 原始 ADR 要求硬截止、獨立終止回收及未知結果對帳，但未指定持久 intent 狀態機；新的 SQL 草稿及 timerfd 元件均為未接入候選，不能當成額外驗收條件。systemd 合成程序群實測與 Compose 整合工作見 M2-02-COMPOSE-INTEGRATION.md。
 - Parser 正式啟動與獨立硬截止、回收仍未完成；未放行 Worker、發布或 Cleaner DELETE。未推送；現有非本輪未提交交接文件保留。
 - 交接停止原因：主人要求停止並提交推送；停止前官方五小時額度剩餘 17%。未遭平台安全攔截；子代理在受限沙箱無法直接使用 WSL，主代理獲准後已執行隔離測試。Parser 監督及正式 Compose 整合仍未完成，未啟用的計時元件、SQL 草稿及 systemd probe 作為 WIP 保存。
+
+## 2026-12-05 M2-04-B 修正接續（Windows 工作樹，未提交，暫停待放行審查）
+
+- 承接 HEAD `3983717`，保留前輪 WSL AGY 未提交修正（Token Broker UDS、B2/B3/B4 測試）。本輪補：Broker `SO_PEERCRED` 缺失 fail-closed、拒絕 nobody/nogroup、`socket_mode` 不得含 world／執行位元、secret 不入 `repr`、Search 端強制比對 `collection`，並新增 Broker 硬化單元測試。WSL 單元／契約 9 套件 **87 passed、17 subtests passed**（`/tmp/eaia-b-venv`）。
+- 內建 AGY `pro` 唯讀審查（規則更新前執行，來源：本對話內建子代理，非 `hc`）：Security Reviewer `ed3cfe6d` CONDITIONAL PASS（P2×3、P3×5）；Architect `23e61d88` CONDITIONAL PASS（P2×1、P3×5）。僅供參考，不可作放行依據。
+- **阻礙**：(1) 無可驗證的 `hc` 唯讀高階審查終端（`hc templates` 為空）；(2) 真實 PostgreSQL／Qdrant／BGE-M3 整合未重跑：Docker Desktop 引擎無法啟動（`com.docker.service` 無權限）、`/tmp/eaia-models` 已清空且缺 `seccomp.h`；(3) AGY 額度 429。B2／B3／B4 真實服務證據仍為待驗，未提交。
+
+- **2026-12-05 真實整合實測（Windows Docker 29.9.3，WSL 執行；一次性 `postgres:16-alpine` x2 升至 0023、`qdrant/qdrant:v1.13.6` `JWT_RBAC=true`，容器於結束後移除、無資料卷）**：`tests/test_m2_04_b_postgres_qdrant.py tests/test_m2_04_a_postgres.py` **10 passed、0 skipped**（53.17s），含 B1 真實 BGE-M3、B2（部分寫入／缺 Sparse／缺 Dense／向量錯配／寫入回覆遺失對帳與發布 409）、B3（獨立 UDS Broker 子程序、未發布 v2／舊版／admin-only 文件／偽候選／跨租戶／不取文／撤權回空、唯讀憑證寫刪與跨集合 403）、B4（不可達 PostgreSQL 回 503 且無連線字串洩漏）、舊版 0022→0023 升級與 A 套件。資產為還原的固定 revision 模型與本機編譯之 `libindex_parser_guard.so`（`systemd --user`）。此為開發端實測，待 hc 雙角色（t3f／t3g）審查後方可提交。
+
+## 2026-12-05 M2-04-B 本機 WIP 交接
+
+- AGY 額度用盡，依主人指示保存本機 WIP。基準為 `3983717`。Architect 與 Security Reviewer 已透過 hc 使用 GPT-6.1-Sol high 唯讀靜態審查，均要求修正。本次僅保存待修差異與證據，M2-04-B 仍未驗收。
+- 續作先以 `git show --stat HEAD` 確認 WIP，再讀本節及 M2-04-B-CODEX-REVIEW-HANDOFF.md。三項 P2 待修：先驗證 Broker 組態並防止重疊實例移除其他實例的 socket；Search API 核對可信 Broker 身分及受控 socket 目錄；將預期的 UDS 路徑查核錯誤轉為去識別的 503。以不同服務帳號補主密鑰隔離證據，並分辨同程序對帳與跨程序重啟測試的涵蓋範圍。
+- 上一輪的 10 項整合測試證據見上段。修正後重跑受影響的單元、契約與隔離整合測試，交回 Architect 和 Security Reviewer 針對最終差異重驗，再由 Codex 獨立驗收。待驗期間不得推送、合併或部署。

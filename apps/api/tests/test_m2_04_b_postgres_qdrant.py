@@ -667,66 +667,372 @@ def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_restart_reconcile(t
     assert rec_bad.readback_outcome == "point_mismatch"
 
 
-def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_path, monkeypatch):
+def test_b2_real_worker_missing_dense_mismatch_and_unknown_write_reconcile_rejects_publish(tmp_path):
+    """B2 真實 PostgreSQL + Qdrant + Worker：缺 Dense、向量錯配與寫入回覆遺失對帳與發布拒絕。"""
     admin_engine = create_engine(_admin_url())
     hybrid_spec = _load_spec(_HYBRID_MANIFEST)
+    base_url = _admin_url()
+
+    def _run_fault_case(case_name: str, mode: str):
+        src = _create_completed_source(admin_engine, role="staff")
+        tid, uid, doc_id, ver_id = src["tenant_id"], src["actor_id"], src["document_id"], src["version_id"]
+        with admin_engine.begin() as conn:
+            _insert_text_chunks(conn, src, [(0, 1, 1, f"B2 故障對帳測試條文 {case_name}")])
+            job_id = _accept_job(conn, src["runtime_role"], src, model_hash=hybrid_spec.spec_hash).job_id
+            w_role = f"vw_b2_{case_name}_{uuid4().hex[:6]}"
+            _register_worker(conn, w_role, tid)
+            s_owner = uuid4()
+            conn.execute(
+                text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
+                {"s": str(s_owner), "u": str(uid)},
+            )
+
+        w_url = f"{base_url.split('://')[0]}://{w_role}:probe-password@{base_url.split('@', 1)[1]}"
+        w_engine = create_engine(w_url, echo=False, hide_parameters=True)
+        col = f"vec_{tid.hex}_{hybrid_spec.spec_hash[:12]}"
+        _precreate_collection_as_admin(col, profile_version="hybrid_v1")
+        store = QdrantVectorStore(
+            base_url=_qdrant_url(),
+            api_token=_mint_rw_jwt(_qdrant_secret(), col),
+            config=QdrantCollectionConfig(
+                collection_name=col,
+                tenant_id=str(tid),
+                model_spec_hash=hybrid_spec.spec_hash,
+                dimensions=1024,
+                profile_version="hybrid_v1",
+            ),
+        )
+        dep = SystemdEmbeddingDeployment(
+            mode="user",
+            allow_user_mode_for_tests=True,
+            model_dir=str(_HYBRID_MODEL_DIR),
+            manifest_path=str(_HYBRID_MANIFEST),
+            state_dir=_make_state_dir(tmp_path / f"b2_{case_name}"),
+            guard_so=str(_GUARD_SO),
+        )
+        worker = VectorIndexWorker(
+            db_engine=w_engine,
+            model_spec=hybrid_spec,
+            qdrant_store=store,
+            systemd_deployment=dep,
+            allow_user_mode_for_tests=True,
+        )
+
+        orig_upsert = store.upsert_manifest_batch
+        upsert_calls = {"count": 0}
+        corrupted = {"done": False}
+
+        class _SimulatedUnknownCrash(BaseException):
+            pass
+
+        def _wrapped_upsert(manifest, bs, be):
+            upsert_calls["count"] += 1
+            if mode == "unknown_write":
+                orig_upsert(manifest, bs, be)
+                raise _SimulatedUnknownCrash("simulated lost HTTP response / crash after write")
+            orig_upsert(manifest, bs, be)
+            if not corrupted["done"]:
+                corrupted["done"] = True
+                pt = manifest.chunks[0]
+                base_payload = {
+                    "tenant_id": manifest.tenant_id,
+                    "document_id": manifest.document_id,
+                    "version_id": manifest.version_id,
+                    "storage_generation": manifest.storage_generation,
+                    "build_id": str(manifest.build_id),
+                    "model_spec_hash": manifest.model_spec_hash,
+                    "source_completion_hash": manifest.source_completion_hash,
+                    "manifest_hash": manifest.manifest_hash,
+                    "parser_version": manifest.parser_version,
+                    "chunker_version": manifest.chunker_version,
+                    "chunk_index": pt.index,
+                    "page_start": pt.page_start,
+                    "page_end": pt.page_end,
+                    "content_hash": pt.content_hash,
+                }
+                sparse_vals = list(struct.unpack(f"<{len(pt.sparse_indices or ())}f", pt.sparse_values_bytes or b""))
+                if mode == "missing_dense":
+                    # 僅保留 sparse 向量、刻意移除 dense 向量
+                    vec_payload = {"sparse": {"indices": list(pt.sparse_indices or ()), "values": sparse_vals}}
+                else:
+                    # dense 第一維篡改為錯誤數值造成向量錯配
+                    bad_dense = list(struct.unpack(f"<{len(pt.vector_bytes) // 4}f", pt.vector_bytes))
+                    bad_dense[0] = -bad_dense[0] if bad_dense[0] != 0.0 else 0.5
+                    vec_payload = {
+                        "dense": bad_dense,
+                        "sparse": {"indices": list(pt.sparse_indices or ()), "values": sparse_vals},
+                    }
+                store._request(
+                    "PUT",
+                    f"/collections/{col}/points?wait=true",
+                    {"points": [{"id": str(pt.point_id), "vector": vec_payload, "payload": base_payload}]},
+                )
+
+        store.upsert_manifest_batch = _wrapped_upsert  # type: ignore[method-assign]
+
+        rt_url = f"{base_url.split('://')[0]}://{src['runtime_role']}:{src['runtime_pw']}@{base_url.split('@', 1)[1]}"
+        rt_engine = create_engine(rt_url)
+
+        def _override_db():
+            with rt_engine.connect() as c:
+                yield c
+
+        try:
+            if mode == "unknown_write":
+                with pytest.raises(_SimulatedUnknownCrash):
+                    worker.process_job(job_id, lease_ttl_seconds=90)
+            else:
+                res = worker.process_job(job_id, lease_ttl_seconds=90)
+            with admin_engine.connect() as conn:
+                job_row = conn.execute(
+                    text("SELECT status, current_build_id, current_lease_id, completed_build_id FROM vector_index.jobs WHERE id = :j"),
+                    {"j": str(job_id)},
+                ).mappings().one()
+                if mode in ("missing_dense", "vector_mismatch"):
+                    assert res.status == "mismatch"
+                    assert job_row["status"] in ("failed", "retry_wait")
+                    assert job_row["completed_build_id"] is None
+                    op_row = conn.execute(
+                        text("SELECT state, readback_outcome FROM vector_index.operations WHERE job_id = :j ORDER BY batch_start LIMIT 1"),
+                        {"j": str(job_id)},
+                    ).mappings().one()
+                    assert op_row["state"] == "mismatch"
+                    assert op_row["readback_outcome"] == "point_mismatch"
+                    bld_id = res.build_id
+                    assert conn.execute(
+                        text("SELECT state FROM vector_index.builds WHERE id = :b"),
+                        {"b": str(bld_id)},
+                    ).scalar_one() == "abandoned"
+                else:
+                    # unknown_write 寫入後未收到回覆且尚未對帳 -> 保留 processing + frozen，未完成亦不可發布
+                    assert job_row["status"] == "processing"
+                    assert job_row["completed_build_id"] is None
+                    bld_id = job_row["current_build_id"]
+                    lease_row = conn.execute(
+                        text("SELECT lease_token, source_generation FROM vector_index.leases WHERE lease_id = :l"),
+                        {"l": str(job_row["current_lease_id"])},
+                    ).mappings().one()
+
+                # 未核驗／錯配時必無 hybrid_build_evidence 且 publish 必遭 409 拒絕
+                assert conn.execute(
+                    text("SELECT 1 FROM document_publication.hybrid_build_evidence WHERE build_id = :b"),
+                    {"b": str(bld_id)},
+                ).first() is None
+
+            app.dependency_overrides[get_db] = _override_db
+            client = TestClient(app)
+            owner_tok = issue_access_token(uid, s_owner, os.environ["JWT_SIGNING_KEY"]).token
+            pub_reject = client.post(
+                f"/api/v1/documents/{doc_id}/versions/{ver_id}/publish",
+                headers={"Authorization": f"Bearer {owner_tok}", "X-Tenant-ID": str(tid)},
+                json={"build_id": str(bld_id), "expected_publication_revision": 0},
+            )
+            assert pub_reject.status_code == 409
+
+            if mode == "unknown_write":
+                # 重啟對帳應讀回原 Manifest 且不重送 upsert，完成後始可發布
+                calls_before = upsert_calls["count"]
+                rec_res = worker.reconcile_unfinished_operation(
+                    job_id=job_id,
+                    lease_token=lease_row["lease_token"],
+                    build_id=bld_id,
+                    source_generation=lease_row["source_generation"],
+                )
+                assert rec_res.status == "completed"
+                assert upsert_calls["count"] == calls_before
+                with admin_engine.connect() as conn:
+                    assert conn.execute(
+                        text("SELECT 1 FROM document_publication.hybrid_build_evidence WHERE build_id = :b"),
+                        {"b": str(bld_id)},
+                    ).first() is not None
+                pub_ok = client.post(
+                    f"/api/v1/documents/{doc_id}/versions/{ver_id}/publish",
+                    headers={"Authorization": f"Bearer {owner_tok}", "X-Tenant-ID": str(tid)},
+                    json={"build_id": str(bld_id), "expected_publication_revision": 0},
+                )
+                assert pub_ok.status_code == 200
+        finally:
+            app.dependency_overrides.clear()
+            rt_engine.dispose()
+            w_engine.dispose()
+
+    _run_fault_case("miss_dense", "missing_dense")
+    _run_fault_case("vec_mismatch", "vector_mismatch")
+    _run_fault_case("unk_write", "unknown_write")
+
+
+def _create_completed_doc_or_version_in_tenant(
+    admin_engine,
+    rt_engine,
+    *,
+    tenant_id,
+    actor_id,
+    session_id,
+    runtime_role: str,
+    runtime_pw: str,
+    document_id=None,
+) -> dict:
+    """於既有租戶內建立新文件或既有文件之新版本，並完成模擬解析工作供 Hybrid Worker 領用。"""
+    from io import BytesIO
+    from sqlalchemy.orm import Session
+    from src.document_uploads import UploadRequest, VersionUploadRequest, claim_upload, claim_version_upload, finish_upload
+    from src.object_storage import prepare_pdf
+    from test_index_auth_consume_postgres import _create_service_login
+
+    pdf = prepare_pdf(BytesIO(b"%PDF-1.4\nsynthetic-m2-04-b-doc"))
+    idem_key = uuid4()
+    with Session(rt_engine) as db:
+        if document_id is None:
+            req = UploadRequest(
+                tenant_id=tenant_id,
+                user_id=actor_id,
+                session_id=session_id,
+                request_id=idem_key,
+                title=f"doc-{idem_key.hex[:8]}",
+                pdf=pdf,
+            )
+            att = claim_upload(db, req)
+            finish_upload(db, req, att, verified=True)
+            doc_id = att.document_id
+        else:
+            req_v = VersionUploadRequest(
+                tenant_id=tenant_id,
+                user_id=actor_id,
+                session_id=session_id,
+                document_id=document_id,
+                request_id=idem_key,
+                pdf=pdf,
+            )
+            att = claim_version_upload(db, req_v)
+            finish_upload(db, req_v, att, verified=True)
+            doc_id = document_id
+
+    comp_hash = sha256(f"comp-{att.version_id}".encode()).hexdigest()
+    with admin_engine.begin() as conn:
+        _, _, binding = _create_service_login(conn, tenant_id, "index_broker")
+        acc = conn.execute(
+            text("SELECT * FROM index_auth_grant.accepted WHERE version_id = :v"),
+            {"v": str(att.version_id)},
+        ).mappings().one()
+        conn.execute(
+            text("""
+                UPDATE public.document_index_jobs
+                SET status = 'completed', lease_token = :token, lease_generation = :generation,
+                    lease_binding_id = :binding, lease_expires_at = clock_timestamp() + interval '1 hour',
+                    completion_hash = :digest
+                WHERE id = :job
+            """),
+            {"token": uuid4(), "generation": uuid4(), "binding": binding, "digest": comp_hash, "job": acc["job_id"]},
+        )
+    return {
+        "tenant_id": tenant_id,
+        "actor_id": actor_id,
+        "document_id": doc_id,
+        "version_id": acc["version_id"],
+        "job_id": acc["job_id"],
+        "generation": acc["generation"],
+        "completion_hash": comp_hash,
+        "runtime_role": runtime_role,
+        "runtime_pw": runtime_pw,
+    }
+
+
+def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_path, monkeypatch):
+    """B3/B4 真實整合：獨立 UDS Token Broker 隔離、未發布 v2、舊版 v1、無權 Doc2、偽候選、跨租戶、不取文與 DB 斷線 503。"""
+    import tempfile
+    from sqlalchemy.orm import Session
+
+    admin_engine = create_engine(_admin_url())
+    hybrid_spec = _load_spec(_HYBRID_MANIFEST)
+    base_url = _admin_url()
 
     src1 = _create_completed_source(admin_engine, role="staff")
-    t1, u1_owner, d1_id, d1_v1_id, p1_id = src1["tenant_id"], src1["actor_id"], src1["document_id"], src1["version_id"], src1["job_id"]
+    t1, u1_owner, d1_id, d1_v1_id = src1["tenant_id"], src1["actor_id"], src1["document_id"], src1["version_id"]
     src2 = _create_completed_source(admin_engine, role="staff")
-    t2, u2_owner, d2_id, d2_v1_id, p2_id = src2["tenant_id"], src2["actor_id"], src2["document_id"], src2["version_id"], src2["job_id"]
-    with admin_engine.begin() as conn:
-        # Tenant 1: Owner (staff) 上傳 Doc1 (v1 發布, v2 未發布) 與 Doc2 (admin-only, viewer 無權)
-        _insert_text_chunks(conn, src1, [(0, 1, 1, "租戶一第一版已發布庫存缺貨規範")])
-        j1_id = _accept_job(conn, src1["runtime_role"], src1, model_hash=hybrid_spec.spec_hash).job_id
+    t2, u2_owner, d2_t2_id, d2_t2_v1_id = src2["tenant_id"], src2["actor_id"], src2["document_id"], src2["version_id"]
 
-        # 建立 viewer 使用者（同租戶 t1）
-        u1_viewer = uuid4()
-        s1_viewer = uuid4()
-        conn.execute(
-            text("INSERT INTO public.users (id, email, password_hash, status) VALUES (:u, :e, 'hash', 'active')"),
-            {"u": str(u1_viewer), "e": f"viewer-{u1_viewer.hex[:8]}@example.invalid"},
-        )
-        conn.execute(
-            text("INSERT INTO public.memberships (tenant_id, user_id, role) VALUES (:t, :u, 'viewer')"),
-            {"t": str(t1), "u": str(u1_viewer)},
-        )
-        conn.execute(
-            text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
-            {"s": str(s1_viewer), "u": str(u1_viewer)},
-        )
-        # 授與 Doc1 viewer 角色 ACL
+    with admin_engine.begin() as conn:
+        _insert_text_chunks(conn, src1, [(0, 1, 1, "租戶一第一版已發布庫存缺貨規範")])
+        j1_v1_id = _accept_job(conn, src1["runtime_role"], src1, model_hash=hybrid_spec.spec_hash).job_id
+
+        # 同租戶 t1 的 viewer 與 admin
+        u1_viewer, s1_viewer = uuid4(), uuid4()
+        u1_admin, s1_admin = uuid4(), uuid4()
+        for uid, sid, role, prefix in [
+            (u1_viewer, s1_viewer, "viewer", "viewer"),
+            (u1_admin, s1_admin, "admin", "admin"),
+        ]:
+            conn.execute(
+                text("INSERT INTO public.users (id, email, password_hash, status) VALUES (:u, :e, 'hash', 'active')"),
+                {"u": str(uid), "e": f"{prefix}-{uid.hex[:8]}@example.invalid"},
+            )
+            conn.execute(
+                text("INSERT INTO public.memberships (tenant_id, user_id, role) VALUES (:t, :u, :r)"),
+                {"t": str(t1), "u": str(uid), "r": role},
+            )
+            conn.execute(
+                text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
+                {"s": str(sid), "u": str(uid)},
+            )
+
+        # Doc1 僅授與 viewer 角色 ACL（Doc2 將為 admin-only）
         conn.execute(
             text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'viewer')"),
             {"t": str(t1), "d": str(d1_id)},
         )
-        # Owner session
         s1_owner = uuid4()
         conn.execute(
             text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
             {"s": str(s1_owner), "u": str(u1_owner)},
         )
 
-        # Tenant 2: 獨立租戶文件
-        _insert_text_chunks(conn, src2, [(0, 1, 1, "租戶二機密庫存規範絕不可跨租戶洩漏")])
+        # Tenant 2 文件亦完成並將正式發布
+        _insert_text_chunks(conn, src2, [(0, 1, 1, "租戶二已發布庫存缺貨規範絕不可跨租戶洩漏")])
         j2_id = _accept_job(conn, src2["runtime_role"], src2, model_hash=hybrid_spec.spec_hash).job_id
+        s2_owner = uuid4()
+        conn.execute(
+            text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
+            {"s": str(s2_owner), "u": str(u2_owner)},
+        )
 
+    rt1_url = f"{base_url.split('://')[0]}://{src1['runtime_role']}:{src1['runtime_pw']}@{base_url.split('@', 1)[1]}"
+    rt1_engine = create_engine(rt1_url)
+    rt2_url = f"{base_url.split('://')[0]}://{src2['runtime_role']}:{src2['runtime_pw']}@{base_url.split('@', 1)[1]}"
+    rt2_engine = create_engine(rt2_url)
+
+    # 實際建立同租戶 Doc2（admin-only，完成索引並發布）；v2 將於 v1 發布後才建立並索引以對齊 document_epoch
+    src1_doc2 = _create_completed_doc_or_version_in_tenant(
+        admin_engine, rt1_engine,
+        tenant_id=t1, actor_id=u1_owner, session_id=s1_owner,
+        runtime_role=src1["runtime_role"], runtime_pw=src1["runtime_pw"],
+        document_id=None,
+    )
+    with admin_engine.begin() as conn:
+        _insert_text_chunks(conn, src1_doc2, [(0, 1, 1, "租戶一管理員專用庫存缺貨規範機密條文")])
+        j1_doc2_id = _accept_job(conn, src1["runtime_role"], src1_doc2, model_hash=hybrid_spec.spec_hash).job_id
+        conn.execute(
+            text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'admin')"),
+            {"t": str(t1), "d": str(src1_doc2["document_id"])},
+        )
         w1_role, w1_pw = f"vw_s1_{uuid4().hex[:8]}", "probe-password"
         w2_role, w2_pw = f"vw_s2_{uuid4().hex[:8]}", "probe-password"
         _register_worker(conn, w1_role, t1)
         _register_worker(conn, w2_role, t2)
 
-    base_url = _admin_url()
     w1_url = f"{base_url.split('://')[0]}://{w1_role}:{w1_pw}@{base_url.split('@', 1)[1]}"
     w2_url = f"{base_url.split('://')[0]}://{w2_role}:{w2_pw}@{base_url.split('@', 1)[1]}"
 
     col1 = f"vec_{t1.hex}_{hybrid_spec.spec_hash[:12]}"
     col2 = f"vec_{t2.hex}_{hybrid_spec.spec_hash[:12]}"
-    for w_url, t_id, j_id, col in [(w1_url, t1, j1_id, col1), (w2_url, t2, j2_id, col2)]:
-        _precreate_collection_as_admin(col, profile_version="hybrid_v1")
+    _precreate_collection_as_admin(col1, profile_version="hybrid_v1")
+    _precreate_collection_as_admin(col2, profile_version="hybrid_v1")
+
+    qdrant_secret = _qdrant_secret()
+
+    def _run_worker(w_url: str, t_id, j_id, col: str, tag: str):
         st = QdrantVectorStore(
             base_url=_qdrant_url(),
-            api_token=_mint_rw_jwt(_qdrant_secret(), col),
+            api_token=_mint_rw_jwt(qdrant_secret, col),
             config=QdrantCollectionConfig(
                 collection_name=col,
                 tenant_id=str(t_id),
@@ -740,86 +1046,305 @@ def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_pat
             allow_user_mode_for_tests=True,
             model_dir=str(_HYBRID_MODEL_DIR),
             manifest_path=str(_HYBRID_MANIFEST),
-            state_dir=_make_state_dir(tmp_path / f"s_{t_id.hex[:6]}"),
+            state_dir=_make_state_dir(tmp_path / f"s_{tag}"),
             guard_so=str(_GUARD_SO),
         )
-        wk = VectorIndexWorker(
-            db_engine=create_engine(w_url, echo=False, hide_parameters=True),
-            model_spec=hybrid_spec,
-            qdrant_store=st,
-            systemd_deployment=dep,
-            allow_user_mode_for_tests=True,
-        )
-        res = wk.process_job(j_id, lease_ttl_seconds=90)
-        assert res.status == "completed"
-        if t_id == t1:
-            b1_id = res.build_id
-        else:
-            b2_id = res.build_id
-
-    # 驗證唯讀 Qdrant JWT 不可執行 PUT/DELETE（必回 403）
-    ro_tok = _mint_ro_jwt(_qdrant_secret(), col1)
-    req_del = urllib_request.Request(
-        f"{_qdrant_url()}/collections/{col1}",
-        headers={"api-key": ro_tok},
-        method="DELETE",
-    )
-    with pytest.raises(urllib_error.HTTPError) as del_err:
-        urllib_request.urlopen(req_del, timeout=5)
-    assert del_err.value.code == 403
-
-    # 發布 Doc1 v1（使用 agent_runtime 角色連線）
-    rt1_url = f"{base_url.split('://')[0]}://{src1['runtime_role']}:{src1['runtime_pw']}@{base_url.split('@', 1)[1]}"
-    rt1_engine = create_engine(rt1_url)
-
-    def _override_db1():
-        with rt1_engine.connect() as c:
-            yield c
-
-    app.dependency_overrides[get_db] = _override_db1
-    client = TestClient(app)
-    try:
-        owner_tok = issue_access_token(u1_owner, s1_owner, os.environ["JWT_SIGNING_KEY"]).token
-        assert client.post(
-            f"/api/v1/documents/{d1_id}/versions/{d1_v1_id}/publish",
-            headers={"Authorization": f"Bearer {owner_tok}", "X-Tenant-ID": str(t1)},
-            json={"build_id": str(b1_id), "expected_publication_revision": 0},
-        ).status_code == 200
-
-        # 配置 Search API 真實 Qdrant 與真實 BGE-M3 ONNX
-        monkeypatch.setattr(search_settings, "qdrant_url", _qdrant_url())
-        monkeypatch.setattr(search_settings, "qdrant_jwt_secret", _qdrant_secret())
-        monkeypatch.setattr(search_settings, "knowledge_embedding_model_dir", str(_HYBRID_MODEL_DIR))
-        monkeypatch.setattr(search_settings, "knowledge_embedding_manifest_path", str(_HYBRID_MANIFEST))
-
-        viewer_tok = issue_access_token(u1_viewer, s1_viewer, os.environ["JWT_SIGNING_KEY"]).token
-        resp = client.post(
-            "/api/v1/knowledge/search",
-            headers={"Authorization": f"Bearer {viewer_tok}", "X-Tenant-ID": str(t1)},
-            json={"query": "庫存缺貨規範", "top_k": 5},
-        )
-        assert resp.status_code == 200
-        items = resp.json()["items"]
-        assert len(items) == 1
-        assert items[0]["document_id"] == str(d1_id)
-        assert items[0]["excerpt"] == "租戶一第一版已發布庫存缺貨規範"
-
-        # 撤銷 viewer ACL 後，立即查詢必回空（空與不可見一致）
-        with admin_engine.begin() as conn:
-            conn.execute(
-                text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'viewer'"),
-                {"t": str(t1), "d": str(d1_id)},
+        w_eng = create_engine(w_url, echo=False, hide_parameters=True)
+        try:
+            wk = VectorIndexWorker(
+                db_engine=w_eng,
+                model_spec=hybrid_spec,
+                qdrant_store=st,
+                systemd_deployment=dep,
+                allow_user_mode_for_tests=True,
             )
-        resp_after_revoke = client.post(
-            "/api/v1/knowledge/search",
-            headers={"Authorization": f"Bearer {viewer_tok}", "X-Tenant-ID": str(t1)},
-            json={"query": "庫存缺貨規範", "top_k": 5},
+            res = wk.process_job(j_id, lease_ttl_seconds=90)
+            assert res.status == "completed"
+            return res.build_id
+        finally:
+            w_eng.dispose()
+
+    b1_v1_id = _run_worker(w1_url, t1, j1_v1_id, col1, "t1v1")
+    b1_doc2_id = _run_worker(w1_url, t1, j1_doc2_id, col1, "t1d2")
+    b2_id = _run_worker(w2_url, t2, j2_id, col2, "t2v1")
+
+    # 在 col1 寫入一個未發布之偽候選點位（挑戰 Qdrant prefetch 過濾）
+    fake_cand_point = uuid4()
+    QdrantVectorStore(
+        base_url=_qdrant_url(),
+        api_token=_mint_rw_jwt(_qdrant_secret(), col1),
+        config=QdrantCollectionConfig(
+            collection_name=col1,
+            tenant_id=str(t1),
+            model_spec_hash=hybrid_spec.spec_hash,
+            dimensions=1024,
+            profile_version="hybrid_v1",
+        ),
+    )._request(
+        "PUT",
+        f"/collections/{col1}/points?wait=true",
+        {
+            "points": [
+                {
+                    "id": str(fake_cand_point),
+                    "vector": {"dense": [1.0] + [0.0] * 1023, "sparse": {"indices": [1, 2], "values": [1.0, 1.0]}},
+                    "payload": {
+                        "tenant_id": str(t1),
+                        "document_id": str(uuid4()),
+                        "version_id": str(uuid4()),
+                        "build_id": str(uuid4()),
+                        "chunk_index": 0,
+                    },
+                }
+            ]
+        },
+    )
+
+    # 以獨立 OS 子程序啟動 QdrantTokenBroker，主測試程序環境移除任何 Qdrant 主密鑰
+    monkeypatch.delenv("QDRANT_JWT_SECRET", raising=False)
+    monkeypatch.delenv("QDRANT_BROKER_JWT_SECRET", raising=False)
+    api_dir = str(Path(__file__).resolve().parents[1])
+    with tempfile.TemporaryDirectory(prefix="eaia-qb-") as sock_dir:
+        broker_sock = Path(sock_dir) / "t.sock"
+        broker_proc = subprocess.Popen(
+            [sys.executable, "-m", "src.qdrant_token_broker"],
+            cwd=api_dir,
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": api_dir,
+                "QDRANT_BROKER_JWT_SECRET": qdrant_secret,
+                "QDRANT_BROKER_ALLOWED_MODEL_SPEC_HASHES": hybrid_spec.spec_hash,
+                "QDRANT_BROKER_SOCKET_PATH": str(broker_sock),
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
-        assert resp_after_revoke.status_code == 200
-        assert resp_after_revoke.json()["items"] == []
-    finally:
-        app.dependency_overrides.clear()
-        rt1_engine.dispose()
+        try:
+            deadline = time.monotonic() + 5.0
+            while not broker_sock.exists():
+                if broker_proc.poll() is not None:
+                    raise RuntimeError(f"QdrantTokenBroker exited early: {broker_proc.stderr.read().decode()}")
+                if time.monotonic() > deadline:
+                    raise TimeoutError("QdrantTokenBroker socket startup timed out")
+                time.sleep(0.05)
+
+            monkeypatch.setattr(search_settings, "qdrant_url", _qdrant_url())
+            monkeypatch.setattr(search_settings, "qdrant_token_broker_socket", str(broker_sock))
+            monkeypatch.setattr(search_settings, "knowledge_embedding_model_dir", str(_HYBRID_MODEL_DIR))
+            monkeypatch.setattr(search_settings, "knowledge_embedding_manifest_path", str(_HYBRID_MANIFEST))
+
+            # 1. 取得 API 實際向 Broker 領用之 col1 唯讀憑證，直接向真實 Qdrant JWT_RBAC=true 驗證寫刪與跨租戶全部 403
+            from src.knowledge_search import get_qdrant_search_store
+
+            api_store_col1 = get_qdrant_search_store(t1, hybrid_spec.spec_hash)
+            issued_ro_tok = api_store_col1._api_token
+            for method, path, body in [
+                ("PUT", f"/collections/{col1}/points?wait=true", {"points": []}),
+                ("POST", f"/collections/{col1}/points/delete?wait=true", {"points": [str(fake_cand_point)]}),
+                ("PUT", f"/collections/{col1}", {"vectors": {"dense": {"size": 1024, "distance": "Dot"}}}),
+                ("DELETE", f"/collections/{col1}", None),
+                ("GET", f"/collections/{col2}", None),
+                ("POST", f"/collections/{col2}/points/query", {"limit": 1}),
+            ]:
+                req = urllib_request.Request(
+                    f"{_qdrant_url()}{path}",
+                    data=json.dumps(body).encode() if body is not None else None,
+                    headers={"api-key": issued_ro_tok, **({"Content-Type": "application/json"} if body is not None else {})},
+                    method=method,
+                )
+                with pytest.raises(urllib_error.HTTPError) as http_err:
+                    urllib_request.urlopen(req, timeout=5)
+                assert http_err.value.code == 403
+
+            # GET /collections 在 Qdrant RBAC 下僅可列出已授權的 col1，絕不可洩漏 col2
+            req_list = urllib_request.Request(f"{_qdrant_url()}/collections", headers={"api-key": issued_ro_tok}, method="GET")
+            try:
+                with urllib_request.urlopen(req_list, timeout=5) as resp_list:
+                    cols_listed = [c["name"] for c in json.loads(resp_list.read().decode())["result"]["collections"]]
+                    assert col2 not in cols_listed
+                    assert set(cols_listed).issubset({col1})
+            except urllib_error.HTTPError as list_err:
+                assert list_err.code == 403
+
+            # 2. 發布 Tenant 1 的 Doc1 v1、Doc2 (admin-only)，以及 Tenant 2 的 Doc_t2（Doc1 v2 維持未發布）
+            def _override_db1():
+                with rt1_engine.connect() as c:
+                    yield c
+
+            def _override_db2():
+                with rt2_engine.connect() as c:
+                    yield c
+
+            app.dependency_overrides[get_db] = _override_db2
+            c2 = TestClient(app)
+            owner2_tok = issue_access_token(u2_owner, s2_owner, os.environ["JWT_SIGNING_KEY"]).token
+            assert c2.post(
+                f"/api/v1/documents/{d2_t2_id}/versions/{d2_t2_v1_id}/publish",
+                headers={"Authorization": f"Bearer {owner2_tok}", "X-Tenant-ID": str(t2)},
+                json={"build_id": str(b2_id), "expected_publication_revision": 0},
+            ).status_code == 200
+
+            app.dependency_overrides[get_db] = _override_db1
+            client = TestClient(app)
+            owner1_tok = issue_access_token(u1_owner, s1_owner, os.environ["JWT_SIGNING_KEY"]).token
+            viewer1_tok = issue_access_token(u1_viewer, s1_viewer, os.environ["JWT_SIGNING_KEY"]).token
+            admin1_tok = issue_access_token(u1_admin, s1_admin, os.environ["JWT_SIGNING_KEY"]).token
+
+            r_pub_v1 = client.post(
+                f"/api/v1/documents/{d1_id}/versions/{d1_v1_id}/publish",
+                headers={"Authorization": f"Bearer {owner1_tok}", "X-Tenant-ID": str(t1)},
+                json={"build_id": str(b1_v1_id), "expected_publication_revision": 0},
+            )
+            assert r_pub_v1.status_code == 200
+            pub_v1_rev = r_pub_v1.json()["publication_revision"]
+            assert client.post(
+                f"/api/v1/documents/{src1_doc2['document_id']}/versions/{src1_doc2['version_id']}/publish",
+                headers={"Authorization": f"Bearer {owner1_tok}", "X-Tenant-ID": str(t1)},
+                json={"build_id": str(b1_doc2_id), "expected_publication_revision": 0},
+            ).status_code == 200
+
+            # 在 v1 發布完成後建立、接受並索引 v2（保留未發布狀態但具備最新 document_epoch 供後續升級發布）
+            src1_v2 = _create_completed_doc_or_version_in_tenant(
+                admin_engine, rt1_engine,
+                tenant_id=t1, actor_id=u1_owner, session_id=s1_owner,
+                runtime_role=src1["runtime_role"], runtime_pw=src1["runtime_pw"],
+                document_id=d1_id,
+            )
+            with admin_engine.begin() as conn:
+                _insert_text_chunks(conn, src1_v2, [(0, 1, 1, "租戶一第二版全新庫存缺貨規範升級內容")])
+                j1_v2_id = _accept_job(conn, src1["runtime_role"], src1_v2, model_hash=hybrid_spec.spec_hash).job_id
+            b1_v2_id = _run_worker(w1_url, t1, j1_v2_id, col1, "t1v2")
+
+            # 包裝 verify_query_chunks 記錄傳入的 candidate_refs，證明禁止取文（非僅回應過濾）
+            from src import knowledge_search as ks_mod
+
+            orig_verify = ks_mod.verify_query_chunks
+            seen_candidate_versions: list = []
+
+            def _spy_verify(db, tenant_id, user_id, session_id, refs, *, strict_all=False):
+                seen_candidate_versions.extend([r.version_id for r in refs])
+                return orig_verify(db, tenant_id, user_id, session_id, refs, strict_all=strict_all)
+
+            monkeypatch.setattr(ks_mod, "verify_query_chunks", _spy_verify)
+
+            # 3. viewer 搜尋：只見 Doc1 v1；絕不見未發布 v2、admin-only Doc2、偽候選或 Tenant 2，亦不取文
+            seen_candidate_versions.clear()
+            r_v1 = client.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {viewer1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "庫存缺貨規範", "top_k": 10},
+            )
+            assert r_v1.status_code == 200
+            assert [it["version_id"] for it in r_v1.json()["items"]] == [str(d1_v1_id)]
+            assert src1_v2["version_id"] not in seen_candidate_versions
+            assert src1_doc2["version_id"] not in seen_candidate_versions
+            assert d2_t2_v1_id not in seen_candidate_versions
+
+            # 4. admin 可查得 Doc2；viewer 查相同專用字詞回空（空與不可見一致）且不取 Doc2 文
+            seen_candidate_versions.clear()
+            r_viewer_doc2 = client.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {viewer1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "管理員專用庫存缺貨規範機密條文", "top_k": 5},
+            )
+            assert r_viewer_doc2.status_code == 200
+            assert all(it["document_id"] != str(src1_doc2["document_id"]) for it in r_viewer_doc2.json()["items"])
+            assert src1_doc2["version_id"] not in seen_candidate_versions
+
+            r_admin_doc2 = client.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {admin1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "管理員專用庫存缺貨規範機密條文", "top_k": 5},
+            )
+            assert r_admin_doc2.status_code == 200
+            assert any(it["document_id"] == str(src1_doc2["document_id"]) for it in r_admin_doc2.json()["items"])
+
+            # 5. Tenant 2 搜尋僅見 Tenant 2 自己文件，絕不見 Tenant 1
+            app.dependency_overrides[get_db] = _override_db2
+            r_t2 = c2.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {owner2_tok}", "X-Tenant-ID": str(t2)},
+                json={"query": "庫存缺貨規範", "top_k": 10},
+            )
+            assert r_t2.status_code == 200
+            assert [it["document_id"] for it in r_t2.json()["items"]] == [str(d2_t2_id)]
+
+            # 6. 發布 Doc1 v2 後：v1 成為舊版，搜尋絕不再見也不再取 v1 文
+            app.dependency_overrides[get_db] = _override_db1
+            r_pub_v2 = client.post(
+                f"/api/v1/documents/{d1_id}/versions/{src1_v2['version_id']}/publish",
+                headers={"Authorization": f"Bearer {owner1_tok}", "X-Tenant-ID": str(t1)},
+                json={"build_id": str(b1_v2_id), "expected_publication_revision": pub_v1_rev},
+            )
+            assert r_pub_v2.status_code == 200, r_pub_v2.text
+            pub_v2_rev = r_pub_v2.json()["publication_revision"]
+            seen_candidate_versions.clear()
+            r_v2 = client.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {viewer1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "第一版已發布庫存缺貨規範", "top_k": 10},
+            )
+            assert r_v2.status_code == 200
+            assert [it["version_id"] for it in r_v2.json()["items"]] == [str(src1_v2["version_id"])]
+            assert d1_v1_id not in seen_candidate_versions
+
+            # 7. 模擬合法 (document_id, version_id, build_id) 但 point_id 錯配之偽候選 -> PG verify_query_chunks 阻擋取文
+            from src.knowledge_auth import ChunkAuthorizationRef
+            with rt1_engine.connect() as conn_rt:
+                blocked = orig_verify(
+                    conn_rt,
+                    t1,
+                    u1_viewer,
+                    s1_viewer,
+                    [ChunkAuthorizationRef(src1_v2["version_id"], 0, b1_v2_id, pub_v2_rev, uuid4())],
+                    strict_all=False,
+                )
+                assert blocked == []
+
+            # 8. 撤銷 Doc1 viewer ACL -> 立即回空（空與不可見一致）
+            with admin_engine.begin() as conn:
+                conn.execute(
+                    text("DELETE FROM public.document_acl WHERE tenant_id = :t AND document_id = :d AND role = 'viewer'"),
+                    {"t": str(t1), "d": str(d1_id)},
+                )
+            r_after_revoke = client.post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {viewer1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "庫存缺貨規範", "top_k": 5},
+            )
+            assert r_after_revoke.status_code == 200
+            assert r_after_revoke.json()["items"] == []
+
+            # 9. B4 真實連線失敗測試（使用真實 Session 連向不可達 DB 127.0.0.1:1，驗證回 503 且無 500 或連線字串洩漏）
+            dead_engine = create_engine(
+                "postgresql+psycopg://agent_app:synthetic_pg_pw@127.0.0.1:1/agent_ops",
+                connect_args={"connect_timeout": 1},
+            )
+
+            def _dead_db():
+                with Session(dead_engine) as s_dead:
+                    yield s_dead
+
+            app.dependency_overrides[get_db] = _dead_db
+            r_db_down = TestClient(app, raise_server_exceptions=False).post(
+                "/api/v1/knowledge/search",
+                headers={"Authorization": f"Bearer {viewer1_tok}", "X-Tenant-ID": str(t1)},
+                json={"query": "庫存缺貨規範", "top_k": 5},
+            )
+            dead_engine.dispose()
+            assert r_db_down.status_code == 503
+            assert r_db_down.json()["error"]["details"] == {}
+            assert "127.0.0.1:1" not in r_db_down.text
+        finally:
+            app.dependency_overrides.clear()
+            rt1_engine.dispose()
+            rt2_engine.dispose()
+            broker_proc.terminate()
+            try:
+                broker_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                broker_proc.kill()
+                broker_proc.wait(timeout=3)
 
 
 def test_0022_old_revision_upgrade_to_0023_preserves_data_and_fixes_acl_race():
