@@ -172,3 +172,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 - 在目標 `systemd --system` 實測管理面失聯、核心硬截止、精確 cgroup 回收及跨重啟 Fence。確認原 invocation 結案後才可解除封鎖。
 - 在維護視窗核對目標 PostgreSQL 的 0021 前置條件，包含連線排空、無進行中向量作業與既有 Manifest 為空。目標資料遷移依原契約處理。
 - 驗證 PostgreSQL 受限角色與服務拆權、單租戶 Qdrant Collection 憑證與私網端點。
+- （M2-04-B，2026-12-05 經主人同意新增）Qdrant Token Broker 與 Search API 須以不同、非 root 的專用 OS 帳號執行；於目標主機核對兩帳號的 sudo 規則與 capabilities（含 `CAP_SYS_PTRACE` 等可讀取他行程記憶體的能力），確認 API 帳號無任何提權路徑，且不與任何持有 Qdrant 主密鑰的行程共用 UID。
+- （M2-04-B）核對 Qdrant 主密鑰（`QDRANT_BROKER_JWT_SECRET`）的存放與注入來源僅 Broker 帳號可讀，API 帳號無法讀取該來源，亦不在 API 共用 `.env` 或 Search API 可讀設定中。
+- （M2-04-B）確認 API 帳號無法修改 Broker 載入的程式碼、虛擬環境與設定（程式完整性），socket 目錄僅 Broker 帳號可寫、API 帳號僅能連線。
+- （M2-04-B）確定並實作 Broker 的正式部署方式（目前 `docker compose` 尚無 Broker 服務），並以目標部署重跑三帳號隔離驗證；開發端 WSL2 證據不代表正式環境隔離（開發環境 `/mnt/c` DrvFS 全域可讀，`sudo -n true` 僅為單項提權探測）。

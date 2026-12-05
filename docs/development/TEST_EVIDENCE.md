@@ -75,6 +75,31 @@ pytest -v -rs -p no:cacheprovider tests/test_m2_04_b_postgres_qdrant.py tests/te
 - 2026-12-03 段落第 33 行所列 `QDRANT_JWT_SECRET` 為 26 位元組合成值，不符合 Broker 要求的 ≥32 位元組。該舊段落保持原樣，不得沿用該值作為本段或後續證據。本段的 `<synthetic>` 實際長度未於本次紀錄列出。
 - 間歇失敗（B2）的調查紀錄見 [M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)。本段所有通過結果均不代表該間歇失敗已修復。
 
+### 5. 本機 WSL 測試環境變更與還原／移除方式
+
+以下為 2026-12-05 為三帳號隔離實測對本機 WSL（Ubuntu noble）所做的變更，僅限開發環境，非正式部署設定。
+
+| 項目 | 內容 |
+|---|---|
+| 群組 | `eaia-qsock`（系統群組，Broker socket 共用群組） |
+| 帳號 | `eaia-qbroker`（uid 997，主要群組 `eaia-qsock`，nologin、無家目錄）；`eaia-qapi`（uid 995，主要群組 `eaia-qapi`、附加群組 `eaia-qsock`，nologin、無家目錄、無 sudo） |
+| 既有帳號 | 維運者帳號（uid 1000）加入 `eaia-qsock` |
+| sudoers | `/etc/sudoers.d/eaia-m2-04-b-tests`：僅允許維運者帳號以 `NOPASSWD:SETENV` 切換為 `eaia-qbroker`、`eaia-qapi`，不含 root |
+| ACL | 對 `/home/<維運者>`、`.local`、`.local/share` 授予兩帳號僅 `x`（穿越）權限，供執行 uv 提供的 Python |
+| 套件 | 安裝 `acl` |
+| 測試資產 | 主副本 `/home/<維運者>/eaia-test-assets/`（venv、BGE-M3 dense／hybrid、manifest、`libindex_parser_guard.so`、重建工具 `build/`）；WSL 重啟會清空 `/tmp`，執行 `bash ~/eaia-test-assets/restore-tmp.sh`（`--force` 為整份重建）還原至 `/tmp/eaia-b-venv`、`/tmp/eaia-models` |
+| 執行旗標 | 三帳號模式需設定 `M2_04_B_BROKER_RUN_AS_USER=eaia-qbroker`、`M2_04_B_API_RUN_AS_USER=eaia-qapi` |
+
+移除方式（以 root 執行，例如 `wsl -u root`；移除後三帳號測試會改為 skip）：
+
+```bash
+rm -f /etc/sudoers.d/eaia-m2-04-b-tests
+setfacl -x u:eaia-qapi,u:eaia-qbroker /home/<維運者> /home/<維運者>/.local /home/<維運者>/.local/share
+gpasswd -d <維運者> eaia-qsock
+userdel eaia-qapi; userdel eaia-qbroker; groupdel eaia-qsock
+# 選擇性：apt-get remove acl；rm -rf /home/<維運者>/eaia-test-assets
+```
+
 ## 2026-12-03 M2-04-B 實作與整合實測證據
 
 開發分支：`dev/m2-04`（承接 M2-04-A 產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d` 與結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`）。所有測試皆於最終程式碼狀態實測通過，測試後已清除一次性 Docker 容器（`eaia-pg-b`、`eaia-pg-old`、`eaia-qdrant-b`）。
