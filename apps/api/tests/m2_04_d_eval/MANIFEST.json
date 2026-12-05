@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "purpose": "M2-04-D 最終驗收集凍結（設計 §5.1）。修改語料、權限或題庫須重新凍結並從頭重跑，舊結果保留並標記失效。",
+  "frozen_at": "2026-12-06",
+  "files": {
+    "corpus.json": {
+      "sha256": "55d5069bdc1edb948e2f96808f88ffa752c54fba355cee9aa236dec496d3edbe",
+      "git_blob": "a2e82b862b92c6d6475bf87149829eaa8b02b3ac"
+    },
+    "questions_final.json": {
+      "sha256": "d178299ef230797dc399892566784af0b7205a4423cf0d0c18d6e37daef5b93e",
+      "git_blob": "b5e1b9178606ef562042b63fb674ca95a9879805"
+    }
+  },
+  "model": "qwen3.5:latest",
+  "model_digest": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+  "ollama_version": "0.32.14",
+  "bge_m3_asset": {
+    "name": "bge-m3-hybrid-5617a9f6",
+    "manifest_sha256": "10b8fc2bb95d9f8044dd19bb52e2dc5bb0e31dafd2aa53b9d958d76d2ddf25da"
+  },
+  "ask_params": {
+    "top_k": 5,
+    "num_ctx": 16384,
+    "max_output_tokens": 512
+  },
+  "parser": {
+    "parser_version": "pypdf-7.1.0",
+    "chunker_version": "page-char-v1"
+  }
+}
