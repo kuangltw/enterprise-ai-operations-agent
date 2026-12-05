@@ -479,19 +479,80 @@ def test_deadline_watchdog_is_driven_by_injected_monotonic_clock():
     offset[0] = 200.0  # 單調時鐘越過期限：應在輪詢間隔內觸發，不必等 100 秒
     assert fired.wait(1.0)
     dog.join(1.0)
-    cancelled = threading.Event()
-    dog2 = oa._DeadlineWatchdog(time.monotonic() + 0.1, time.monotonic, cancelled.set)
-    dog2.start()
-    dog2.cancel()
-    time.sleep(0.3)
-    assert not cancelled.is_set()
+
+
+def test_deadline_watchdog_cancel_before_expiry_never_runs_callback():
+    """時鐘凍結在期限前時取消，之後再推進時鐘越過期限：回呼不得執行，執行緒須結束。
+    以注入時鐘控制到期，結果不受主執行緒排程延遲影響。"""
+    now = [1000.0]
+    fired = threading.Event()
+    dog = oa._DeadlineWatchdog(1000.5, lambda: now[0], fired.set)
+    dog.start()
+    dog.cancel()
+    now[0] = 2000.0
+    dog.join(2.0)
+    assert not dog.is_alive()
+    assert not fired.is_set()
+
+
+def test_deadline_watchdog_cancel_waits_for_running_callback():
+    """到期回呼先取得鎖時，cancel() 必須等回呼結束才返回（呼叫端之後才能安全關閉 socket）。"""
+    entered, release, cancel_returned = threading.Event(), threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def on_expire():
+        entered.set()
+        release.wait(5)
+        order.append("callback-done")
+
+    dog = oa._DeadlineWatchdog(0.0, lambda: 1.0, on_expire)
+    dog.start()
+    assert entered.wait(2.0)
+
+    def do_cancel():
+        dog.cancel()
+        order.append("cancel-returned")
+        cancel_returned.set()
+
+    canceller = threading.Thread(target=do_cancel, daemon=True)
+    canceller.start()
+    assert not cancel_returned.wait(0.3), "回呼執行中 cancel() 不得提前返回"
+    release.set()
+    assert cancel_returned.wait(2.0)
+    assert order == ["callback-done", "cancel-returned"]
+    dog.join(2.0)
+
+
+def test_deadline_watchdog_never_runs_callback_after_cancel_returns():
+    """期限與取消競爭（期限落在取消前後數毫秒內）重複多次：cancel() 返回、呼叫端標記
+    socket 已關閉之後，回呼不得再執行（否則 shutdown 可能打到被重用的 fd）。"""
+    violations: list[int] = []
+    for i in range(300):
+        closed = [False]
+
+        def on_expire(closed=closed, i=i):
+            if closed[0]:
+                violations.append(i)
+
+        dog = oa._DeadlineWatchdog(time.monotonic() + (i % 5) * 0.001, time.monotonic, on_expire)
+        dog.start()
+        if i % 2:
+            time.sleep(0.001)
+        dog.cancel()
+        closed[0] = True
+        dog.join(1.0)
+        assert not dog.is_alive()
+    assert violations == []
 
 
 @pytest.mark.skipif(os.getenv("RUN_CLOCK_STEP_TESTS") != "1",
                     reason="需在實際時鐘會倒退的環境（如 WSL2）長時間執行")
 def test_deadlines_hold_across_real_clock_steps(fake_ollama, monkeypatch):
     """真實環境：約 100 秒內反覆執行慢速分段回應與卡住的解析，期間實際時鐘須倒退至少 2 次，
-    期限仍分別在約 1.0 秒與 0.3 秒內生效（修正前，碰上倒退的那次會延長約 1.5 秒）。"""
+    期限仍分別在約 1.0 秒與 0.3 秒內生效（修正前，碰上倒退的那次會延長約 1.5 秒）。
+
+    只計「倒退」（往前跳不算），且只有倒退幅度達 `diagnostic_back` 才足以突破斷言餘裕
+    （對話 0.3 秒、解析 0.3 秒）而讓修正前的程式失敗；小於此值的倒退會被觀測到但不具診斷價值。"""
     gate = threading.Event()
 
     def blocked_getaddrinfo(*args, **kwargs):
@@ -501,7 +562,8 @@ def test_deadlines_hold_across_real_clock_steps(fake_ollama, monkeypatch):
     monkeypatch.setattr(oa.socket, "getaddrinfo", blocked_getaddrinfo)
     fake_ollama.drip = (40, 0.2)
     client = OllamaChatClient(_config(fake_ollama.port, timeout_seconds=1.0))
-    chat_times, resolve_times, jumps = [], [], 0
+    chat_times, resolve_times, backs = [], [], []
+    observed_back, diagnostic_back = -0.05, -0.35
     end = time.monotonic() + 100
     try:
         while time.monotonic() < end:
@@ -516,13 +578,16 @@ def test_deadlines_hold_across_real_clock_steps(fake_ollama, monkeypatch):
             resolve_times.append(time.monotonic() - t)
             gate.set(); time.sleep(0.05); gate.clear()  # 釋放卡住的解析，避免名額耗盡
             off1 = time.clock_gettime(time.CLOCK_REALTIME) - time.monotonic()
-            if abs(off1 - off0) > 0.05:
-                jumps += 1
+            if off1 - off0 < observed_back:
+                backs.append(off1 - off0)
     finally:
         gate.set()
-    print(f"[clock-step] realtime_jumps={jumps} iterations={len(chat_times)} "
-          f"chat_max={max(chat_times):.3f} resolve_max={max(resolve_times):.3f}")
-    assert jumps >= 2, "期間實際時鐘未倒退，本測試不具診斷價值"
+    diagnostic = [b for b in backs if b <= diagnostic_back]
+    print(f"[clock-step] realtime_backward_steps={[round(b, 3) for b in backs]} diagnostic={len(diagnostic)} "
+          f"iterations={len(chat_times)} chat_max={max(chat_times):.3f} resolve_max={max(resolve_times):.3f}")
+    assert len(diagnostic) >= 2, (
+        f"期間實際時鐘倒退達 {-diagnostic_back} 秒以上的次數不足 2 次（觀測到的倒退：{backs}，偵測下限 "
+        f"{-observed_back} 秒）；倒退幅度不足以突破斷言餘裕，本測試不具診斷價值")
     assert max(chat_times) < 1.3
     assert max(resolve_times) < 0.6
 

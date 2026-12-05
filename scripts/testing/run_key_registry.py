@@ -31,8 +31,11 @@ RUN_REGISTRY_UPLOAD_ISOLATED_TESTS=1 python -m pytest -p no:cacheprovider -q \
 alembic upgrade 0012_upload_recovery
 RUN_REGISTRY_UPLOAD_ISOLATED_TESTS=1 python -m pytest -p no:cacheprovider -q \
   tests/test_document_registry_upload_no_delete.py tests/test_document_upload_api.py \
-  tests/test_document_status_postgres.py tests/test_documents_postgres.py \
-  tests/test_document_upload_state_postgres.py -k 'not existing_0011_rows'
+  tests/test_documents_postgres.py tests/test_document_upload_state_postgres.py \
+  -k 'not existing_0011_rows'
+# 文件狀態查詢依賴較新的 schema，固定在 0012 會回 503；因此升到 head 後單獨執行。
+alembic upgrade head
+python -m pytest -p no:cacheprovider -q tests/test_document_status_postgres.py
 """
 ROTATION_CHECKS = """
 export DATABASE_URL="$HEAD_DATABASE_URL"

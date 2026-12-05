@@ -168,9 +168,16 @@ def _sleep_until(done: Callable[[], bool], end: float, clock: Callable[[], float
 
 
 class _DeadlineWatchdog(threading.Thread):
-    """到達整體期限時執行 `on_expire`（對 socket 執行 shutdown）；`cancel()` 後不再執行。
+    """到達整體期限時執行 `on_expire`（對 socket 執行 shutdown）；`cancel()` 返回後保證不再執行。
 
     不用 threading.Timer：其等待會被實際時鐘倒退拉長，期限因而延後（見 `_DEADLINE_POLL_SECONDS`）。
+
+    Invariant（不變條件）：取消旗標與到期回呼由同一把鎖保護。
+    - 取消先取得鎖：回呼永遠不會開始。
+    - 到期先取得鎖：`cancel()` 等到回呼結束才返回。
+    因此呼叫端在 `cancel()` 返回後關閉 socket 是安全的，不會出現「關閉後才 shutdown」而打到
+    已被其他連線重用的 fd。前置條件：`on_expire` 必須短且不得呼叫 `cancel()` 或等待呼叫端的清理
+    （否則會死結）；輪詢睡眠在鎖外進行，`cancel()` 最多只需等一次回呼執行。
     """
 
     def __init__(self, deadline: float, clock: Callable[[], float], on_expire: Callable[[], None]) -> None:
@@ -179,16 +186,23 @@ class _DeadlineWatchdog(threading.Thread):
         self._clock = clock
         self._on_expire = on_expire
         self._cancelled = False
+        self._lock = threading.Lock()
 
     def cancel(self) -> None:
-        self._cancelled = True
+        """取消監看；返回時進行中的回呼已結束，且之後不會再開始。"""
+        with self._lock:
+            self._cancelled = True
 
     def run(self) -> None:
-        while not self._cancelled:
-            remaining = self._deadline - self._clock()
-            if remaining <= 0:
-                self._on_expire()
-                return
+        while True:
+            with self._lock:
+                if self._cancelled:
+                    return
+                remaining = self._deadline - self._clock()
+                if remaining <= 0:
+                    self._cancelled = True
+                    self._on_expire()
+                    return
             time.sleep(min(remaining, _DEADLINE_POLL_SECONDS))
 
 
@@ -224,7 +238,8 @@ def _resolve(host: str, port: int, timeout: float) -> list[tuple]:
 
     - `localhost`／字面 loopback 位址直接回傳固定位址，不建立執行緒。
     - 其餘允許的主機（Compose 服務名 `ollama`）以背景執行緒呼叫 `getaddrinfo`（無法中斷），
-      呼叫端以 join 期限界定等待。解析名額由背景執行緒在 `getaddrinfo` 真正結束時才釋放，
+      呼叫端以單調時鐘短間隔輪詢（`_sleep_until`）界定等待，不用 `join(timeout)`，避免被實際時鐘
+      倒退拉長。解析名額由背景執行緒在 `getaddrinfo` 真正結束時（成功或失敗）才歸還，
       因此呼叫端逾時返回後，殘留工作仍占名額；名額用盡時立即失敗，不再建立新執行緒。
     """
     static = _STATIC_ADDRESSES.get(host)
@@ -383,6 +398,7 @@ class OllamaChatClient:
             # 例外內容可能含端點或回應片段，切斷鏈結只留固定訊息。
             raise OllamaUnavailable("Ollama 連線失敗或逾時") from None
         finally:
+            # 必須先取消監看再關閉：cancel() 返回後保證不會再有 shutdown 打到已關閉（可能被重用）的 fd。
             if watchdog is not None:
                 watchdog.cancel()
             for closer in (

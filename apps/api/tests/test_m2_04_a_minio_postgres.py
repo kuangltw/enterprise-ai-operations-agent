@@ -5,11 +5,14 @@ import secrets
 import time
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 from uuid import UUID, uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from minio import Minio
 from minio.credentials import StaticProvider
@@ -104,13 +107,26 @@ def real_minio_bucket():
     return client, bucket, requests
 
 
+def _alembic_script_head() -> str:
+    """回傳程式碼中 Alembic 的唯一 head revision，避免測試寫死已過期的 schema 版本。"""
+    api_root = Path(__file__).resolve().parents[1]
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "migrations"))
+    return ScriptDirectory.from_config(config).get_current_head()
+
+
 @pytest.fixture(scope="module")
 def runtime_engine():
-    """建立實際套用 agent_runtime 權限的 LOGIN 連線供 API 與上傳流程使用。"""
+    """建立實際套用 agent_runtime 權限的 LOGIN 連線供 API 與上傳流程使用。
+
+    資料庫必須已升級到 Alembic head：共用 helper（_create_verified_build_fixture）會寫入
+    後續 migration 才有的欄位，固定在舊版本會使測試失效；因此改斷言等於 script head，
+    不再寫死版本字串。
+    """
     role_name = f"m204a_minio_rt_{uuid4().hex[:12]}"
     password = secrets.token_hex(24)
     with engine.begin() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0022_document_publication"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == _alembic_script_head()
         conn.exec_driver_sql(f"CREATE ROLE {role_name} LOGIN PASSWORD '{password}' IN ROLE agent_runtime")
     test_engine = create_engine(engine.url.set(username=role_name, password=password))
     try:
