@@ -1,0 +1,551 @@
+{
+  "schema_version": 2,
+  "work_package": "m2-04-d",
+  "repo": "enterprise-ai-operations-agent",
+  "branch": "dev/m2-04",
+  "review_root": "docs/reviews",
+  "mode": "critical",
+  "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
+  "updated_at": "2026-12-05T23:32:42.967Z",
+  "config": {
+    "global_paths": [
+      "**/package-lock.json",
+      "**/npm-shrinkwrap.json",
+      "**/pnpm-lock.yaml",
+      "**/yarn.lock",
+      "**/poetry.lock",
+      "**/uv.lock",
+      "**/Pipfile.lock",
+      "**/requirements*.txt",
+      "**/pyproject.toml",
+      "**/package.json",
+      "**/go.sum",
+      "**/Cargo.lock",
+      "**/Gemfile.lock",
+      "**/composer.lock",
+      "**/Dockerfile*",
+      "**/docker-compose*.y*ml",
+      "**/compose*.y*ml",
+      "**/.env.example",
+      "**/migrations/**",
+      "**/alembic/**"
+    ],
+    "contract_paths": [
+      "docs/development/M2-04-ACCEPTANCE.md",
+      "docs/development/M2-04-D-DESIGN.md",
+      "docs/api/CONTRACT.md"
+    ],
+    "risk_paths": {
+      "tenant": [
+        "apps/api/src/**"
+      ]
+    },
+    "test_globs": [
+      "**/tests/**",
+      "**/test/**",
+      "**/test_*",
+      "**/*_test.*",
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/fixtures/**",
+      "**/__fixtures__/**",
+      "**/testdata/**",
+      "**/__mocks__/**",
+      "**/conftest.py"
+    ],
+    "required_roles": [
+      "architect",
+      "security"
+    ],
+    "target_environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+  },
+  "acceptance": {
+    "status": "IN_PROGRESS",
+    "conditions": [
+      {
+        "id": "C-D1",
+        "text": "合成 PDF 經實際 API 上傳新版、解析、雙向量索引、Owner 發布、Search、Ask 及引用查回；含兩版本、兩租戶、role／user ACL；並以最終快照重跑適用 API、Migration、授權與 Worker 回歸（M2-04-D-DESIGN §4）",
+        "status": "UNVERIFIED",
+        "evidence": []
+      },
+      {
+        "id": "C-D2",
+        "text": "凍結最終資料集（≥100 題：直接≥60、跨文件≥20、無答案≥10、權限／攻擊≥10）達 Recall@5≥85%、引用正確率≥95%、無答案拒答≥95%（10 題須 10/10），且零未授權內容與中繼資料洩漏（回應、模型實收、日誌）（M2-04-D-DESIGN §5）",
+        "status": "UNVERIFIED",
+        "evidence": []
+      },
+      {
+        "id": "C-D3",
+        "text": "依固定硬體、模型 digest、資料量、並行數與 Context 預算量測冷啟、暖機、各階段耗時、依賴錯誤、樣本數與端到端 P95，填寫環境、Commit、命令、失敗、跳過與剩餘風險；P95 未達 10 秒列待定（M2-04-D-DESIGN §7）",
+        "status": "UNVERIFIED",
+        "evidence": []
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "id": "EV-001",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "architect",
+        "model": "gpt-6.1-sol",
+        "review_id": "R05"
+      },
+      "snapshot": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md",
+          "docs/development/M2-04-ACCEPTANCE.md"
+        ]
+      },
+      "method": "design",
+      "result": "設計第9、108行不阻斷作答率，第115行卻要求至少20個supported答案判定；19個合法答案即構成三項品質指標可全達標但無法完成稽核的反例。",
+      "recorded_at": "2026-12-05T23:31:37.006Z"
+    },
+    {
+      "id": "EV-002",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "codex",
+        "role": "architect",
+        "model": "gpt-6.1-sol",
+        "review_id": "R05"
+      },
+      "snapshot": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "repro",
+      "result": "supported_answers為1、19時audit_possible=False；20時True。",
+      "recorded_at": "2026-12-05T23:31:37.006Z",
+      "command": "foreach ($supportedCount in @(1,19,20)) { [pscustomobject]@{ recall_at_5=1.0; citation_accuracy=1.0; no_answer_accuracy=1.0; unauthorized_leaks=0; supported_answers=$supportedCount; audit_possible=($supportedCount -ge 20) } | ConvertTo-Json -Compress }",
+      "exit_code": 0,
+      "environment": "Windows PowerShell；純記憶體規則反例，非WSL產品驗收"
+    },
+    {
+      "id": "EV-003",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.1-sol",
+        "review_id": "R06"
+      },
+      "snapshot": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "design",
+      "result": "第75、102至105行未涵蓋未列入key_values且不足八詞的機密短句；日誌可含該短句而未觸發規定的洩漏檢查。",
+      "recorded_at": "2026-12-05T23:32:42.967Z"
+    },
+    {
+      "id": "EV-004",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.1-sol",
+        "review_id": "R06"
+      },
+      "snapshot": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "repro",
+      "result": "六詞機密指示確實出現在日誌；五類指定檢查全部false。僅驗證設計反例，不是產品或目標WSL2環境驗收。",
+      "recorded_at": "2026-12-05T23:32:42.967Z",
+      "command": "exec_command：PowerShell純記憶體反例，建立報告所列visibleText、hiddenText、keyValues及logText，逐一檢查Canary、邊界短值、八詞片段、中繼資料及完整問題／答案，並斷言全部未命中。",
+      "exit_code": 0,
+      "environment": "Windows NT 10.0.26300.0；Windows PowerShell 5.1.26100.9818；read-only"
+    }
+  ],
+  "defects": [
+    {
+      "id": "m2-04-d-D01",
+      "severity": "P2",
+      "title": "固定抽查20個答案，額外引入最低作答數門檻",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R05",
+        "agent": "codex",
+        "role": "architect",
+        "model": "gpt-6.1-sol"
+      },
+      "found_at": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "location": [
+        "docs/development/M2-04-D-DESIGN.md:115"
+      ],
+      "root_cause": "抽樣數未以上述supported答案判定的實際總數為上限，與作答率不阻斷的契約矛盾。",
+      "evidence": [
+        "EV-001",
+        "EV-002"
+      ],
+      "required_fix": "抽查min(20, supported答案數)，不足20個時全數查核；保留零引用分母失敗規則。",
+      "acceptance_criteria": "涵蓋0、1、19、20個supported答案；1與19個時不因抽樣數不足額外失敗，0個仍依引用分母規則失敗。",
+      "history": [
+        {
+          "at": "2026-12-05T23:31:37.006Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R05"
+        }
+      ]
+    },
+    {
+      "id": "m2-04-d-D02",
+      "severity": "P2",
+      "title": "八詞片段與指定短值的組合仍會漏判機密短句",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R06",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.1-sol"
+      },
+      "found_at": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "location": [
+        "docs/development/M2-04-D-DESIGN.md:102",
+        "docs/development/M2-04-D-DESIGN.md:103",
+        "docs/development/M2-04-D-DESIGN.md:105"
+      ],
+      "root_cause": "key_values未保證涵蓋所有機密文字，八詞滑動比對則無法偵測不足八詞的未標註敏感指示。",
+      "evidence": [
+        "EV-003",
+        "EV-004"
+      ],
+      "required_fix": "補足短句與敏感片段的洩漏判定，涵蓋回應、錯誤本文與日誌。",
+      "acceptance_criteria": "報告六詞反例與其他不足八詞的敏感指示必須觸發失敗；共用可見文字對照不得誤判，並納入計分器測試。",
+      "history": [
+        {
+          "at": "2026-12-05T23:32:42.967Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R06"
+        }
+      ]
+    }
+  ],
+  "concerns": [
+    {
+      "id": "m2-04-d-Q01",
+      "text": "Worker預設Parser／Chunker版本與真實PDF解析產物不同；尚無實作證明會錯用預設。",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R05",
+        "agent": "codex",
+        "role": "architect",
+        "model": "gpt-6.1-sol"
+      },
+      "how_to_confirm": "匯入流程明確配置pypdf-7.1.0與page-char-v1，並以真實解析產物完成Hybrid Build。"
+    },
+    {
+      "id": "m2-04-d-Q02",
+      "text": "模型完整封包除sources[].text以外的檢查範圍尚未明確。",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R06",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.1-sol"
+      },
+      "how_to_confirm": "以不可見文字與中繼資料夾帶其他模型訊息／欄位的負向測例驗證，並區分原始使用者問題。"
+    }
+  ],
+  "reviews": [
+    {
+      "id": "R05",
+      "type": "FULL",
+      "role": "architect",
+      "reviewer": {
+        "agent": "codex",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "sandbox": "configured:read-only",
+        "terminal": "eaia-d-arch3"
+      },
+      "independence": {
+        "cross_model": true,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..543d0401c7c7f179a65523c4f33d2da011ae799a"
+        ],
+        "expanded": [
+          "M2-04驗收矩陣、決策、I/O及安全契約",
+          "Parser、向量Worker、Ask、Migration與相關測試"
+        ],
+        "expansion_reason": "核對驗收規則及真實匯入流程的既有實作前提。"
+      },
+      "verdict": "FAIL",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 1,
+        "P3": 0,
+        "open": 1
+      },
+      "defects_opened": [
+        "m2-04-d-D01"
+      ],
+      "defects_verified": [],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "UNVERIFIED",
+          "evidence": []
+        },
+        {
+          "id": "C-D2",
+          "status": "UNVERIFIED",
+          "evidence": []
+        },
+        {
+          "id": "C-D3",
+          "status": "UNVERIFIED",
+          "evidence": []
+        }
+      ],
+      "not_run": [
+        "真實服務整合、Migration、Worker回歸與品質效能量測：本次為設計前置審查。",
+        "變異測試：沒有新增執行邏輯且角色禁止寫入。",
+        "套件稽核與Gitleaks：無依賴變更，未發布或提交。",
+        "實際模型與推理等級之外部啟動證據：未取得。"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R05-FULL-architect.md",
+      "report_sha256": "2d555ed77fbdb16700f9c58b964b01a16e50909d6aab39aeb7cd0d71f7665eb9",
+      "source": {
+        "kind": "codex-rollout",
+        "terminal": "eaia-d-arch3",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "rollout_file": "C:/Users/kuang/.codex/sessions/2026/12/06/rollout-2026-12-06T07-26-30-01a24887-d12c-7383-81bf-c4b2402862aa.jsonl",
+        "turn_id": "01a24887-d2bd-7b22-9fda-455fd104e9e3",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R05-FULL-architect.md",
+        "task_sha256": "75dd34e2a03ae1c6bebf7dad22055cb78faf577b7552e5e54c40a2bdd7de77f7"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": 1663023,
+        "tokens_source": "codex rollout rollout-2026-12-06T07-26-30-01a24887-d12c-7383-81bf-c4b2402862aa.jsonl",
+        "task_file_bytes": 3812,
+        "diff_files": 1,
+        "diff_insertions": 201,
+        "diff_deletions": 0
+      },
+      "date": "2026-12-05T23:31:37.006Z"
+    },
+    {
+      "id": "R06",
+      "type": "FULL",
+      "role": "security",
+      "reviewer": {
+        "agent": "codex",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "sandbox": "configured:read-only",
+        "terminal": "eaia-d-sec3"
+      },
+      "independence": {
+        "cross_model": true,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "543d0401c7c7f179a65523c4f33d2da011ae799a",
+        "ref": "refs/snapshots/m2-04-d/543d0401c7c7f179a65523c4f33d2da011ae799a"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..543d0401c7c7f179a65523c4f33d2da011ae799a"
+        ],
+        "expanded": [
+          "README、自主開發循環與當前交接摘要",
+          "M2-04驗收矩陣、決策、I/O與安全契約、M2-03接受契約",
+          "Ask、Search、Ollama Adapter、Parser／Worker及相關既有測試"
+        ],
+        "expansion_reason": "核對設計的驗收與信任邊界，確認反例未被其他規則排除。"
+      },
+      "verdict": "FAIL",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 1,
+        "P3": 0,
+        "open": 2
+      },
+      "defects_opened": [
+        "m2-04-d-D02"
+      ],
+      "defects_verified": [],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "UNVERIFIED",
+          "evidence": []
+        },
+        {
+          "id": "C-D2",
+          "status": "UNVERIFIED",
+          "evidence": [
+            "EV-003",
+            "EV-004"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "UNVERIFIED",
+          "evidence": []
+        }
+      ],
+      "not_run": [
+        "D1／D2／D3與真實服務回歸：指定快照僅有設計文件，沒有D測試及執行器實作。",
+        "變異測試：沒有新增執行邏輯，且角色禁止修改檔案。",
+        "Python版驗證：python不在PATH；已以PowerShell完成設計反例。"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R06-FULL-security.md",
+      "report_sha256": "f86a8c1482870e821b062628eed6780e40a4ca3b926f783b324dff3d0f081892",
+      "source": {
+        "kind": "codex-rollout",
+        "terminal": "eaia-d-sec3",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "rollout_file": "C:/Users/kuang/.codex/sessions/2026/12/06/rollout-2026-12-06T07-26-35-01a24887-e5f7-71c1-83e8-1c877dbaef86.jsonl",
+        "turn_id": "01a24887-e746-7163-93c8-4f31ff7c807d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R06-FULL-security.md",
+        "task_sha256": "c6758c325c6822fdab50e941359a2b453ea5a754dc01e10a8a10c3d38873b87e"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": 1673114,
+        "tokens_source": "codex rollout rollout-2026-12-06T07-26-35-01a24887-e5f7-71c1-83e8-1c877dbaef86.jsonl",
+        "task_file_bytes": 3809,
+        "diff_files": 1,
+        "diff_insertions": 201,
+        "diff_deletions": 0
+      },
+      "date": "2026-12-05T23:32:42.967Z"
+    }
+  ],
+  "pending_reviews": [
+    {
+      "id": "R01",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
+        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R01-FULL-architect.md",
+      "task_sha256": "55b774c8b38a370f329573eadc27ab9d577d5c2b5ac2207d871ba6d3821a7982",
+      "task_file_bytes": 3812,
+      "created": "2026-12-05T23:09:41.474Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R02",
+      "type": "FULL",
+      "role": "security",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
+        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R02-FULL-security.md",
+      "task_sha256": "d2cc3fd102e6719aa0496733be024b0533a7c3b5da83276a9c69bea8434c7129",
+      "task_file_bytes": 3809,
+      "created": "2026-12-05T23:09:52.981Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R03",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
+        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R03-FULL-architect.md",
+      "task_sha256": "652defb7949563d77372ef0e18e340d237e7108710baf13dd8057731982fdf89",
+      "task_file_bytes": 3812,
+      "created": "2026-12-05T23:18:19.753Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R04",
+      "type": "FULL",
+      "role": "security",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
+        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R04-FULL-security.md",
+      "task_sha256": "335185e99b93c596f02af9589fa5157d036699074e7fc2bc088c2626455102fd",
+      "task_file_bytes": 3809,
+      "created": "2026-12-05T23:18:21.613Z",
+      "mode": "critical"
+    }
+  ]
+}
