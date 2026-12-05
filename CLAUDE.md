@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `AGENTS.md` 的語言、安全、交易、風險評分、Bug 調查界線、註解品質與完成回報規則，Claude Code 一體適用。
 - **分工（使用者於 2026-12-05 決定）：Claude Code 負責主導、實作、測試、探索與文件；Codex 只負責高階審查。** `architect`／`security-reviewer` 一律透過 Herdr Core（`hc`）交由 Codex `gpt-6.1-sol / high` 在唯讀環境執行，不得以 Claude 子代理代替並宣稱已完成高階審查。
-- **額度不足時的備援（使用者於 2026-12-05 決定）：** Codex 五小時額度剩餘 ≤15%、預檢或畫面顯示額度用盡，或審查途中跌破門檻時，**不需詢問使用者、不等待重置**，直接改派 Claude 唯讀備援子代理（`architect`／`security-auditor`／`reviewer`），依 engineering-mode `references/agent-routing.md` 執行。結論必須標「同模型獨立審查（備援）」並在交付中列為限制，不得寫成 Codex 高階審查已完成；額度恢復後是否補做 Codex 審查，在交付時提出。
+- **額度不足時的備援：** 依全域規則 `~/.ai-rules/COMMON.md`「委派代理額度不足時的備援」，Codex 額度不足時直接改派 Claude 唯讀備援子代理（`architect`／`security-auditor`／`reviewer`），不需詢問、不等重置；結論標「同模型獨立審查（備援）」並列為限制。
 - Claude Code 角色定義在 `.claude/agents/`，與 `AGENTS.md` 分流表的對照如下：
 
 | 角色 | Claude 模型 | 對應 AGENTS.md 層級 | 權限 |
