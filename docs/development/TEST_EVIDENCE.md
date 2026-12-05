@@ -1,9 +1,18 @@
 # 驗收證據索引
 
 
+## 2026-12-05 M2-04-B 獨立驗收 P2 補充：空白 Broker UID 設定載入
+
+- 來源：Codex 獨立驗收（hc 終端 `t47`，`gpt-6.1-sol / high`、`read-only`）於 `3983717..cb3f03b` 發現 P2：`.env.example` 的 `QDRANT_TOKEN_BROKER_UID=` 為空字串時，Pydantic 無法解析為 `int | None`，`settings.py` 全域初始化失敗，API 無法啟動。
+- 重現：WSL 以 `QDRANT_TOKEN_BROKER_UID=` 匯入 `src.settings`，得到 `ValidationError: int_parsing (input_value='')`。
+- 修正：`Settings` 新增 `mode="before"` 驗證器，空白值視為未設定（`None`，Search 端 fail-closed 回 503）；非空且非整數仍於載入時拒絕。
+- 回歸：新增 `test_blank_broker_uid_from_env_loads_as_unset_and_search_fails_closed`（環境變數與 `.env` 檔兩種來源，`""` 與空白各一）、`test_non_integer_broker_uid_still_rejected_at_settings_load`。
+- 結果（WSL Python 3.14.7）：B 單元兩檔 **35 passed**；`apps/api` 預設全集 **242 passed、0 failed、355 skipped、70 subtests passed**。真實整合未重跑：本修正只影響設定解析，整合測試以直接設定 UID 值執行，不經過空值路徑。
+- 同輪處理 P3：B2 同行程測試 docstring 改指向新行程測試；本節下方快照段落註明為提交前快照。
+
 ## 2026-12-05 M2-04-B 修正複驗與三帳號隔離實測證據
 
-修正基準 `3983717`，目前工作樹基準 HEAD `5b1c994`，本次修正尚未提交。文中密鑰與連線密碼一律以 `<synthetic>` 表示。測試結束後一次性容器已移除，未掛資料卷。
+修正基準 `3983717`；以下實測為提交前工作樹（當時 HEAD `5b1c994`）的快照，最終修正提交為 `cb3f03b`，空白 Broker UID 設定載入修正見下方 2026-12-05 補充段落。文中密鑰與連線密碼一律以 `<synthetic>` 表示。測試結束後一次性容器已移除，未掛資料卷。
 
 ### 1. 環境
 

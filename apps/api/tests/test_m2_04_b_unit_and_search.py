@@ -482,6 +482,44 @@ def test_broker_uid_unset_or_invalid_fails_closed_with_503(monkeypatch, tmp_path
         s.close()
 
 
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_blank_broker_uid_from_env_loads_as_unset_and_search_fails_closed(monkeypatch, tmp_path, raw):
+    """`.env.example` 的 `QDRANT_TOKEN_BROKER_UID=` 不得讓 API 設定載入崩潰；應視為未設定並回 503。"""
+    from src.knowledge_search import KnowledgeDependencyUnavailable, _fetch_readonly_qdrant_token
+    from src import settings as settings_module
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/x")
+    monkeypatch.setenv("QDRANT_TOKEN_BROKER_UID", raw)
+    loaded = settings_module.Settings(_env_file=None)
+    assert loaded.qdrant_token_broker_uid is None
+
+    env_file = tmp_path / "blank.env"
+    env_file.write_text(f"DATABASE_URL=postgresql+psycopg://u:p@127.0.0.1:1/x\nQDRANT_TOKEN_BROKER_UID={raw}\n")
+    monkeypatch.delenv("QDRANT_TOKEN_BROKER_UID")
+    assert settings_module.Settings(_env_file=str(env_file)).qdrant_token_broker_uid is None
+
+    s, sock_path = _bound_socket(tmp_path)
+    try:
+        monkeypatch.setattr(settings_module.settings, "qdrant_token_broker_socket", str(sock_path))
+        monkeypatch.setattr(settings_module.settings, "qdrant_token_broker_uid", loaded.qdrant_token_broker_uid)
+        with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+            _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+        _assert_deidentified(ei, sock_path)
+    finally:
+        s.close()
+
+
+def test_non_integer_broker_uid_still_rejected_at_settings_load(monkeypatch):
+    """非空且非整數的 UID 屬錯誤組態，必須在設定載入時明確失敗，不可靜默視為未設定。"""
+    from pydantic import ValidationError
+    from src import settings as settings_module
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/x")
+    monkeypatch.setenv("QDRANT_TOKEN_BROKER_UID", "broker")
+    with pytest.raises(ValidationError):
+        settings_module.Settings(_env_file=None)
+
+
 def test_broker_uid_equal_to_api_euid_is_rejected(monkeypatch, tmp_path):
     import os
 

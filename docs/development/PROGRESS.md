@@ -1186,3 +1186,10 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 修正：`.gitattributes` 新增 `*.sh text eol=lf` 與 `scripts/deployment/* text eol=lf`（涵蓋既有 `index-parser-systemd` 規則），並以 LF 重新 checkout 兩支腳本；腳本內容未變更。
 - 測試：WSL Python 3.14.7，`apps/api` 預設全集 **239 passed、0 failed、355 skipped、70 subtests passed**（修正前 232 passed、7 failed）。355 skipped 為未啟用外部服務旗標的整合測試。
 - 其他 Dockerfile 在 Windows 工作樹亦為 CRLF，未影響本輪測試，未納入本次修正。
+
+## 2026-12-05 M2-04-B Codex 獨立驗收與空白 UID 修正
+
+- Codex 獨立驗收（hc `t47`，未參與前三輪複驗；`hc get` 核對啟動參數 `-m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -a never`，報告自述 gpt-6.1-sol／high／read-only）範圍 `3983717..cb3f03b`：原 P2（主密鑰）、B2、B3、B4 均判定可關閉；新發現 P2×1（空白 `QDRANT_TOKEN_BROKER_UID` 使 API 設定載入失敗）、P3×2（測試 docstring、TEST_EVIDENCE 提交狀態敘述），結論 REQUEST CHANGES。
+- 風險評分：設定解析影響 Search fail-closed 前提，屬已審 Broker 信任邊界內；加分項 0，總分 0；修正後交回同一驗收者複驗。
+- 修正與測試見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-05-m2-04-b-獨立驗收-p2-補充空白-broker-uid-設定載入)：B 單元 35 passed；預設全集 242 passed、0 failed、355 skipped。
+- 同日另以 `.gitattributes` 固定 Shell 腳本 LF，消除 7 項既有失敗（提交 `0c9038c`）。

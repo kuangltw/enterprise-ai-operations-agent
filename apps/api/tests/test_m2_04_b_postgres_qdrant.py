@@ -403,7 +403,7 @@ def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_same_process_reconc
     「崩潰」以拋出 BaseException 模擬，繞過 best-effort retry 而保留 processing/frozen 狀態；
     隨後直接在同一個 worker／store 物件上呼叫 `reconcile_unfinished_operation`。
     因此只覆蓋對帳邏輯與 DB／Qdrant 狀態可被接續，不覆蓋真正的行程終止、
-    新行程重建 worker、lease 逾時回收或 systemd 重啟；跨行程重啟尚未有測試。
+    新行程重建 worker 由 `test_b2_new_python_process_reconciles_partial_write_from_persisted_state_only` 覆蓋；lease 逾時回收、SIGKILL 與 systemd 重啟仍未有測試。
     """
     admin_engine = create_engine(_admin_url())
     hybrid_spec = _load_spec(_HYBRID_MANIFEST)

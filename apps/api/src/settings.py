@@ -1,4 +1,5 @@
 """執行環境設定。禁止在程式碼中寫死真實密鑰。"""
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -21,5 +22,18 @@ class Settings(BaseSettings):
     knowledge_embedding_manifest_path: str | None = None
     knowledge_search_timeout_seconds: float = 10.0
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("qdrant_token_broker_uid", mode="before")
+    @classmethod
+    def _blank_broker_uid_is_unset(cls, value: object) -> object:
+        """把空白的 `QDRANT_TOKEN_BROKER_UID`（如 `.env.example` 的 `QDRANT_TOKEN_BROKER_UID=`）視為未設定。
+
+        Why：Pydantic 不會把空字串轉成 None；若不處理，整個 API 會在設定載入時崩潰，
+        而契約要求的是「未設定時僅知識查詢 fail-closed 回 503」。非空但非整數的值仍由
+        型別驗證拒絕並使啟動失敗，避免錯誤組態被靜默忽略。
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 settings = Settings()
