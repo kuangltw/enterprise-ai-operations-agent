@@ -1,6 +1,144 @@
 # 驗收證據索引
 
-## 2026-12-05 M2-04-C Ask、Ollama 與引用實測證據
+## 2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）
+
+主人要求：修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，必須以最終程式實跑真實整合，不得沿用舊證據或推論。
+
+本節取代下一節「Ask、Ollama 與引用實測證據」，成為 C 的有效證據；下一節保留以供追溯。前兩輪重驗的證據目錄都已改名加時間戳記封存：
+- 第 1 輪：`evidence-final-archive-*`。
+- 第 2 輪：`evidence-run2-archive-20261206T001619`。第 2 輪之後，審查又發現期限計時的缺陷（見 §4），修正改到了 adapter，因此全部重跑。
+
+### 1. 程式快照與證據位置
+
+- 基準 HEAD `6493ef8`，加上未提交的修正。
+- 快照：
+  - `TREE=f2ed1a10`
+  - `APPS_TREE=75813e6e3a048e85a81dd1c45ad73dfb57d5a172`
+  - 快照 commit `7365a3c7`（不在分支上）。
+- 測試結束後重新計算工作樹的 `apps/` tree，仍是 `75813e6`。
+- 原始證據放在 WSL `~/m204c/evidence-run3/`，共 71 個檔案。
+  - `SHA256SUMS` 本身的 SHA-256 是 `e207fcd9f4ee9af3f30b15727048d0b3b00e181d4e50a58881c1f221f8e4f1a3`，`sha256sum -c` 全數 OK。
+  - 每段日誌開頭都記錄快照、uid、指令、起訖時間與結束碼，並附 JUnit XML。
+  - 兩份 Ollama 服務日誌（`ollama-loopback.log`、`ollama-private.log`）也已納入。
+- 總控腳本 `run_all2.sh`：
+  - 以 `set -euo pipefail` 執行，不抑制錯誤。
+  - 每個階段都用 `check_junit.py` 嚴格檢查，任一步失敗即中止。
+  - 日誌標頭會自動遮罩合成密鑰；本輪掃描證據目錄，沒有任何合成密鑰值。
+- 執行時間：2026-12-06 00:16:24～00:26:42（+08:00），總結束碼 0。
+
+### 2. 環境
+
+- 主機與工具：WSL2 Ubuntu，一般帳號 uid 1000；Python 3.14.7（`/tmp/eaia-b-venv`）；Docker 29.9.3。
+- 一次性容器（`--rm`、tmpfs、只綁 127.0.0.1），開跑前全部重建：
+  - PostgreSQL 16：15436 與 15438 升到 head（0023）；15437、15439、15440 停在 0022。
+  - Qdrant v1.13.6，啟用 JWT RBAC。
+  - MinIO，映像 digest `14cea493d9a3`。
+  - Redis 7。
+- Ollama `0.32.14`，模型 `qwen3.5:latest`（digest `6488c96f…`），以一般帳號執行，設定 `OLLAMA_NO_CLOUD=1`、`NUM_PARALLEL=1`、`MAX_QUEUE=4`。
+  - p1：綁 `127.0.0.1`。
+  - p2～p3c：停掉 loopback 服務，改綁私網 `172.29.110.32`，並先確認 loopback 已無服務。
+- 受控名稱解析：
+  - 做法：外層 user+mount namespace 以 bind mount 替換 `/etc/hosts` 與 `/etc/resolv.conf`，內層再切回 uid 1000。
+  - 對應情境：
+    - `ollama` 對應到私網 `172.29.110.32`，或公網 `8.8.8.8`。
+    - DNS 黑洞：nameserver `10.255.255.1`。
+    - DNS 拒絕：nameserver `127.0.0.1`。
+- 實測發現：Ollama 綁在 loopback 時，會對非本機的 `Host` 標頭回 403，因此主機名路徑改讓服務綁私網位址。
+  - repo 的 Compose 目前**沒有** Ollama 服務。
+  - 部署時必須以 `OLLAMA_HOST` 綁非 loopback 的私網位址，已列為部署待辦（見 M2-04-C-DESIGN 4.2）。
+
+### 3. 各階段結果
+
+| 階段 | 範圍 | 結果 | 時間 |
+|---|---|---|---|
+| p0 | 預設套件（不啟用整合旗標） | **355 passed、377 skipped、0 failed** | 54.5s |
+| p0b | 真實時鐘倒退下的期限（約 100 秒，期間實際時鐘倒退 3 次） | **1 passed**：慢速分段回應最慢 1.001s，卡住的解析最慢 0.301s | 101.1s |
+| p0c | C 單元測試連續 10 次 | **10 次都是 113 passed、1 skipped**（skipped 為 p0b 專用） | — |
+| p1 | 127.0.0.1：<br>• 真實 Ollama 測試<br>• C2（可觀測假接收端）<br>• **C2 真實模型**（PG＋Qdrant＋BGE-M3＋Ollama 全真實） | **18 passed、3 skipped**（只允許 p3～p3c 專用的三項） | 54.6s |
+| p2 | 主機名 `ollama` 解析到私網 IP：真實 Ollama 測試＋C2 真實模型 | **17 passed、3 skipped**（同上） | 42.2s |
+| p3 | `ollama` 解析到公網 8.8.8.8 | **1 passed** | 0.9s |
+| p3b | DNS 黑洞 | **1 passed** | 17.9s |
+| p3c | DNS 拒絕 | **1 passed** | 0.9s |
+| p5 | B／A 真實整合：三帳號（`eaia-qbroker`、`eaia-qapi`）＋0022 舊庫升級 | **12 passed、0 skipped** | 57.2s |
+| p6 | 經 API app 的 PostgreSQL 整合：<br>auth、tenant、warehouse、disable_user、document api／list／status | **10 passed** | 5.8s |
+| p6b | Redis 整合 | **1 passed** | 0.3s |
+| p7 | `run_key_registry.py` 隔離執行器，目前程式與 `b6edea8` 基準各跑一次 | 兩邊摘要逐行相同：`9/9/10/1 passed`，最後一組 **1 failed、30 passed** | — |
+| p8 | `test_m2_04_a_minio_postgres.py`（0022＋MinIO），目前程式與基準各跑一次 | 兩邊都是 **4 failed**，失敗集合相同，訊息都含 `profile_version` | 2.1s／2.0s |
+
+p7 與 p8 屬於既有問題，見 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)：
+- 兩者都在 `b6edea8` 基準（worktree HEAD `b6edea8a`）上，以同樣方式重現。
+- `check_known_failures.py` 驗證兩邊的失敗集合完全一致。
+- 這只證明「不是本次引入」，**不代表這些路徑已驗證**。
+
+### 4. 實際觀測值（p1／p2 兩條路徑結果一致）
+
+| 驗證項目 | p1（127.0.0.1） | p2（`ollama`→172.29.110.32） |
+|---|---|---|
+| 解析與連線 | `resolved=['127.0.0.1']`（不經 DNS） | `resolved=['172.29.110.32']` |
+| **R1**（送模型前撤銷 A，真實模型） | 409；`chat` 呼叫增量 0；Ollama 日誌 `/api/chat` 筆數增量 0 | 同左 |
+| **R2**（真實模型回覆後，撤銷未被引用的來源） | 模型引用 `['S1']`，撤銷 B → 409，回應不含答案文字 | 同左 |
+| 併發名額（上限 1） | 第一個請求推論中，第二個 Ask 在 0.006s 回 503；釋放後回 200 | 0.006s 回 503；釋放後回 200 |
+| 三個並行請求（上限 3） | 全部 ok，0.77s | 全部 ok，0.86s |
+| 逾時與回收 | 三次都在 1.00s 中止；fd 9→9；下一請求 1.32s | 1.00s×3；fd 9→9；1.44s |
+| 斷線取消 | 下一請求 0.42s | 0.52s |
+
+另外三種解析情境：
+- **公網（p3）**：解析到 `8.8.8.8`，連線次數 0，Ask 端點回 `503 KNOWLEDGE_SERVICE_UNAVAILABLE`。
+- **DNS 黑洞（p3b）**：
+  - 8 次前置核對各在 1.00s 回失敗，卡住的背景解析恰好 8 個。
+  - 第 9 次在 0.0000s 失敗，沒有建立新執行緒；端點回 503。
+  - 名額全數歸還，殘留執行緒 0。
+- **DNS 拒絕（p3c）**：0.020s 失敗，端點回 503，8 個名額全部可用。
+
+測試涵蓋範圍：
+- `test_m2_04_c_ollama_real.py` 的 C1 與注入情境：只有模型是真實的，DB 與檢索用測試替身。
+- 全真實的撤權鏈由 `test_m2_04_c_postgres_real_ollama.py` 涵蓋。
+
+**期限計時缺陷（第 2 輪審查後發現並修正）**
+- 症狀：單元測試約 1/15 機率失敗，1 秒的整體期限偶爾要 2.5 秒才生效。
+- 根因：WSL2 實際時鐘約每 30 秒倒退約 1.5 秒，`threading.Timer`、`Event.wait`、`Thread.join(timeout)` 的等待會被拉長同樣幅度；`time.sleep` 走單調時鐘，不受影響。
+- 修正：期限監看與名稱解析等待都改用 `time.monotonic()` 搭配 20ms `time.sleep` 輪詢。
+- 回歸測試 `test_deadlines_hold_across_real_clock_steps`（以 `RUN_CLOCK_STEP_TESTS=1` 啟用）：
+  - 修正前的程式（快照 `27c9e22`）：失敗，`chat_max=2.488s`（`realtime_jumps=3`）。負向對照日誌封存於 WSL `~/m204c/evidence-negctl-27c9e22/`（2026-12-06 00:34:45～00:36:24，exit=1；`negctl.log` SHA-256 `b357f1c2…af357`）。審查員另行重現，結果為 2.473s 失敗。
+  - 修正後（p0b）：通過，`chat_max=1.001s`。
+
+### 5. 377 項 skipped 的分類（p0）
+
+377 項比第 2 輪（376）多 1 項，即新增的時鐘倒退測試。這些測試在未設定旗標時都會跳過。依測試檔分類如下：
+
+- **本輪已實跑**：
+  - `test_m2_04_c_ollama_real`、`test_m2_04_c_postgres_ask`、`test_m2_04_c_postgres_real_ollama`、`test_m2_04_b_postgres_qdrant`、`test_m2_04_a_postgres` 在 p1～p5 實跑。
+  - 時鐘倒退測試在 p0b 實跑。
+- **會經過這次修改的 `main.py`／`settings` 的整合測試**：
+  - 7 個 PostgreSQL 檔案在 p6 實跑，全數通過。
+  - `test_rate_limit_redis` 在 p6b 實跑，通過。
+  - `test_document_registry_upload_no_delete` 在 p7 實跑。日誌為 `-q` 輸出，沒有逐檔數字：直接可見的是該組「1 failed、30 passed」，唯一失敗是 `test_document_status_postgres.py:85`。「此檔 11 項全過」是由此推得，不是日誌直接顯示。
+  - `test_m2_04_a_minio_postgres` 在 p8 實跑，結果是既有失敗。
+- **其餘未實跑**：
+  - 範圍：index／vector／key registry 升級／supervisor 等 M2-01～M2-03 的隔離專項。
+  - 以 grep 確認，這些檔案沒有 import `knowledge_ask`、`ollama_adapter` 或 `src.main`，本輪差異沒有改到它們的程式路徑。
+  - 它們各自需要專屬的隔離執行器，本輪未執行，不宣稱通過。
+
+### 6. 限制與剩餘風險
+
+- **審查**：同模型（Claude）獨立審查（備援），原因是 Codex 五小時額度已達門檻。
+- **既有問題，未驗證**：
+  - A 的「已發布文件上傳新版本（真實 MinIO）」4 項。
+  - 0012 文件狀態 1 項。
+  - 兩者都沒有可通過的證據，已登錄為 Known Issue。
+- **斷線取消有延遲**：逾時斷線後，服務端可能仍在處理已送出的 prompt，下一個請求會短暫排隊，實測 1.3～1.5s。
+- **私網判斷的範圍**：
+  - 只接受 loopback 與私網位址，排除 link-local 與未指定位址。
+  - ULA（含 `fd00:ec2::254`）與 192.0.0.0/24 會被接受。
+  - CGNAT（100.64/10）會被拒絕；若部署網段使用該範圍，Ask 會回 503。
+- **期限輪詢的成本**：每個進行中的模型呼叫有一個 20ms 輪詢執行緒，數量以併發上限 8 為界。
+- **監看到期與關閉的競態（P3，非本輪引入）**：見 M2-04-C-DESIGN 4.2「計時方式」。
+- **時鐘倒退測試的限制（P3）**：倒退判定用 `abs(偏移變化) > 0.05`，往前跳也會計入；在只會往前跳的環境，可能沒有倒退仍通過。倒退幅度小於約 0.3 秒時也偵測不到。待改為只計倒退。
+- **Python 版本**：所有實跑都在 Python 3.14.7；正式映像為 `python:3.12-slim`，C 單元測試未在 3.12 實跑，只做過編譯檢查。
+- **合成 JWT 簽章金鑰**：`run_all2.sh` 與 5 個日誌含寫死的測試常值 `synthetic_jwt_signing_key_for_m2_04_c_test_only_…`。這是公開的測試常值，不是真實密鑰，因此沒有遮罩。
+- **部署待辦**：Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址，已登錄於 [PROGRESS](PROGRESS.md)；是否納入部署前必要驗收，待主人決定。
+
+## 2026-12-05 M2-04-C Ask、Ollama 與引用實測證據（已被上一節取代）
 
 基準：`dev/m2-04` `e0fc4a2` 加本次提交的 C 差異。全部使用合成資料。
 

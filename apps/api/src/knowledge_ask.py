@@ -311,6 +311,7 @@ def ask_knowledge(
 ) -> KnowledgeAskResponse:
     """以授權來源回答問題；完成最終授權後一次回傳，任一依賴不明即 503 且不附生成文字。"""
     trace = _AskTrace(trace_id=_trace_id_for_request(request))
+    request.state.trace_id = trace.trace_id  # 錯誤回應沿用同一 trace_id（main.error_response）
     outcome = "error"
     try:
         if not allows(context.role, "knowledge.ask"):

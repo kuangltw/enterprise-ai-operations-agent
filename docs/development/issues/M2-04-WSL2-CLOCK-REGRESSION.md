@@ -44,3 +44,8 @@
 - 時鐘倒退修正後，B2 仍失敗。
 
 條件成立時，需記錄原因與新的調查預算，並保留完整測試名稱與 Log／Trace 後再行調查。
+
+## 2026-12-06 相關新證據（M2-04-C，未重新調查）
+
+- M2-04-C 開發時以 `clock_gettime(CLOCK_REALTIME) - time.monotonic()` 實測：WSL2 實際時鐘約每 30 秒倒退約 1.5 秒；`threading.Timer`、`Event.wait`、`Thread.join(timeout)` 的等待會被拉長同樣幅度。見 [TEST_EVIDENCE](../TEST_EVIDENCE.md)。
+- 這與上方現象 (a)（`ended_at` 早於 `issued_at` 約 1.17 秒）相符，但 B2 本身沒有重新調查，也沒有受控重現。本問題狀態**不變**，仍為 `Unreproduced / Tracked`。

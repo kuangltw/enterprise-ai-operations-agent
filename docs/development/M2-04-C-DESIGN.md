@@ -1,6 +1,6 @@
 # M2-04-C 設計：Ask、本機 Ollama Adapter 與引用
 
-狀態：**設計第 2 版，前置複審 CONDITIONAL PASS（P0–P2 = 0）；已實作，實作差異審查兩輪修正後 PASS**（2026-12-05）。實作期另依審查補強：DNS 解析受期限與背景解析名額限制（loopback 不經 DNS）、連線初始化與回應關閉納入同一清理邊界、模型輸出的深層 JSON 與孤立代理字元轉 503、`insufficient` 也先驗標籤。第 1 版經 Architect、Security Reviewer（Codex `gpt-6.1-sol / high`，唯讀）審查皆 FAIL（各 3 項 P2），修訂對照見第 7 節。依據 [I/O 契約 C](M2-04-IO-CONTRACT.md#caskollama-與引用)、[HTTP 契約](../api/CONTRACT.md#m2-04-知識查詢knowledgesearch-已實作knowledgeask-待實作)、[驗收矩陣 C1–C3](M2-04-ACCEPTANCE.md) 與 [決策 D06](M2-04-DECISIONS.md)。基準：`dev/m2-04` `e0fc4a2`（B 已驗收產品 HEAD `7f8600d`）。無 Migration。
+狀態：**設計第 2 版，前置複審 CONDITIONAL PASS（P0–P2 = 0）；已實作，實作差異審查兩輪修正後 PASS**（2026-12-05）。實作期另依審查補強：DNS 解析受期限與背景解析名額限制（loopback 不經 DNS）、連線初始化與回應關閉納入同一清理邊界、模型輸出的深層 JSON 與孤立代理字元轉 503、`insufficient` 也先驗標籤。第 1 版經 Architect、Security Reviewer（Codex `gpt-6.1-sol / high`，唯讀）審查皆 FAIL（各 3 項 P2），修訂對照見第 7 節。依據 [I/O 契約 C](M2-04-IO-CONTRACT.md#caskollama-與引用)、[HTTP 契約](../api/CONTRACT.md#m2-04-知識查詢knowledgesearchknowledgeask-已實作)、[驗收矩陣 C1–C3](M2-04-ACCEPTANCE.md) 與 [決策 D06](M2-04-DECISIONS.md)。基準：`dev/m2-04` `e0fc4a2`（B 已驗收產品 HEAD `7f8600d`）。無 Migration。
 
 ## 1. 風險評分
 
@@ -54,6 +54,9 @@ R1 之後與模型傳送無法原子化：R1 提交後才發生的撤權不會�
 
 - 設定（全部來自部署設定，請求無法覆寫）：`OLLAMA_BASE_URL`、`OLLAMA_MODEL`、`OLLAMA_MODEL_DIGEST`（64 位 hex）、`OLLAMA_EXPECTED_VERSION`（例如 `0.32.14`）、`OLLAMA_REQUEST_TIMEOUT_SECONDS`（整體期限，預設 60，上限 120）、`OLLAMA_MAX_CONCURRENCY`（預設 1，上限 8）、`OLLAMA_NUM_CTX`（預設 16384，下限 4096）、`OLLAMA_MAX_OUTPUT_TOKENS`（預設 512）。任一缺漏或越界 → 503，且在身分、角色、輸入驗證之後才檢查（維持 401／403／422 優先）。
 - 端點：只接受 `http`，主機限 `localhost`、`127.0.0.1`、`::1`、`ollama`（Compose 服務名）；拒絕 userinfo、path、query、fragment。不跟隨重新導向（`http.client` 本身不跟隨）。
+- 連線目的位址：`ollama` 須經 DNS 解析，解析結果只接受 loopback 與私網位址（`ipaddress` 的 `is_loopback`／`is_private`），排除未指定位址與 link-local（169.254/16、fe80::/10，含雲端 metadata 端點）；不符的位址直接略過、不連線，全部不符 → 503。`is_private` 也涵蓋 ULA（fc00::/7，例如 AWS IPv6 metadata `fd00:ec2::254`）與 192.0.0.0/24 等保留段，屬接受範圍；CGNAT（100.64/10）不屬 `is_private`，會被拒絕。
+- 名稱解析期限：解析在背景執行緒進行，以整體期限為上限；同時卡住的解析最多 `MAX_INFLIGHT_RESOLUTIONS`（等於併發上限 8），用盡後立即 503，名額在 `getaddrinfo` 真正結束時才歸還。
+- **部署前提（尚未實作於 Compose）**：repo 的 Compose 目前沒有 Ollama 服務。部署時若以服務名 `ollama` 連線，Ollama 必須以 `OLLAMA_HOST` 綁定非 loopback 的私網位址：2026-12-05 本機 0.32.14 實測，Ollama 綁 loopback 時會對 `Host: ollama` 的請求回 403。此項列為部署待辦。
 - 版本固定：每次請求 `GET /api/version`，須等於 `OLLAMA_EXPECTED_VERSION`。下列截斷與取消行為只對固定版本實測成立，換版須重驗後才改設定。
 - 關閉雲端路由（服務端）：部署必須以 `OLLAMA_NO_CLOUD=1` 啟動 Ollama，並以 `OLLAMA_NUM_PARALLEL`、`OLLAMA_MAX_QUEUE` 限制後端並行與佇列。API 無法從 HTTP 讀取服務端環境，因此列入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)：核對服務單元設定，並以雲端模型名稱請求須得 403 `ollama cloud is disabled` 作為啟用證據。2026-12-05 本機 0.32.14 已實測此 403。
 - 模型核對（API 端，縱深防禦）：推論前後各 `GET /api/tags` 一次，名稱完全相同的項目 `digest` 必須等於設定值，且不得含任何 `remote_*` 欄位。推論後 digest 不一致 → 丟棄答案回 503。回應 `model` 欄位相同不能證明本機執行（服務端會改寫），故不依賴它。仍有的剩餘風險：主機管理者在推論前後之間替換又換回同名模型（ABA）；雲端已由服務端關閉，此情境只影響答案完整性，屬可信主機管理範圍，模型更換須在維護期間進行。
@@ -61,7 +64,8 @@ R1 之後與模型傳送無法原子化：R1 提交後才發生的撤權不會�
 - 截斷防護有兩層，都不依賴推論後的計數：
   1. 事前：4.3 的保守 token 上界保證完整 Prompt＋輸出預算不超過 `num_ctx`。
   2. 服務端：`truncate:false` 時超出實際 context 會被拒絕。2026-12-05 本機 0.32.14／`qwen3.5:latest` 實測：同一個 5025 token 的請求，未帶 `truncate` 時回 200 且 `prompt_eval_count=1026`（靜默截斷），帶 `truncate:false` 時回 400 `exceed_context_size_error`。另觀察到請求的 `num_ctx` 低於服務端下限時會被調高（要求 512 實際 2048），所以設定下限 4096，且以 `truncate:false` 兜底實際視窗小於預期的情況。
-- 整體期限：進入模型階段時以 `time.monotonic()` 設定截止時間，`/api/version`、兩次 `/api/tags`、`/api/chat` 共用。`http.client` 的 timeout 只限制單次阻塞操作，讀標頭與本文時內部會多次 `recv` 而累加，因此每次連線建立後另啟計時器，截止時對 socket 執行 `shutdown`，使進行中的讀寫立即失敗；回應本文分段讀取並逐段檢查期限。剩餘時間 ≤0 → 關閉連線、503。
+- 整體期限：進入模型階段時以 `time.monotonic()` 設定截止時間，`/api/version`、兩次 `/api/tags`、`/api/chat` 共用。`http.client` 的 timeout 只限制單次阻塞操作，讀標頭與本文時內部會多次 `recv` 而累加，因此每次連線建立後另啟期限監看執行緒，截止時對 socket 執行 `shutdown`，使進行中的讀寫立即失敗；回應本文分段讀取並逐段檢查期限。剩餘時間 ≤0 → 關閉連線、503。
+- 計時方式：期限監看與名稱解析等待都以 `time.monotonic()` 搭配短間隔（20ms）`time.sleep` 輪詢，不使用 `threading.Timer`／`Event.wait`／`Thread.join(timeout)`。2026-12-06 實測 WSL2（Python 3.14.7、glibc 2.39）實際時鐘約每 30 秒倒退約 1.5 秒，threading 的計時等待會被拉長同樣幅度，期限因而延後；正式主機的 NTP 校時也可能觸發。已知限制（P3）：監看執行緒的到期與 `finally` 的關閉之間沒有互斥，關閉後仍可能對已關閉的 fd 呼叫 `shutdown`（通常得到 EBADF 被吞掉；微秒級時間窗內 fd 若被重用會影響別的連線）。舊版 `threading.Timer` 也有同樣的時間窗，待後續以鎖或關閉前等待監看結束修正。
 - 不重送：任何送出後的失敗都直接 503。
 - 推論取消與併發名額：名額代表「本行程尚未關閉連線的模型呼叫」，在 `finally` 中**確實關閉 socket 後**才釋放。2026-12-05 本機 0.32.14 實測：3 秒逾時斷線後 Ollama 記錄 `cancel task` 並停在 317 token，下一個請求 0.4 秒完成（`OLLAMA_NUM_PARALLEL=1`，未取消時需等約 23 秒的完整生成）。因此在固定版本上「連線已關閉」可作為後端停止推論的可驗證界線，名額不需另外隔離期；換版須重跑這項實測（列為真實 Ollama 回歸測試）。後端整體並行與佇列另由服務端 `OLLAMA_NUM_PARALLEL`／`OLLAMA_MAX_QUEUE` 限制。
 - 併發上限為每行程，`acquire(timeout=0)` 取不到即 503；部署須依 API worker 數換算，總和不得超過服務端並行＋佇列。
@@ -73,7 +77,7 @@ R1 之後與模型傳送無法原子化：R1 提交後才發生的撤權不會�
 - Token 預算（事前、保守）：生成模型使用 byte-level BPE 或具 byte fallback 的 SentencePiece，一般文字的每個 token 至少涵蓋 1 個 UTF-8 位元組，因此「token 數 ≤ UTF-8 位元組數」。以實際送出的兩則訊息內容（系統訊息＋JSON 序列化後的使用者訊息）位元組數，加上固定的聊天模板額外量 `PROMPT_TEMPLATE_OVERHEAD_TOKENS`（預設 512），再加 `OLLAMA_MAX_OUTPUT_TOKENS`，必須 ≤ `OLLAMA_NUM_CTX`。超額時依排名由後往前整段移除 Chunk，不截斷 Chunk；只剩零個仍超額 → 503。真實 Ollama 測試須逐案斷言 `prompt_eval_count ≤ 位元組數＋額外量`，以驗證此上界對選定模型成立。另保留 12000 字元的 Context 上限作額外限制。
 - 輸出 JSON Schema：`{"evidence_status": "supported"|"insufficient", "answer": string, "citations": [string]}`，不允許額外欄位。
 - 伺服器驗證：
-  - 非物件、缺欄、多欄、型別錯、`answer` 超過 2000 字元、`citations` 超過 Context 數 → 503（模型契約違反）。
+  - 非物件、缺欄、多欄、型別錯、`answer` 超過 2000 字元、`citations` 原始筆數超過 64（`MAX_RAW_CITATIONS`）→ 503（模型契約違反）。重複標籤在上限內允許，驗證後去重保序；實作取代原「超過 Context 數」的寫法，避免合法重複被拒，安全性不變（每個標籤仍須屬本請求）。
   - `supported`：`answer` 去空白後非空，`citations` 非空且每個都是本請求標籤（去重保序）；否則 503。
   - `insufficient`：一律回固定答覆「目前知識庫沒有足夠資料可以確認。」、`citations: []`，丟棄模型文字。
 - 引用：依標籤取 R1 的 Chunk，`document_id`、`version_id`、`version`、`chunk_index`、`page_start`、`page_end` 取自資料庫；`quote` 為該 Chunk 內容壓縮空白後的前 200 字元。模型不提供引文。
@@ -85,7 +89,7 @@ R1 之後與模型傳送無法原子化：R1 提交後才發生的撤權不會�
 
 ### 4.5 記錄
 
-`logging.getLogger("src.knowledge_ask")` 一筆結構化 INFO：`trace_id`、`outcome`、各階段毫秒、Context 來源數、模型名、digest 前 12 碼、`prompt_eval_count`、`eval_count`。例外記錄只記類別名稱，不記例外訊息或 Ollama 回應本文。
+`logging.getLogger("src.knowledge_ask")` 一筆結構化 INFO：`trace_id`、`outcome`、各階段毫秒、Context 來源數、模型名、digest 前 12 碼、`prompt_eval_count`、`eval_count`。失敗只記結果碼（`outcome`，如 `model_unavailable`、`http_409`），不記例外類別、例外訊息或 Ollama 回應本文。錯誤回應的 `trace_id` 與日誌相同（未帶 `X-Request-ID` 時亦然）。
 
 ## 5. 驗收對照與測試
 

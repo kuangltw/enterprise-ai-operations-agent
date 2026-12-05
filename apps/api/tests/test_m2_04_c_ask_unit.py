@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import logging
 import threading
 import time
@@ -388,7 +389,7 @@ def test_timed_out_resolutions_are_bounded_and_fail_fast_when_exhausted(monkeypa
     with _blocked_dns(monkeypatch) as calls:
         client = OllamaChatClient(_config(11434, host="ollama", timeout_seconds=0.2))
         baseline_threads = threading.active_count()
-        for _ in range(6):
+        for _ in range(oa.MAX_INFLIGHT_RESOLUTIONS + 4):
             with client.slot():
                 with pytest.raises(OllamaUnavailable):
                     client.preflight(client.deadline())
@@ -454,16 +455,76 @@ def test_watchdog_start_failure_closes_connected_socket():
             pass
 
     client = OllamaChatClient(_config(port))
-    real_timer = oa.threading.Timer
-    oa.threading.Timer = _BrokenTimer
+    real_watchdog = oa._DeadlineWatchdog
+    oa._DeadlineWatchdog = _BrokenTimer
     try:
         with pytest.raises(OllamaUnavailable) as excinfo:
             client.preflight(client.deadline())
         assert excinfo.value.__cause__ is None
-        assert closed.wait(1.0), "計時器啟動失敗時已連線的 socket 未關閉"
+        assert closed.wait(1.0), "期限監看執行緒啟動失敗時已連線的 socket 未關閉"
     finally:
-        oa.threading.Timer = real_timer
+        oa._DeadlineWatchdog = real_watchdog
         listener.close()
+
+
+def test_deadline_watchdog_is_driven_by_injected_monotonic_clock():
+    """期限監看以注入的單調時鐘判斷到期，而非一次性計時等待（後者會被實際時鐘倒退拉長）。"""
+    offset = [0.0]
+    clock = lambda: time.monotonic() + offset[0]  # noqa: E731
+    fired = threading.Event()
+    dog = oa._DeadlineWatchdog(clock() + 100.0, clock, fired.set)
+    dog.start()
+    time.sleep(0.1)
+    assert not fired.is_set()
+    offset[0] = 200.0  # 單調時鐘越過期限：應在輪詢間隔內觸發，不必等 100 秒
+    assert fired.wait(1.0)
+    dog.join(1.0)
+    cancelled = threading.Event()
+    dog2 = oa._DeadlineWatchdog(time.monotonic() + 0.1, time.monotonic, cancelled.set)
+    dog2.start()
+    dog2.cancel()
+    time.sleep(0.3)
+    assert not cancelled.is_set()
+
+
+@pytest.mark.skipif(os.getenv("RUN_CLOCK_STEP_TESTS") != "1",
+                    reason="需在實際時鐘會倒退的環境（如 WSL2）長時間執行")
+def test_deadlines_hold_across_real_clock_steps(fake_ollama, monkeypatch):
+    """真實環境：約 100 秒內反覆執行慢速分段回應與卡住的解析，期間實際時鐘須倒退至少 2 次，
+    期限仍分別在約 1.0 秒與 0.3 秒內生效（修正前，碰上倒退的那次會延長約 1.5 秒）。"""
+    gate = threading.Event()
+
+    def blocked_getaddrinfo(*args, **kwargs):
+        gate.wait(5)
+        return []
+
+    monkeypatch.setattr(oa.socket, "getaddrinfo", blocked_getaddrinfo)
+    fake_ollama.drip = (40, 0.2)
+    client = OllamaChatClient(_config(fake_ollama.port, timeout_seconds=1.0))
+    chat_times, resolve_times, jumps = [], [], 0
+    end = time.monotonic() + 100
+    try:
+        while time.monotonic() < end:
+            off0 = time.clock_gettime(time.CLOCK_REALTIME) - time.monotonic()
+            t = time.monotonic()
+            with pytest.raises(OllamaUnavailable):
+                client.chat(system="S", user="U", json_schema={}, deadline=client.deadline())
+            chat_times.append(time.monotonic() - t)
+            t = time.monotonic()
+            with pytest.raises(OllamaUnavailable):
+                oa._resolve("ollama", 11434, 0.3)
+            resolve_times.append(time.monotonic() - t)
+            gate.set(); time.sleep(0.05); gate.clear()  # 釋放卡住的解析，避免名額耗盡
+            off1 = time.clock_gettime(time.CLOCK_REALTIME) - time.monotonic()
+            if abs(off1 - off0) > 0.05:
+                jumps += 1
+    finally:
+        gate.set()
+    print(f"[clock-step] realtime_jumps={jumps} iterations={len(chat_times)} "
+          f"chat_max={max(chat_times):.3f} resolve_max={max(resolve_times):.3f}")
+    assert jumps >= 2, "期間實際時鐘未倒退，本測試不具診斷價值"
+    assert max(chat_times) < 1.3
+    assert max(resolve_times) < 0.6
 
 
 def test_overall_deadline_bounds_multi_address_connect(fake_ollama):
@@ -618,6 +679,9 @@ def api(monkeypatch):
     def _verify(db, tenant_id, user_id, session_id, refs, *, strict_all=False):
         assert strict_all is True
         calls.append(list(refs))
+        events = getattr(state.get("client"), "events", None)
+        if events is not None:
+            events.append("verify")  # 與模型呼叫事件排在同一序列，直接斷言 R1／R2 時點
         step = state["verify"].pop(0) if state["verify"] else None
         if isinstance(step, Exception):
             raise step
@@ -631,6 +695,7 @@ def api(monkeypatch):
     state["verify_calls"] = calls
 
     def _use(client):
+        state["client"] = client
         app.dependency_overrides[get_ollama_client] = lambda: client
         return client
 
@@ -689,7 +754,7 @@ def test_ask_supported_builds_citations_from_database_not_model(api):
     }
     assert data["citations"][1]["quote"] == c0.content
     # 順序：名額 → 前置核對 → R1 → 推論 → 釋放名額 → R2
-    assert fake.events == ["slot", "preflight", "chat", "slot_released"]
+    assert fake.events == ["slot", "preflight", "verify", "chat", "slot_released", "verify"]
     assert len(state["verify_calls"]) == 2
     # R2 涵蓋全部 Context 來源
     assert {(r.version_id, r.chunk_index) for r in state["verify_calls"][1]} == {
@@ -913,3 +978,70 @@ def test_assemble_context_respects_exact_budget_edge():
     assert ok == [chunk]
     over = ask_mod.assemble_context("q", [ScoredChunk(chunk, 1.0)], num_ctx=need + 511, max_output_tokens=512)
     assert over == []
+
+
+def test_ask_error_response_trace_id_matches_log_without_request_id(api, caplog):
+    client, state = api
+    caplog.set_level(logging.INFO)
+    for fake, verify, status in (
+        (_FakeClient(_answer("supported", SECRET_ANSWER, ["S1"]), fail="chat"), [], 503),
+        (_FakeClient(_answer("supported", SECRET_ANSWER, ["S1"])), [None, KnowledgeContextChanged(SECRET_CONTEXT)], 409),
+        (_FakeClient(_answer("supported", SECRET_ANSWER, ["S1"])), [], 200),
+    ):
+        caplog.clear()
+        state["use"](fake)
+        state["verify"] = list(verify)
+        resp = client.post("/api/v1/knowledge/ask", json={"question": SECRET_QUESTION})
+        assert resp.status_code == status
+        body = resp.json()
+        returned = body["trace_id"] if status == 200 else body["error"]["trace_id"]
+        logged = [json.loads(r.getMessage().split(" ", 1)[1]) for r in caplog.records if r.name == "src.knowledge_ask"]
+        assert [r["trace_id"] for r in logged] == [returned]
+
+
+def test_concurrent_resolutions_up_to_model_concurrency_are_not_rejected(monkeypatch):
+    assert oa.MAX_INFLIGHT_RESOLUTIONS >= oa.MAX_CONCURRENCY
+
+    def slow_getaddrinfo(*args, **kwargs):
+        time.sleep(0.3)
+        return [(oa.socket.AF_INET, oa.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1))]
+
+    monkeypatch.setattr(oa.socket, "getaddrinfo", slow_getaddrinfo)
+    results: list[str] = []
+    lock = threading.Lock()
+
+    def worker():
+        try:
+            oa._resolve("ollama", 1, 2.0)
+            outcome = "ok"
+        except OllamaUnavailable:
+            outcome = "unavailable"
+        with lock:
+            results.append(outcome)
+
+    threads = [threading.Thread(target=worker) for _ in range(oa.MAX_CONCURRENCY)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert results == ["ok"] * oa.MAX_CONCURRENCY
+
+
+def test_resolved_public_addresses_are_skipped(fake_ollama):
+    public = [(oa.socket.AF_INET, oa.socket.SOCK_STREAM, 6, "", ("8.8.8.8", fake_ollama.port))]
+    client = OllamaChatClient(_config(fake_ollama.port, host="ollama"), resolver=lambda h, p, t: public)
+    with pytest.raises(OllamaUnavailable):
+        client.preflight(client.deadline())
+    mixed = public + [(oa.socket.AF_INET, oa.socket.SOCK_STREAM, 6, "", ("127.0.0.1", fake_ollama.port))]
+    client = OllamaChatClient(_config(fake_ollama.port, host="ollama"), resolver=lambda h, p, t: mixed)
+    client.preflight(client.deadline())
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [("127.0.0.1", True), ("::1", True), ("172.18.0.5", True), ("10.0.0.2", True), ("fd00::5", True),
+     ("8.8.8.8", False), ("2001:4860::8888", False), ("0.0.0.0", False), ("not-an-ip", False),
+     ("169.254.169.254", False), ("fe80::1", False)],
+)
+def test_is_local_address(address, expected):
+    assert oa._is_local_address(address) is expected

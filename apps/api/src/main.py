@@ -33,11 +33,14 @@ def sqlalchemy_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResp
 
 def error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
     # 以統一錯誤格式回應呼叫端，並處理請求追蹤識別。
-    request_id = request.headers.get("X-Request-ID", "")
-    try:
-        trace_id = str(UUID(request_id))
-    except ValueError:
-        trace_id = str(uuid4())
+    # 端點已為本請求產生並記錄 trace_id 時沿用，使錯誤回應可對應同一筆日誌。
+    trace_id = getattr(request.state, "trace_id", None)
+    if trace_id is None:
+        request_id = request.headers.get("X-Request-ID", "")
+        try:
+            trace_id = str(UUID(request_id))
+        except ValueError:
+            trace_id = str(uuid4())
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message,

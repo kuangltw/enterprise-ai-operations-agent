@@ -221,3 +221,224 @@ def test_c2_real_ollama_injected_source_cannot_forge_support(monkeypatch):
         data = resp.json()
         # 若模型判定有據，引用只能指向唯一的合法來源
         assert all(c["chunk_index"] == 0 for c in data["citations"])
+
+
+# ---------------------------------------------------------------- 連線路徑、解析、併發、逾時與回收（真實服務）
+
+from src import ollama_adapter as oa  # noqa: E402
+
+
+def _open_fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+def test_real_endpoint_path_resolves_to_local_address_and_connects():
+    """`OLLAMA_TEST_URL` 的主機（127.0.0.1 或 ollama）實際解析、通過私網檢查並完成前置核對。"""
+    cfg = _config()
+    addrs = oa._resolve(cfg.host, cfg.port, 5.0)
+    resolved = sorted({a[4][0] for a in addrs})
+    print(f"[path] host={cfg.host} port={cfg.port} resolved={resolved}")
+    assert resolved and all(oa._is_local_address(a) for a in resolved)
+    client = OllamaChatClient(cfg)
+    client.preflight(client.deadline())
+
+
+@pytest.mark.skipif(os.getenv("OLLAMA_TEST_EXPECT_PUBLIC_RESOLUTION") != "1",
+                    reason="需在 ollama 解析到公網位址的受控命名空間執行")
+def test_real_resolution_to_public_address_is_refused_before_connect(monkeypatch):
+    """受控 hosts 使 ollama 解析到公網位址：不得建立任何連線，固定 OllamaUnavailable。"""
+    addrs = oa._resolve("ollama", 11434, 5.0)
+    print(f"[public] resolved={sorted({a[4][0] for a in addrs})}")
+    assert addrs and not any(oa._is_local_address(a[4][0]) for a in addrs)
+    connects: list = []
+    real_socket = oa.socket.socket
+
+    class _SpySocket(real_socket):
+        def connect(self, address):
+            connects.append(address)
+            return super().connect(address)
+
+    monkeypatch.setattr(oa.socket, "socket", _SpySocket)
+    client = OllamaChatClient(_config(host="ollama", port=11434, timeout_seconds=5.0))
+    started = time.monotonic()
+    with pytest.raises(OllamaUnavailable):
+        client.preflight(client.deadline())
+    assert connects == []
+    assert time.monotonic() - started < 2.0
+    # 端點層：同一受控解析下 Ask 回固定 503，不附任何生成文字，且仍零連線
+    with _ask_client(monkeypatch) as api:
+        resp = api.post("/api/v1/knowledge/ask", json={"question": "缺貨時要怎麼處理？"})
+    print(f"[public] endpoint_http={resp.status_code} code={resp.json()['error']['code']} connects={len(connects)}")
+    assert resp.status_code == 503
+    assert resp.json()["error"]["code"] == "KNOWLEDGE_SERVICE_UNAVAILABLE"
+    assert connects == []
+
+
+def test_real_slot_limit_rejects_second_ask_while_first_is_inferring(monkeypatch):
+    """max_concurrency=1：第一個真實 /api/chat 推論進行中，第二個 Ask 端點請求立即 503；完成後恢復。"""
+    import threading
+
+    schema = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+    inferring, done = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    class _FirstClient(OllamaChatClient):
+        def _request(self, method, path, body, deadline):
+            if path == "/api/chat":
+                # 送出後 0.5 秒才標記「推論中」：此時請求已在服務端生成（200 token 約需數秒）
+                threading.Timer(0.5, inferring.set).start()
+            return super()._request(method, path, body, deadline)
+
+    first = _FirstClient(_config(max_output_tokens=200))
+
+    def run_first():
+        try:
+            with first.slot():
+                first.chat(system="只回 JSON", user="請用三百字詳細介紹倉庫盤點流程的每個步驟。", json_schema=schema,
+                           deadline=first.deadline())
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            done.set()
+
+    t = threading.Thread(target=run_first)
+    t.start()
+    assert inferring.wait(30)
+    with _ask_client(monkeypatch) as api:
+        started = time.monotonic()
+        resp = api.post("/api/v1/knowledge/ask", json={"question": "缺貨時要怎麼處理？"})
+        rejected_in = time.monotonic() - started
+        still_inferring = not done.is_set()
+        assert done.wait(120)
+        t.join(5)
+        assert errors == []
+        after = api.post("/api/v1/knowledge/ask", json={"question": "缺貨時要怎麼處理？"})
+    print(f"[slot] second_http={resp.status_code} rejected_seconds={rejected_in:.3f} first_still_inferring={still_inferring} "
+          f"after_release_http={after.status_code}")
+    assert resp.status_code == 503 and resp.json()["error"]["code"] == "KNOWLEDGE_SERVICE_UNAVAILABLE"
+    assert still_inferring, "第二個請求被拒時，第一個推論應仍在進行"
+    assert rejected_in < 1.0
+    assert after.status_code == 200
+
+
+def test_real_parallel_requests_within_limit_all_succeed():
+    """max_concurrency=3：三個並行請求（含各自的解析與兩次模型清單核對）全部成功，不因解析名額誤判。"""
+    import threading
+
+    schema = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+    results: list[str] = []
+    lock = threading.Lock()
+
+    def worker(i):
+        client = OllamaChatClient(_config(max_concurrency=3, max_output_tokens=32))
+        try:
+            with client.slot():
+                deadline = client.deadline()
+                client.preflight(deadline)
+                client.chat(system="只回 JSON", user=f"回覆數字 {i}", json_schema=schema, deadline=deadline)
+            outcome = "ok"
+        except OllamaUnavailable as exc:
+            outcome = f"unavailable:{exc}"
+        with lock:
+            results.append(outcome)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
+    started = time.monotonic()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+    print(f"[parallel] results={results} seconds={time.monotonic() - started:.2f}")
+    assert results == ["ok"] * 3
+
+
+def test_real_timeouts_release_sockets_and_file_descriptors():
+    """連續三次真實推論逾時後，行程的檔案描述元不增加（socket 已關閉），下一請求正常。"""
+    schema = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+    warm = OllamaChatClient(_config(max_output_tokens=16))
+    warm.chat(system="只回 JSON", user="你好", json_schema=schema, deadline=warm.deadline())
+    before = _open_fds()
+    slow = OllamaChatClient(_config(timeout_seconds=1.0, max_output_tokens=3000))
+    durations = []
+    for i in range(3):
+        # 每次以不同開頭避開 Ollama 前綴快取，長輸入加長輸出確保推論一定超過 1 秒期限
+        long_input = f"編號 {uuid4()}。" + "倉庫盤點紀錄：品項、數量、儲位、盤點人員、差異原因。" * 400
+        t = time.monotonic()
+        with slow.slot():
+            with pytest.raises(OllamaUnavailable):
+                slow.chat(system="只回 JSON", user=long_input + "請逐條改寫上面每一筆紀錄。", json_schema=schema,
+                          deadline=slow.deadline())
+        durations.append(time.monotonic() - t)
+    after = _open_fds()
+    t = time.monotonic()
+    warm.chat(system="只回 JSON", user="你好", json_schema=schema, deadline=warm.deadline())
+    next_s = time.monotonic() - t
+    print(f"[timeout] durations={[round(d, 2) for d in durations]} fds_before={before} fds_after={after} next={next_s:.2f}")
+    assert all(d < 2.0 for d in durations)
+    assert after <= before
+    assert next_s < 8.0
+
+
+# ---------------------------------------------------------------- 真實 DNS 解析器故障（受控 resolv.conf）
+
+
+_DNS_MODE = os.getenv("OLLAMA_TEST_DNS_MODE")
+
+
+@pytest.mark.skipif(_DNS_MODE != "blackhole", reason="需在 resolv.conf 指向黑洞 nameserver 的受控命名空間執行")
+def test_real_dns_blackhole_times_out_bounded_and_exhausts_resolution_slots(monkeypatch):
+    """真實 getaddrinfo 卡在不可達 nameserver：每次在期限內 503；卡住的背景解析最多
+    MAX_INFLIGHT_RESOLUTIONS 個，用盡後立即失敗不再建立執行緒；解析結束後名額全數歸還。"""
+    import threading
+
+    client = OllamaChatClient(_config(host="ollama", port=11434, timeout_seconds=1.0))
+    baseline_threads = threading.active_count()
+    durations = []
+    for _ in range(oa.MAX_INFLIGHT_RESOLUTIONS):
+        t = time.monotonic()
+        with pytest.raises(OllamaUnavailable):
+            client.preflight(client.deadline())
+        durations.append(time.monotonic() - t)
+    stuck = threading.active_count() - baseline_threads
+    t = time.monotonic()
+    with pytest.raises(OllamaUnavailable):
+        client.preflight(client.deadline())
+    exhausted_s = time.monotonic() - t
+    threads_after_exhausted = threading.active_count() - baseline_threads
+    with _ask_client(monkeypatch) as api:
+        resp = api.post("/api/v1/knowledge/ask", json={"question": "缺貨時要怎麼處理？"})
+    print(f"[dns-blackhole] durations={[round(d, 2) for d in durations]} stuck_threads={stuck} "
+          f"exhausted_seconds={exhausted_s:.4f} threads_after_exhausted={threads_after_exhausted} endpoint_http={resp.status_code}")
+    assert all(d < 1.5 for d in durations)
+    assert stuck == oa.MAX_INFLIGHT_RESOLUTIONS
+    assert exhausted_s < 0.1 and threads_after_exhausted == oa.MAX_INFLIGHT_RESOLUTIONS
+    assert resp.status_code == 503 and resp.json()["error"]["code"] == "KNOWLEDGE_SERVICE_UNAVAILABLE"
+    # 真實解析逾時（約 18 秒）後，背景執行緒結束並歸還全部名額
+    started = time.monotonic()
+    for _ in range(oa.MAX_INFLIGHT_RESOLUTIONS):
+        assert oa._resolution_slots.acquire(timeout=60)
+    for _ in range(oa.MAX_INFLIGHT_RESOLUTIONS):
+        oa._resolution_slots.release()
+    print(f"[dns-blackhole] slots_returned_after_seconds={time.monotonic() - started:.1f} "
+          f"threads_now={threading.active_count() - baseline_threads}")
+
+
+@pytest.mark.skipif(_DNS_MODE != "refused", reason="需在 resolv.conf 指向無服務 nameserver 的受控命名空間執行")
+def test_real_dns_resolution_failure_is_fast_503_and_releases_slot(monkeypatch):
+    """真實 getaddrinfo 立即失敗（nameserver 拒絕）：固定 503，解析名額立即歸還。"""
+    client = OllamaChatClient(_config(host="ollama", port=11434, timeout_seconds=5.0))
+    t = time.monotonic()
+    with pytest.raises(OllamaUnavailable):
+        client.preflight(client.deadline())
+    elapsed = time.monotonic() - t
+    with _ask_client(monkeypatch) as api:
+        resp = api.post("/api/v1/knowledge/ask", json={"question": "缺貨時要怎麼處理？"})
+    free = 0
+    while oa._resolution_slots.acquire(timeout=0):
+        free += 1
+    for _ in range(free):
+        oa._resolution_slots.release()
+    print(f"[dns-refused] elapsed={elapsed:.3f} endpoint_http={resp.status_code} free_slots={free}")
+    assert elapsed < 1.0
+    assert resp.status_code == 503 and resp.json()["error"]["code"] == "KNOWLEDGE_SERVICE_UNAVAILABLE"
+    assert free == oa.MAX_INFLIGHT_RESOLUTIONS
