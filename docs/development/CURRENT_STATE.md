@@ -8,8 +8,12 @@
 
 ## M2-04 接續開發
 
+- **M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
+  - 待主人確認：部署前必要驗收新增的兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
+  - 未完成：未參與修正的 Codex 獨立驗收（本輪 Codex 額度已達停止線）；D 的品質、效能與完整全鏈尚未執行。
+
 - **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
-- **M2-04-B 已由專案負責人於 2026-12-05 正式核准結案並放行 M2-04-C**；Codex 獨立開發驗收 PASS（範圍 `3983717..7f8600d`，[專案驗收第 12 節](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)）：獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）首輪發現空白 `QDRANT_TOKEN_BROKER_UID` 設定載入 P2，已於 `7f8600d` 修正並複驗關閉；此結論不代表正式部署驗收。[驗收紀錄](M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)。先前 hc 雙角色複驗（修正提交 `cb3f03b`）：Security Reviewer PASS、Architect CONDITIONAL PASS（P0–P2 為 0，3 項 P3 已由主代理處理）。原 P2 主密鑰隔離與 B2／B3／B4 證據缺口之處置見 [Codex 複驗回覆](M2-04-B-CODEX-REVIEW-HANDOFF.md)。[開發紀錄](PROGRESS.md#2026-12-05-m2-04-b-修正完成與-hc-雙角色複驗)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。尚未驗收通過，M2-04-C 未開始。以下為先前開發端提交（`3983717`）的實作與證據，僅供追溯，不能視為已通過獨立驗收：
+- **M2-04-B 已由專案負責人於 2026-12-05 正式核准結案並放行 M2-04-C**；Codex 獨立開發驗收 PASS（範圍 `3983717..7f8600d`，[專案驗收第 12 節](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)）：獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）首輪發現空白 `QDRANT_TOKEN_BROKER_UID` 設定載入 P2，已於 `7f8600d` 修正並複驗關閉；此結論不代表正式部署驗收。[驗收紀錄](M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)。先前 hc 雙角色複驗（修正提交 `cb3f03b`）：Security Reviewer PASS、Architect CONDITIONAL PASS（P0–P2 為 0，3 項 P3 已由主代理處理）。原 P2 主密鑰隔離與 B2／B3／B4 證據缺口之處置見 [Codex 複驗回覆](M2-04-B-CODEX-REVIEW-HANDOFF.md)。[開發紀錄](PROGRESS.md#2026-12-05-m2-04-b-修正完成與-hc-雙角色複驗)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。以下為先前開發端提交（`3983717`）的實作與證據，僅供追溯，不能視為已通過獨立驗收：
   - 持續追蹤：B2 間歇失敗（`stage_permits_check2`、`protect_operation` 時間倒退）研判與 WSL2 VM 時鐘每約 32.5 秒倒退約 1.15 秒有關，未受控重現，列為 P3 `Unreproduced / Tracked`，不得視為已修復。[M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)
   - 部署前另須完成 Broker 專用帳號、capabilities、主密鑰來源、程式完整性與正式部署方式的核對，已列入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)。
   - 本機 WSL 測試環境已變更（測試帳號、sudoers、ACL、持久測試資產），內容與移除方式見[測試環境變更紀錄](TEST_EVIDENCE.md#5-本機-wsl-測試環境變更與還原移除方式)。

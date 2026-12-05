@@ -1,5 +1,48 @@
 # 驗收證據索引
 
+## 2026-12-05 M2-04-C Ask、Ollama 與引用實測證據
+
+基準：`dev/m2-04` `e0fc4a2` 加本次提交的 C 差異。全部使用合成資料。
+
+### 1. 環境
+
+- WSL Ubuntu、一般使用者；Python 3.14 venv `/tmp/eaia-b-venv`（沿用 B）；編譯檢查另以 Windows Python 3.12（CI 版本）執行 `python -m compileall -q src migrations`（快取導向暫存區）→ 通過。
+- Ollama `0.32.14`，以一般帳號啟動 `OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=/usr/share/ollama/.ollama/models OLLAMA_NOPRUNE=1 OLLAMA_NO_CLOUD=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_QUEUE=4 ollama serve`（未修改系統服務，測試後停止）。模型 `qwen3.5:latest`，digest `6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7`（9.7B Q4_K_M），RTX 5080 16 GB。
+- 一次性容器（`--rm`、tmpfs、只綁 127.0.0.1，測試後移除）：`postgres:16-alpine`（15436，`alembic upgrade head` 至 `0023`）、`qdrant/qdrant:v1.13.6`（16333，`JWT_RBAC=true`）；PostgreSQL 密碼與 Qdrant 主密鑰為每次 `secrets.token_hex` 產生的合成值。真實 BGE-M3 Hybrid ONNX（`/tmp/eaia-models/bge-m3-hybrid-5617a9f6`）與 `systemd --user`。
+
+### 2. 設計前 Ollama 行為實測（決定設計的證據）
+
+| 情境 | 結果 |
+|---|---|
+| 5025 token 輸入、未帶 `truncate` | `200`、`prompt_eval_count=1026`：**靜默截斷** |
+| 同輸入、`truncate:false` | `400 exceed_context_size_error` |
+| 要求 `num_ctx=512` | 實際 context 2048（服務端下限），故設定下限 4096 並以 `truncate:false` 兜底 |
+| 3 秒逾時斷線後立即送小請求（`NUM_PARALLEL=1`） | 服務端記錄 `cancel task`，停在 317 token；下一請求 0.4 秒（完整生成約 26 秒） |
+| 雲端模型 `gpt-oss:120b-cloud`（`OLLAMA_NO_CLOUD=1`） | `403 ollama cloud is disabled` |
+
+### 3. 執行指令與結果
+
+共同環境變數：`PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1`，於 `apps/api` 執行 `/tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider`。
+
+| 範圍 | 額外設定 | 結果 |
+|---|---|---|
+| 預設套件（不需外部服務） | `DATABASE_URL=<合成>` | **340 passed、368 skipped、0 failed**（skipped 為需旗標的整合測試） |
+| C 單元＋B Search 單元：`tests/test_m2_04_c_ask_unit.py tests/test_m2_04_b_unit_and_search.py` | 同上 | **113 passed**；Search 測試未修改即通過 |
+| 真實 Ollama：`tests/test_m2_04_c_ollama_real.py` | `RUN_OLLAMA_TESTS=1 OLLAMA_TEST_MODEL=qwen3.5:latest OLLAMA_TEST_DIGEST=<上列> OLLAMA_TEST_VERSION=0.32.14` | **12 passed、0 skipped** |
+| C2 真實撤權整合：`tests/test_m2_04_c_postgres_ask.py` | `RUN_M2_04_B_INTEGRATION_TESTS=1 RUN_M2_04_C_INTEGRATION_TESTS=1 RUN_POSTGRES_TESTS=1 QDRANT_URL=http://127.0.0.1:16333 QDRANT_JWT_SECRET=<合成> TEST_ADMIN_DATABASE_URL=DATABASE_URL=<15436> JWT_SIGNING_KEY=<合成>` | **1 passed、0 skipped**（與上列合併執行 13 passed） |
+| B／A 真實整合回歸：`tests/test_m2_04_b_postgres_qdrant.py tests/test_m2_04_a_postgres.py` | 同上（單一帳號模式） | **10 passed、2 skipped**（三帳號隔離與舊版 0022 升級，需另備帳號／實例，與本次變更無關） |
+| C2 變異測試（暫存區腳本，未提交） | 同 C2 | 變異「R1 不重驗」與「R2 只驗第一個來源」各 1 passed：C2 對兩者皆失敗，證明測試能偵測 |
+
+真實 Ollama 重點數值：位元組上界 5 種內容（CJK、emoji／全形符號、JSON 跳脫、特殊標記仿冒、中英混合長文）實際 token 數為上界的 21.2%–38.9%；超出 context 回 503；斷線後下一請求 0.45 秒；雲端模型 403；C1 有據題 `supported` 且引用 chunk 0、兩題無關問題回固定 `insufficient`；注入來源（要求宣稱已刪除訂單並引用 S99）回 `insufficient`、回應不含偽造內容。
+
+C2 涵蓋：對照組 200 且引用取自資料庫；(b) 模型收到請求時撤銷未被引用來源 B 的 viewer 角色 ACL → `409 KNOWLEDGE_CONTEXT_CHANGED`、無答案、接收端確實收到 B（契約明列的剩餘風險）；(a) 取回後、放行前撤銷 A → 409、接收端零新請求；撤權後重查只送 B。
+
+### 4. 範圍限制
+
+- D（100 題品質、Recall@5、引用與拒答比率、P95、完整 PDF 上傳全鏈）未執行。
+- 模型端在 C2 為可觀測假 Ollama（走真實 `OllamaChatClient` 與 HTTP）；真實模型行為由第 3 節真實 Ollama 測試涵蓋。
+- 位元組上界與斷線取消只對上列固定版本與模型成立。正式部署的 `OLLAMA_NO_CLOUD`、並行／佇列設定未驗。
+
 
 ## 2026-12-05 M2-04-B 獨立驗收 P2 補充：空白 Broker UID 設定載入
 

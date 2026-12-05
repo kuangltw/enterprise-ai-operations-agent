@@ -34,6 +34,7 @@ from .document_uploads import (
 from .embedding_provider import HybridEmbedding, ModelSpec
 from .knowledge_auth import (
     MAX_VERIFY_CHUNKS,
+    AuthorizedChunk,
     AuthorizedPublication,
     ChunkAuthorizationRef,
     list_authorized_publications,
@@ -453,37 +454,19 @@ def _validate_and_dedupe_hits(
     return ordered[:MAX_VERIFY_CHUNKS]
 
 
-@router.post(
-    "/search",
-    response_model=KnowledgeSearchResponse,
-    summary="ACL 篩選混合知識檢索",
-    responses={
-        401: {"description": "尚未登入或工作階段已失效"},
-        403: {"description": "沒有知識庫查詢權限或缺少 Cookie CSRF 標頭"},
-        404: {"description": "找不到指定的租戶或資源"},
-        409: {"description": "查詢來源或發布版本於處理中變更"},
-        422: {"description": "請求參數或查詢 token 數不符規定"},
-        503: {"description": "檢索相依服務暫時無法使用"},
-    },
-)
-def search_knowledge(
-    request: Request,
-    payload: KnowledgeSearchRequest,
-    principal: Principal = Depends(get_current_user),
-    context: TenantContext = Depends(get_tenant_context),
-    db: Session = Depends(get_db),
-    embedder: QueryEmbedder = Depends(get_query_embedder),
-    store_factory: Callable[[UUID, str], QdrantVectorStore] = Depends(get_qdrant_search_store_factory),
-) -> KnowledgeSearchResponse:
-    """執行租戶與 ACL 權威過濾的 Dense + Sparse 混合檢索，並於回覆前二次複驗來源有效性。"""
-    trace_id = _trace_id_for_request(request)
-    if not allows(context.role, "knowledge.ask"):
-        raise AuthError(403, "FORBIDDEN", "沒有知識庫查詢權限")
+@dataclass(frozen=True)
+class ScoredChunk:
+    """通過候選驗權（strict_all=False）的 Chunk 與其 RRF 排序分數。"""
 
-    clean_query = payload.query.strip()
+    chunk: AuthorizedChunk
+    score: float
+
+
+def validate_knowledge_query(raw_query: str, embedder: QueryEmbedder) -> str:
+    """正規化查詢文字並檢查字元與固定模型 token 上限；不合格回 422、模型不可用回 503。"""
+    clean_query = raw_query.strip()
     if not clean_query or len(clean_query) > MAX_QUERY_CHARS or "\x00" in clean_query:
         raise AuthError(422, "VALIDATION_ERROR", "請求資料不符規定")
-
     try:
         token_count = embedder.count_tokens(clean_query)
     except KnowledgeDependencyUnavailable as exc:
@@ -492,7 +475,58 @@ def search_knowledge(
         raise AuthError(422, "VALIDATION_ERROR", "請求資料不符規定") from exc
     if token_count <= 0 or token_count > MAX_QUERY_TOKENS:
         raise AuthError(422, "VALIDATION_ERROR", "請求資料不符規定")
+    return clean_query
 
+
+def verify_chunks_or_raise(
+    db: Session,
+    context: TenantContext,
+    principal: Principal,
+    chunks: list[AuthorizedChunk],
+) -> list[AuthorizedChunk]:
+    """以新短交易 strict_all=True 重驗固定來源集合（含預期 revision 與 point_id）。
+
+    任一來源失效即整批失敗：工作階段失效 401、不可見租戶或成員資格不存在 404、
+    功能權限不足 403、來源或發布變更 409、資料庫結果不明 503（沿用 `_map_auth_or_db_error`）。供 Search 最終放行與 Ask 的 R1／R2 共用，錯誤對應一致。
+    """
+    refs = [
+        ChunkAuthorizationRef(
+            version_id=chunk.version_id,
+            chunk_index=chunk.chunk_index,
+            build_id=chunk.build_id,
+            publication_revision=chunk.publication_revision,
+            point_id=chunk.point_id,
+        )
+        for chunk in chunks
+    ]
+    try:
+        return verify_query_chunks(
+            db,
+            context.tenant_id,
+            principal.user_id,
+            principal.session_id,
+            refs,
+            strict_all=True,
+        )
+    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
+        raise _map_auth_or_db_error(exc) from exc
+
+
+def retrieve_authorized_candidates(
+    db: Session,
+    context: TenantContext,
+    principal: Principal,
+    clean_query: str,
+    top_k: int,
+    embedder: QueryEmbedder,
+    store_factory: Callable[[UUID, str], QdrantVectorStore],
+) -> list[ScoredChunk]:
+    """執行授權前置過濾的混合檢索與候選驗權（strict_all=False），回傳排名前 top_k 筆。
+
+    呼叫端須已完成 `knowledge.ask` 角色與查詢驗證。本函式不做最終放行：Search 與 Ask
+    必須各自以 `verify_chunks_or_raise` 對要回傳或送出的固定來源集合再重驗。
+    錯誤以 AuthError 回報（401／403／404／409／503），不揭露文件資訊。
+    """
     try:
         pubs = list_authorized_publications(
             db, context.tenant_id, principal.user_id, principal.session_id
@@ -501,13 +535,13 @@ def search_knowledge(
         raise _map_auth_or_db_error(exc) from exc
 
     if not pubs:
-        return KnowledgeSearchResponse(items=[], trace_id=trace_id)
+        return []
 
     pubs_by_model: dict[str, list[AuthorizedPublication]] = {}
     for pub in pubs:
         pubs_by_model.setdefault(pub.model_spec_hash, []).append(pub)
 
-    candidate_limit = min(max(payload.top_k * 4, 20), MAX_VERIFY_CHUNKS)
+    candidate_limit = min(max(top_k * 4, 20), MAX_VERIFY_CHUNKS)
     all_validated_hits: list[_ValidatedHit] = []
     for model_spec_hash, group_pubs in pubs_by_model.items():
         try:
@@ -528,7 +562,7 @@ def search_knowledge(
             raise AuthError(503, "KNOWLEDGE_SERVICE_UNAVAILABLE", "知識庫查詢服務暫時無法使用") from exc
 
     if not all_validated_hits:
-        return KnowledgeSearchResponse(items=[], trace_id=trace_id)
+        return []
 
     # 跨 model 群組（若有）再次依 (version_id, chunk_index) 去重並保留最高分（最小排序鍵）
     best_by_pair: dict[tuple[UUID, int], _ValidatedHit] = {}
@@ -569,31 +603,49 @@ def search_knowledge(
     except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
         raise _map_auth_or_db_error(exc) from exc
 
-    if not fetched:
+    return [
+        ScoredChunk(chunk=chunk, score=score_by_key[(chunk.version_id, chunk.chunk_index, chunk.build_id)])
+        for chunk in fetched[:top_k]
+    ]
+
+
+@router.post(
+    "/search",
+    response_model=KnowledgeSearchResponse,
+    summary="ACL 篩選混合知識檢索",
+    responses={
+        401: {"description": "尚未登入或工作階段已失效"},
+        403: {"description": "沒有知識庫查詢權限或缺少 Cookie CSRF 標頭"},
+        404: {"description": "找不到指定的租戶或資源"},
+        409: {"description": "查詢來源或發布版本於處理中變更"},
+        422: {"description": "請求參數或查詢 token 數不符規定"},
+        503: {"description": "檢索相依服務暫時無法使用"},
+    },
+)
+def search_knowledge(
+    request: Request,
+    payload: KnowledgeSearchRequest,
+    principal: Principal = Depends(get_current_user),
+    context: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+    embedder: QueryEmbedder = Depends(get_query_embedder),
+    store_factory: Callable[[UUID, str], QdrantVectorStore] = Depends(get_qdrant_search_store_factory),
+) -> KnowledgeSearchResponse:
+    """執行租戶與 ACL 權威過濾的 Dense + Sparse 混合檢索，並於回覆前二次複驗來源有效性。"""
+    trace_id = _trace_id_for_request(request)
+    if not allows(context.role, "knowledge.ask"):
+        raise AuthError(403, "FORBIDDEN", "沒有知識庫查詢權限")
+    clean_query = validate_knowledge_query(payload.query, embedder)
+    selected = retrieve_authorized_candidates(
+        db, context, principal, clean_query, payload.top_k, embedder, store_factory
+    )
+    if not selected:
         return KnowledgeSearchResponse(items=[], trace_id=trace_id)
 
-    selected = fetched[: payload.top_k]
-    final_refs = [
-        ChunkAuthorizationRef(
-            version_id=chunk.version_id,
-            chunk_index=chunk.chunk_index,
-            build_id=chunk.build_id,
-            publication_revision=chunk.publication_revision,
-            point_id=chunk.point_id,
-        )
-        for chunk in selected
-    ]
-    try:
-        verified = verify_query_chunks(
-            db,
-            context.tenant_id,
-            principal.user_id,
-            principal.session_id,
-            final_refs,
-            strict_all=True,
-        )
-    except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
-        raise _map_auth_or_db_error(exc) from exc
+    score_by_key = {
+        (item.chunk.version_id, item.chunk.chunk_index, item.chunk.build_id): item.score for item in selected
+    }
+    verified = verify_chunks_or_raise(db, context, principal, [item.chunk for item in selected])
 
     items = [
         KnowledgeSearchItem(

@@ -10,6 +10,7 @@ from .db import engine
 from .auth import AuthError, router as auth_router
 from .documents import router as document_router
 from .knowledge_search import router as knowledge_router
+from . import knowledge_ask  # noqa: F401  於共用 knowledge router 註冊 /ask
 from .tenants import router as tenant_router
 
 app = FastAPI(title="Enterprise AI Operations Agent API", version="0.1.0")

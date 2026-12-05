@@ -1201,3 +1201,15 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 專案負責人核准 M2-04-B 結案並放行 M2-04-C。已驗收範圍 `3983717..7f8600d`，結案紀錄見 [專案驗收第 12 節](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)；此結案提交只含文件。
 - 維持有效：部署前必要驗收（含新增 Broker 條件）、WSL2 時鐘倒退 P3、B2 未驗證 SIGKILL／lease 回收／systemd 重啟、Cleaner DELETE 原限制、公開來源限制。
 - 下一步：M2-04-C（Ask、本機 Ollama、引用）開工前，依 AGENTS.md 先做風險評分與必要的高階前置設計審查；未推送、未合併。
+
+## 2026-12-05 M2-04-C Ask、本機 Ollama 與引用（開發完成，待獨立驗收）
+
+- **風險評分**：範圍為新增 `POST /api/v1/knowledge/ask`、Ollama Adapter、Context Assembly 與引用組裝，並把 Search 的取回與候選驗權抽成共用函式。命中強制條件：Tenant Isolation／ACL（撤權競態）、Recovery（推論結果不明不得重送）。加分：公開 API 且跨三模組 +2，共 2 分。由 Claude Code 主導實作，`architect` 與 `security-reviewer` 經 hc 交 Codex `gpt-6.1-sol / high`、`-s read-only`（終端 `t4h`、`t4j`，畫面確認 `GPT-6.1-Sol high`）。
+- **前置設計審查**：[設計](M2-04-C-DESIGN.md)第 1 版兩角色皆 FAIL（各 3 項 P2：事後計數無法證明未截斷、逾時與名額生命週期、C2 可延後至 D、未關閉雲端路由）。修訂後第 2 版兩角色 CONDITIONAL PASS（P0–P2 = 0），附實作必驗項。
+- **實作**：[ollama_adapter.py](../../apps/api/src/ollama_adapter.py)、[knowledge_ask.py](../../apps/api/src/knowledge_ask.py)、[knowledge_search.py](../../apps/api/src/knowledge_search.py)（抽 `validate_knowledge_query`、`retrieve_authorized_candidates`、`verify_chunks_or_raise`，Search 行為不變）、[settings.py](../../apps/api/src/settings.py)、[main.py](../../apps/api/src/main.py)。同步 [CONTRACT](../api/CONTRACT.md)、[SECURITY](../security/SECURITY.md)、[`.env.example`](../../.env.example)。無 Migration。
+- **實作差異審查**：首輪 Architect FAIL（4 項 P2：DNS／連線不受整體期限、`Connection: close` 回應未明確關閉即釋放名額、未閉合 IPv6 設定逸出 500、深層 JSON／孤立代理字元逸出 500）、Security FAIL（2 項 P2，與前者重疊）。第 1 輪修正後兩角色複驗新增 2 項 P2（逾時 DNS 背景工作無上限、初始化在清理邊界外），第 2 輪修正後兩角色皆 **PASS（P0–P2 = 0）**。各發現均附回歸測試。
+- **測試**：見 [測試證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。預設套件 340 passed／368 skipped／0 failed；真實 Ollama＋C2 真實 PostgreSQL／Qdrant／BGE-M3 整合 13 passed、0 skipped；兩個 C2 變異（略過 R1、R2 只驗引用來源）皆被偵測。
+- **待主人確認**：[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)新增兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1` 與 403 證據、固定 Ollama 版本並重跑真實測試），標為待確認納入。
+- **未實作與剩餘風險**：D（100 題品質、P95、完整 PDF 全鏈）未執行；R1 後才提交的撤權無法追回模型已收到的文字，R2 與 HTTP 傳輸之間仍有時間差（契約明列）；推論前後 digest 核對之間的同名模型 ABA 替換屬可信主機管理範圍；位元組上界只對已驗證的 0.32.14／`qwen3.5:latest` 成立；併發上限為每行程。本次未經另一位未參與修正的 Codex 獨立驗收（Codex 五小時額度剩 15%）。
+- **過程事故**：主代理以腳本改寫 `knowledge_ask.py` 時寫入失敗使未追蹤檔被截斷為 0 位元組，已依原內容完整重建並重跑全部測試；之後改用 Edit 工具修改。
+- 下一步：Codex 獨立驗收（未參與修正者）→ 專案負責人核准 C 結案 → D。未推送、未合併。

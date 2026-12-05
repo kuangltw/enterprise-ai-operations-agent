@@ -57,6 +57,14 @@ M2 原始 PDF 儲存元件已限制 10 MiB，使用伺服器產生的物件鍵�
 - 正常 API 程序不可使用 PostgreSQL Superuser（超級使用者）帳號；稽核 Log 對一般應用程式帳號採 Append-only（僅新增）。
 - 外部 LLM Provider（模型供應者）可能涉及資料傳輸，應明確揭露並允許替換為本機 Ollama。
 
+### 本機 Ollama 與知識問答（M2-04-C，已實作；正式部署待驗）
+
+- **資料邊界**：Ask 只把通過授權重驗的 Chunk 內文與問題送往本機 Ollama；不附文件標題、ID 或頁碼。端點限 `localhost`、`127.0.0.1`、`::1` 或 Compose 服務名 `ollama` 的 `http`，模型名稱、digest 與 Ollama 版本由部署設定固定，請求無法覆寫。
+- **關閉雲端路由**：Ollama 服務必須以 `OLLAMA_NO_CLOUD=1` 啟動，並以 `OLLAMA_NUM_PARALLEL`、`OLLAMA_MAX_QUEUE` 限制後端並行與佇列。API 另於推論前後核對 `/api/tags` 的 digest 並拒絕 `remote_*` 模型；回應中的 `model` 名稱不能證明本機執行。
+- **不可信輸入**：文件內容以 JSON 編碼送入，模型無工具；輸出限 JSON Schema，伺服器只接受本請求的來源標籤並自行組裝引用。
+- **撤權**：送出前以新交易重驗全部來源；送出後才提交的撤權無法追回模型已收到的文字，只能由回傳前的最終重驗阻止回答外送。
+- **記錄**：只記 trace_id、結果、階段耗時、來源數、模型名稱、digest 前 12 碼與 token 計數，不記問題、Context、答案、Ollama 錯誤本文或憑證。
+
 ### Qdrant 主密鑰隔離與 Token Broker（M2-04-B，已實作並完成開發端三帳號實測；正式部署待驗）
 
 - **主密鑰隔離**：Qdrant 1.13.6 開啟 `JWT_RBAC=true` 時，HS256 主密鑰同時具備管理 API Key 的能力。因此該密鑰只能存在獨立的 Qdrant Token Broker（唯讀權杖簽發行程，`python -m src.qdrant_token_broker`），Search API 行程不得持有。
