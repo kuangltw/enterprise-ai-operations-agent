@@ -194,11 +194,15 @@ def validate_trusted_broker_endpoint(
     """API 端連線前驗證 Broker 端點：擁有者、目錄權限與帳號分離。
 
     不變條件：(1) API 與 Broker 必須是不同 OS 帳號，否則主密鑰隔離不成立；
-    (2) socket 與其目錄皆由可信 Broker UID 擁有，API 帳號無法替換端點；
-    (3) 任何不符一律 fail-closed（拋 QdrantBrokerConfigurationError，由呼叫端轉 503）。
+    (2) API 必須是非 root、沒有提權能力的獨立服務帳號：root 可讀取 Broker 行程記憶體與
+    環境（主密鑰），故 API euid 為 0 一律拒絕；
+    (3) socket 與其目錄皆由可信 Broker UID 擁有，API 帳號無法替換端點；
+    (4) 任何不符一律 fail-closed（拋 QdrantBrokerConfigurationError，由呼叫端轉 503）。
     OSError（如權限不足、競態消失）由呼叫端統一去識別處理。
     """
     euid = os.geteuid() if api_euid is None else api_euid
+    if euid == 0:
+        raise QdrantBrokerConfigurationError("API 帳號不可為 root，無法隔離主密鑰")
     if trusted_uid in (0, _NOBODY_UID) or trusted_uid == euid:
         raise QdrantBrokerConfigurationError("可信 Broker UID 無效或與 API 帳號相同，無法隔離主密鑰")
     path = validate_uds_path(raw_path, must_exist=True)
@@ -218,7 +222,11 @@ def _acquire_instance_lock(socket_path: Path) -> int:
     回傳需由呼叫端持有的 fd；關閉 fd 或程序結束時核心自動釋放（崩潰也不留死鎖）。
     """
     lock_path = socket_path.with_name(socket_path.name + ".lock")
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        # symlink（ELOOP）、權限或競態皆封閉失敗；訊息不含路徑與 errno 細節
+        raise QdrantBrokerConfigurationError("無法安全開啟 Broker 鎖檔") from exc
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():

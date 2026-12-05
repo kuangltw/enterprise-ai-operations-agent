@@ -1122,3 +1122,59 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - AGY 額度用盡，依主人指示保存本機 WIP。基準為 `3983717`。Architect 與 Security Reviewer 已透過 hc 使用 GPT-6.1-Sol high 唯讀靜態審查，均要求修正。本次僅保存待修差異與證據，M2-04-B 仍未驗收。
 - 續作先以 `git show --stat HEAD` 確認 WIP，再讀本節及 M2-04-B-CODEX-REVIEW-HANDOFF.md。三項 P2 待修：先驗證 Broker 組態並防止重疊實例移除其他實例的 socket；Search API 核對可信 Broker 身分及受控 socket 目錄；將預期的 UDS 路徑查核錯誤轉為去識別的 503。以不同服務帳號補主密鑰隔離證據，並分辨同程序對帳與跨程序重啟測試的涵蓋範圍。
 - 上一輪的 10 項整合測試證據見上段。修正後重跑受影響的單元、契約與隔離整合測試，交回 Architect 和 Security Reviewer 針對最終差異重驗，再由 Codex 獨立驗收。待驗期間不得推送、合併或部署。
+
+## 2026-12-05 M2-04-B 修正完成與 hc 雙角色複驗
+
+- 狀態：**修正完成、hc 雙角色複驗通過、待 Codex 獨立驗收**。修正尚未提交，工作樹基準 HEAD `5b1c994`，修正基準 `3983717`（中間含 WIP 提交 `6439336`）。M2-04-B 尚未驗收通過，不得寫成已驗收。
+- 風險評分：命中強制條件，因此升級（強制條件不受分數影響）。
+  - 身分驗證、授權與租戶隔離：Qdrant 主密鑰與 Search 唯讀憑證邊界、Broker 身分核對、ACL 撤權。
+  - 並行與復原：Broker 鎖與 socket 生命週期、B2 部分寫入對帳。
+  - 加分項：跨 `knowledge_search`／`qdrant_token_broker`／`settings` 與安全文件至少三模組 +2；Migration／約束 0；規格不明或難以重現 0（間歇失敗為測試環境問題，另依 Bug 調查界線處理）；總分 2。已因強制條件升級。
+- 角色與模型：
+  - 主代理：Claude Code（Opus 5.5）。
+  - implementer／tester：Claude 子代理 Sonnet 5.5；docs：Claude 子代理 Haiku 5.5。
+  - 高階審查：Codex，以 hc 指派兩個終端。`t43`（m204b-arch，Architect）、`t44`（m204b-sec，Security Reviewer）。啟動參數皆為 `codex -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -a never`，畫面頁尾皆顯示 `GPT-6.1-Sol high`，主代理以 `hc get` 核對。
+  - Security Reviewer 自述為 gpt-6.1-sol／high、read-only。Architect 表示無法從沙箱內獨立核實模型，以主代理的 hc 啟動紀錄為準。
+- 審查歷程：
+  - 第 1 輪：兩角色皆 REQUEST CHANGES。Security：root API（P2）、隔離證據不足（P2）、鎖檔錯誤型別（P3）。Architect：B2 跨行程（P2）與 3 項 P3。
+  - 第 2 輪：Architect CONDITIONAL PASS；Security REQUEST CHANGES，P2 為 API 子行程與主密鑰持有者共用同一 UID。
+  - 第 3 輪：**Security PASS**；**Architect CONDITIONAL PASS**（P0–P2 為 0，3 項 P3 為措辭）。主代理已處理 3 項 P3，僅修改註解與文件，未改動行為。此 P3 處理後未見另行複驗紀錄。
+  - 兩角色均註明：此結論不代表正式部署驗收；`sudo -n true` 只是單項提權探測；DrvFS 全域可讀屬開發環境限制；維運者持有主密鑰且具需密碼的 sudo，屬可信管理角色。
+- 修改檔案（相對 `3983717`，未提交）：
+  - 修改：`.env.example`、`apps/api/src/knowledge_search.py`、`apps/api/src/qdrant_token_broker.py`、`apps/api/src/settings.py`、`apps/api/tests/test_m2_04_b_postgres_qdrant.py`、`apps/api/tests/test_m2_04_b_unit_and_search.py`、`docs/api/CONTRACT.md`、`docs/security/SECURITY.md`。
+  - 新增：`apps/api/tests/test_m2_04_b_broker_lifecycle.py`、`apps/api/tests/m2_04_b_subprocess_helpers.py`。
+  - 本輪文件：`docs/development/PROGRESS.md`、`docs/development/TEST_EVIDENCE.md`、`docs/development/CURRENT_STATE.md`、`docs/development/M2-04-B-CODEX-REVIEW-HANDOFF.md`、`docs/development/issues/M2-04-WSL2-CLOCK-REGRESSION.md`。
+- 修正摘要：
+  - P2-2：`settings.py` 新增 `qdrant_token_broker_uid`。`knowledge_search._fetch_readonly_qdrant_token` 改呼叫 `validate_trusted_broker_endpoint`。UID 未設定、≤0、與 API 相同或為 nobody 時回 503。審查後追加：拒絕 API euid 0。
+  - P2-3：`QdrantBrokerConfigurationError` 與 `OSError` 統一轉為去識別 503，並以 `from None` 切斷例外鏈。`_acquire_instance_lock` 的 `os.open` OSError（含 symlink ELOOP）轉為 `QdrantBrokerConfigurationError`。503 測試改為真正 HTTP（TestClient）斷言。
+  - P2-1：Broker 鎖與 socket 生命週期新增 `test_m2_04_b_broker_lifecycle.py`。
+  - B2：原 restart 測試更名為 `..._same_process_reconcile_after_simulated_crash`（崩潰以 BaseException 模擬）。新增 `test_b2_new_python_process_reconciles_partial_write_from_persisted_state_only`，由新 Python 子行程僅依持久資料對帳，lease 識別值由主行程傳入。
+  - B3：新增 `test_b3_separate_api_process_without_master_secret_searches_and_cannot_write_qdrant` 與 helper `apps/api/tests/m2_04_b_subprocess_helpers.py`。支援雙帳號與單一帳號回歸模式；單一帳號模式不證明帳號分離。
+  - `_find_broker_child` 修正：sudo 1.9 的 use_pty 會產生 root monitor 行程，舊版因此誤選 uid 0 的行程。
+  - 文件：`SECURITY.md` 第 4 節新增 Qdrant 主密鑰隔離與 Token Broker 小節；`CONTRACT.md` search 段落補充 Broker 回 503；`.env.example` 新增 `QDRANT_TOKEN_BROKER_SOCKET` 與 `QDRANT_TOKEN_BROKER_UID`（皆為空值）。
+- 測試指令與結果（詳見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)）：
+  - 單元：`test_m2_04_b_unit_and_search.py` 加 `test_m2_04_b_broker_lifecycle.py`，**32 passed**。
+  - apps/api 預設全集（Python 3.14.7，WSL2）：**232 passed、7 failed、355 skipped、70 subtests passed**。7 項失敗於乾淨 HEAD 副本重現，結果相同，與本差異無關（`test_vector_acceptance_fence_preservation.py` 6 項未調查；`test_index_systemd_embedding.py::test_system_launcher_script_checks_cgroup2fs_and_controllers` 1 項為 CRLF 工作樹與 LF blob 差異）。
+  - 真實整合（一次性 PostgreSQL 16 ×2、Qdrant v1.13.6 `JWT_RBAC=true`、真實 BGE-M3 ONNX、`systemd --user`）：
+    - 單一帳號回歸模式 3 次，各 **11 passed、1 skipped**。
+    - 三帳號模式（維運者 uid 1000 持有主密鑰；`eaia-qbroker` uid 997；`eaia-qapi` uid 995，無 sudo）完整執行 2 次，各 **12 passed、0 skipped、0 failed**。
+    - 修正 `_find_broker_child` 之前，三帳號模式曾出現 2 failed（assert 0 == 997）。
+  - Gitleaks：待提交前執行。
+  - 暫存區差異檢查：待提交前執行。
+- 間歇失敗調查（B2，依 AGENTS.md Bug 調查界線，第 1 輪）：
+  - 現象：B2 偶發兩種失敗。(a) `stage_permits_check2`：ended_at 12:34:05.398 早於 issued_at 12:34:06.566（開發端 tester 起初誤讀為 permit 逾時，Architect 已更正）。(b) `protect_operation` 拋出「Qdrant 操作狀態不可逆轉或篡改識別欄位」，未保留測試名稱。
+  - 影響範圍：B2 整合測試的時序斷言；未確認為產品缺陷。資料庫於兩次失敗中皆正確封閉失敗。嚴重度 P3。
+  - 假設與策略（第 1 輪，上限 2 輪，本輪使用 2 項策略）：
+    - 策略 1（靜態分析）：`0020_vector_processing.sql` 的 `issue_stage_permit` 與 `read_chunk_batch` 皆先 FOR UPDATE 取得鎖，再呼叫 `clock_timestamp()`，排除「取時早於等鎖」。
+    - 策略 2（時鐘監測）：監測 405 秒、19,920 個樣本。WSL2 VM 的 CLOCK_REALTIME 每約 32.5 秒往回步進 1.12–1.19 秒，共 13 次；DB 時間與 WSL `time.time()` 差距在毫秒內；WSL 相對 Windows 時鐘呈鋸齒狀漂移。同期 `-k b2` 執行 5 次全部通過；三帳號執行期間又記錄 4 次倒退，B2 全部通過。
+  - 結論：機制吻合、可能性很高，但未受控重現原始失敗，**不得標示為已修復**。Codex 雙角色接受列為 P3 環境因素持續追蹤；不修改產品 SQL，亦未放寬不變條件。
+  - 狀態：`Unreproduced / Tracked（未重現／持續追蹤）`，詳見 [issues/M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)。
+  - 重新調查條件：在非 WSL 環境重現，或時鐘倒退修正後仍失敗。
+- 剩餘風險：
+  - 間歇失敗未重現，不能宣稱已修復；WSL2 時鐘倒退可能影響 B2 時序斷言。
+  - 正式部署未驗：`mode="system"`、專用帳號、私網端點、實體模型資產，依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 核對。
+  - 開發環境限制：DrvFS 全域可讀；維運者持有主密鑰並具需密碼的 sudo，依可信管理角色假設處理。
+  - 預設全集 7 項失敗中 6 項未調查；單一帳號模式 1 項 skipped 為 `test_b3_separate_api_process_without_master_secret_...`（需專用帳號）。
+  - 第 3 輪 P3 處理後無另行複驗紀錄。
+  - M2-04-C（Ask／Ollama／引用）尚未開始。
+- 下一步：Codex 依 [M2-04-B-CODEX-REVIEW-HANDOFF.md](M2-04-B-CODEX-REVIEW-HANDOFF.md) 進行獨立驗收。主代理於提交後把新 HEAD 填入交接文件。驗收通過前不推送、不合併、不部署，M2-04-C 不開始。

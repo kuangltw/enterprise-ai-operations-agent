@@ -1,6 +1,6 @@
 # 當前交接摘要
 
-更新於 2026-12-03。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
+更新於 2026-12-05。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
 - Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - float32 讀回溢位的 Operation 對帳稽核缺口列為 [P3 非阻斷追蹤](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。目前仍封閉失敗。
@@ -9,7 +9,7 @@
 ## M2-04 接續開發
 
 - **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
-- **M2-04-B 開發已提交，但 Codex 獨立驗收未通過（Request Changes）**：P2 為 Search API 持有 Qdrant 管理簽章密鑰；原定 B2／B3 真實整合證據不足，B4 初始驗權 DB 故障回應待實測。[AGY 修正與複驗交接](M2-04-B-CODEX-REVIEW-HANDOFF.md)。以下為開發端原提交的實作與證據，不能視為已通過獨立驗收：
+- **M2-04-B 修正完成、hc 雙角色複驗通過、待 Codex 獨立驗收**（複驗基線 `3983717` 至修正提交，提交 SHA 見[修正回覆](M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-修正回覆待-codex-複驗)）：Security Reviewer PASS、Architect CONDITIONAL PASS（P0–P2 為 0，3 項 P3 已由主代理處理）。原 P2 主密鑰隔離與 B2／B3／B4 證據缺口之處置見 [Codex 複驗回覆](M2-04-B-CODEX-REVIEW-HANDOFF.md)。[開發紀錄](PROGRESS.md#2026-12-05-m2-04-b-修正完成與-hc-雙角色複驗)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。尚未驗收通過，M2-04-C 未開始。以下為先前開發端提交（`3983717`）的實作與證據，僅供追溯，不能視為已通過獨立驗收：
   - 單一 Hybrid Build 已重用既有 `VectorIndexWorker`、`SystemdEmbeddingExecutor`、Permit、Fence、Manifest 與對帳生命週期完成接線；以向前 Migration `0023_m2_04_hybrid_and_search` 註冊 `hybrid_v1` BGE-M3、擴充 `manifest_chunks` 稀疏向量儲存、接線至 `document_publication.hybrid_build_evidence`，並完整保留 `dense_v1` 雜湊、點位、存量與重播相容。
   - `POST /api/v1/knowledge/search` 已實作，使用 Qdrant 1.13.6 Query API（同一 Collection 過濾 `prefetch` + RRF，且每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT），並透過 `knowledge_auth.py` 兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）於 PostgreSQL 權威核對 Tenant、Session、Membership、Role、ACL、已發布 build／revision、point 與 Chunk。
   - 舊版 `0022` 三種環境狀態皆已覆蓋，含保留存量之舊版 `0022 -> 0023` 向前升級並冪等重套修正後 `list_authorized_publications` / `verify_query_chunks`。

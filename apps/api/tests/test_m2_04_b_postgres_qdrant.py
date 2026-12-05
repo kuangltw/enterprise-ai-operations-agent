@@ -1,7 +1,10 @@
 """M2-04-B 真實 PostgreSQL 16 + 真實 Qdrant v1.13.6 + 真實 BGE-M3 ONNX + systemd --user 整合與故障測試。"""
 
+from contextlib import contextmanager
 import json
+import logging
 import os
+import tempfile
 from pathlib import Path
 import secrets
 import shutil
@@ -394,7 +397,14 @@ def test_b2_real_hybrid_build_reconcile_and_a_publication_wiring(tmp_path):
         rt_engine.dispose()
 
 
-def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_restart_reconcile(tmp_path):
+def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_same_process_reconcile_after_simulated_crash(tmp_path):
+    """B2 同一 Python 行程內的對帳測試（非跨行程重啟）。
+
+    「崩潰」以拋出 BaseException 模擬，繞過 best-effort retry 而保留 processing/frozen 狀態；
+    隨後直接在同一個 worker／store 物件上呼叫 `reconcile_unfinished_operation`。
+    因此只覆蓋對帳邏輯與 DB／Qdrant 狀態可被接續，不覆蓋真正的行程終止、
+    新行程重建 worker、lease 逾時回收或 systemd 重啟；跨行程重啟尚未有測試。
+    """
     admin_engine = create_engine(_admin_url())
     hybrid_spec = _load_spec(_HYBRID_MANIFEST)
 
@@ -483,7 +493,7 @@ def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_restart_reconcile(t
             {"b": str(bld_id)},
         ).first() is None
 
-    # 重啟對帳應重送同 operation 並完成 + 寫入 hybrid_build_evidence
+    # 同行程對帳（非跨行程重啟）應重送同 operation 並完成 + 寫入 hybrid_build_evidence
     rec_res = worker.reconcile_unfinished_operation(
         job_id=job_id,
         lease_token=lease_row["lease_token"],
@@ -667,6 +677,218 @@ def test_b2_qdrant_partial_write_missing_sparse_mismatch_and_restart_reconcile(t
     assert rec_bad.readback_outcome == "point_mismatch"
 
 
+def test_b2_new_python_process_reconciles_partial_write_from_persisted_state_only(tmp_path):
+    """B2 跨行程重啟：主行程製造部分寫入崩潰後，全新 Python 子行程只靠持久資料完成對帳。
+
+    主行程在 Qdrant 只寫入第 0 個點後以 BaseException 模擬崩潰（保留 processing + frozen），
+    隨即丟棄 worker／store／engine 物件。子行程是新的直譯器，僅取得 DATABASE_URL（Worker 受限角色）、
+    QDRANT_URL、單一 collection 的 rw JWT（非主密鑰）與指向未完成 lease 的識別值；
+    Manifest 與 operation 內容必須由 PostgreSQL 讀回。
+
+    未涵蓋：真正以訊號終止既有 Worker、lease 逾時回收、systemd 單元重啟（此處僅模擬崩潰）。
+    """
+    admin_engine = create_engine(_admin_url())
+    hybrid_spec = _load_spec(_HYBRID_MANIFEST)
+    base_url = _admin_url()
+
+    src = _create_completed_source(admin_engine, role="staff")
+    tid, uid, doc_id, ver_id = src["tenant_id"], src["actor_id"], src["document_id"], src["version_id"]
+    with admin_engine.begin() as conn:
+        _insert_text_chunks(conn, src, [(0, 1, 1, "跨行程對帳第一段合成內容"), (1, 2, 2, "跨行程對帳第二段合成內容")])
+        job_id = _accept_job(conn, src["runtime_role"], src, model_hash=hybrid_spec.spec_hash).job_id
+        worker_role = f"vw_xp_{uuid4().hex[:8]}"
+        _register_worker(conn, worker_role, tid)
+        owner_session = uuid4()
+        conn.execute(
+            text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
+            {"s": str(owner_session), "u": str(uid)},
+        )
+
+    worker_url = f"{base_url.split('://')[0]}://{worker_role}:probe-password@{base_url.split('@', 1)[1]}"
+    worker_engine = create_engine(worker_url, echo=False, hide_parameters=True)
+    col = f"vec_{tid.hex}_{hybrid_spec.spec_hash[:12]}"
+    _precreate_collection_as_admin(col, profile_version="hybrid_v1")
+    rw_token = _mint_rw_jwt(_qdrant_secret(), col)
+    store = QdrantVectorStore(
+        base_url=_qdrant_url(),
+        api_token=rw_token,
+        config=QdrantCollectionConfig(
+            collection_name=col,
+            tenant_id=str(tid),
+            model_spec_hash=hybrid_spec.spec_hash,
+            dimensions=1024,
+            profile_version="hybrid_v1",
+        ),
+    )
+    state_dir = _make_state_dir(tmp_path / "xp")
+    worker = VectorIndexWorker(
+        db_engine=worker_engine,
+        model_spec=hybrid_spec,
+        qdrant_store=store,
+        systemd_deployment=SystemdEmbeddingDeployment(
+            mode="user",
+            allow_user_mode_for_tests=True,
+            model_dir=str(_HYBRID_MODEL_DIR),
+            manifest_path=str(_HYBRID_MANIFEST),
+            state_dir=state_dir,
+            guard_so=str(_GUARD_SO),
+        ),
+        allow_user_mode_for_tests=True,
+    )
+
+    class _SimulatedCrash(BaseException):
+        pass
+
+    orig_upsert = store.upsert_manifest_batch
+    crashed = {"done": False}
+
+    def _partial_upsert(manifest, bs, be):
+        if not crashed["done"]:
+            crashed["done"] = True
+            orig_upsert(manifest, 0, 0)
+            raise _SimulatedCrash("simulated crash after partial write")
+        orig_upsert(manifest, bs, be)
+
+    store.upsert_manifest_batch = _partial_upsert  # type: ignore[method-assign]
+    with pytest.raises(_SimulatedCrash):
+        worker.process_job(job_id, lease_ttl_seconds=90)
+
+    def _qdrant_point_count() -> int:
+        req = urllib_request.Request(
+            f"{_qdrant_url()}/collections/{col}/points/count",
+            data=json.dumps({"exact": True}).encode(),
+            headers={"api-key": _qdrant_secret(), "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib_request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode())["result"]["count"]
+
+    with admin_engine.connect() as conn:
+        job_row = conn.execute(
+            text("SELECT status, current_build_id, current_lease_id FROM vector_index.jobs WHERE id = :j"),
+            {"j": str(job_id)},
+        ).mappings().one()
+        assert job_row["status"] == "processing"
+        build_id = job_row["current_build_id"]
+        lease_row = conn.execute(
+            text("SELECT lease_token, source_generation FROM vector_index.leases WHERE lease_id = :l"),
+            {"l": str(job_row["current_lease_id"])},
+        ).mappings().one()
+        manifest_before = conn.execute(
+            text("SELECT manifest_id, manifest_hash, expected_point_count FROM vector_index.manifests WHERE build_id = :b"),
+            {"b": str(build_id)},
+        ).mappings().one()
+        ops_before = conn.execute(
+            text("SELECT operation_id, manifest_hash, state FROM vector_index.operations WHERE job_id = :j ORDER BY batch_start, prepared_at"),
+            {"j": str(job_id)},
+        ).mappings().all()
+        assert manifest_before["expected_point_count"] == 2
+        assert ops_before, "崩潰前必須已持久化至少一筆 operation"
+        assert all(row["state"] != "reconciled" for row in ops_before)
+        assert all(row["manifest_hash"] == manifest_before["manifest_hash"] for row in ops_before)
+        assert conn.execute(
+            text("SELECT 1 FROM document_publication.hybrid_build_evidence WHERE build_id = :b"),
+            {"b": str(build_id)},
+        ).first() is None
+    assert _qdrant_point_count() == 1, "崩潰時 Qdrant 只應有部分寫入的 1 個點"
+
+    # 丟棄舊物件；之後的對帳不得依賴它們的記憶體狀態
+    del worker, store, orig_upsert, _partial_upsert
+    worker_engine.dispose()
+
+    rt_engine = create_engine(
+        f"{base_url.split('://')[0]}://{src['runtime_role']}:{src['runtime_pw']}@{base_url.split('@', 1)[1]}"
+    )
+
+    def _override_db():
+        with rt_engine.connect() as c:
+            yield c
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        client = TestClient(app)
+        owner_tok = issue_access_token(uid, owner_session, os.environ["JWT_SIGNING_KEY"]).token
+
+        def _publish():
+            return client.post(
+                f"/api/v1/documents/{doc_id}/versions/{ver_id}/publish",
+                headers={"Authorization": f"Bearer {owner_tok}", "X-Tenant-ID": str(tid)},
+                json={"build_id": str(build_id), "expected_publication_revision": 0},
+            )
+
+        # 發布閘門：對帳前未核驗，不得發布
+        assert _publish().status_code == 409
+
+        child_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": os.environ.get("HOME", ""),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "DATABASE_URL": worker_url,
+            "QDRANT_URL": _qdrant_url(),
+            "QDRANT_API_TOKEN": rw_token,
+            **{k: os.environ[k] for k in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ},
+        }
+        child_req = {
+            "manifest_path": str(_HYBRID_MANIFEST),
+            "model_dir": str(_HYBRID_MODEL_DIR),
+            "guard_so": str(_GUARD_SO),
+            "state_dir": str(state_dir),
+            "collection": col,
+            "tenant_id": str(tid),
+            "job_id": str(job_id),
+            "lease_token": str(lease_row["lease_token"]),
+            "build_id": str(build_id),
+            "source_generation": str(lease_row["source_generation"]),
+        }
+        proc = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("m2_04_b_subprocess_helpers.py")), "reconcile"],
+            input=json.dumps(child_req),
+            env=child_env,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert proc.returncode == 0, f"子行程失敗：{proc.stdout[-400:]}"
+        child = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        assert child["pid"] != os.getpid() and child["ppid"] == os.getpid()
+        assert child["status"] == "completed"
+        assert child["build_id"] == str(build_id)
+        assert child["manifest_hash"] == manifest_before["manifest_hash"]
+
+        with admin_engine.connect() as conn:
+            manifest_after = conn.execute(
+                text("SELECT manifest_id, manifest_hash FROM vector_index.manifests WHERE build_id = :b"),
+                {"b": str(build_id)},
+            ).mappings().one()
+            ops_after = conn.execute(
+                text("SELECT operation_id, manifest_hash, state FROM vector_index.operations WHERE job_id = :j"),
+                {"j": str(job_id)},
+            ).mappings().all()
+            evidence = conn.execute(
+                text("SELECT manifest_id, manifest_hash, expected_point_count FROM document_publication.hybrid_build_evidence WHERE build_id = :b"),
+                {"b": str(build_id)},
+            ).mappings().one()
+        # Manifest 未被重建成別的內容；原 operation 仍在，且全部雜湊一致
+        assert manifest_after["manifest_id"] == manifest_before["manifest_id"]
+        assert manifest_after["manifest_hash"] == manifest_before["manifest_hash"]
+        assert {r["operation_id"] for r in ops_before} <= {r["operation_id"] for r in ops_after}
+        assert all(r["manifest_hash"] == manifest_before["manifest_hash"] for r in ops_after)
+        assert any(r["state"] == "reconciled" for r in ops_after)
+        assert evidence["manifest_hash"] == manifest_before["manifest_hash"]
+        assert evidence["manifest_id"] == manifest_before["manifest_id"]
+        assert evidence["expected_point_count"] == 2
+        assert _qdrant_point_count() == 2, "對帳後 Qdrant 必須補齊 Manifest 宣告的全部點位"
+
+        # 對帳核驗完成後才可發布
+        assert _publish().status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        rt_engine.dispose()
+
+
 def test_b2_real_worker_missing_dense_mismatch_and_unknown_write_reconcile_rejects_publish(tmp_path):
     """B2 真實 PostgreSQL + Qdrant + Worker：缺 Dense、向量錯配與寫入回覆遺失對帳與發布拒絕。"""
     admin_engine = create_engine(_admin_url())
@@ -830,7 +1052,7 @@ def test_b2_real_worker_missing_dense_mismatch_and_unknown_write_reconcile_rejec
             assert pub_reject.status_code == 409
 
             if mode == "unknown_write":
-                # 重啟對帳應讀回原 Manifest 且不重送 upsert，完成後始可發布
+                # 同行程內接續對帳（非跨行程重啟；跨行程見專用測試）：應讀回原 Manifest 且不重送 upsert，完成後始可發布
                 calls_before = upsert_calls["count"]
                 rec_res = worker.reconcile_unfinished_operation(
                     job_id=job_id,
@@ -937,9 +1159,174 @@ def _create_completed_doc_or_version_in_tenant(
     }
 
 
+_BROKER_ENV_PREFIX = "QDRANT_BROKER_"
+
+
+def _proc_uid(pid: int) -> int:
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("Uid:"):
+            return int(line.split()[2])  # effective uid
+    raise RuntimeError("cannot read uid")
+
+
+def _find_broker_child(sudo_pid: int, timeout: float = 5.0) -> int:
+    """sudo 包一層時 Popen.pid 是 sudo；找出其子孫中實際執行 qdrant_token_broker 的行程。
+
+    sudo 1.9 預設（use_pty）會先 fork 一個以 root 執行、cmdline 與 sudo 相同的 monitor 行程，
+    Broker 才是 monitor 的子行程。因此不能只看「父行程為 sudo」，必須沿行程樹往下找，
+    並排除 euid 為 0 的 sudo／monitor 行程（兩者 cmdline 同樣含 Broker 模組名稱）。
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        parents: dict[int, int] = {}
+        cmds: dict[int, bytes] = {}
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat_fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+                cmds[int(entry.name)] = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            parents[int(entry.name)] = int(stat_fields[1])
+        for pid, cmd in cmds.items():
+            if b"src.qdrant_token_broker" not in cmd:
+                continue
+            ancestor, hops = parents.get(pid), 0
+            while ancestor not in (None, 0, 1, sudo_pid) and hops < 8:
+                ancestor, hops = parents.get(ancestor), hops + 1
+            if ancestor != sudo_pid:
+                continue
+            try:
+                if _proc_uid(pid) != 0:
+                    return pid
+            except (OSError, RuntimeError):
+                continue
+        time.sleep(0.05)
+    raise TimeoutError("找不到 sudo 底下以非 root 執行的 Broker 行程")
+
+
+@contextmanager
+def _launch_token_broker(monkeypatch, *, secret: str, spec_hash: str, api_dir: str):
+    """啟動獨立 Token Broker，產出 (socket_path, popen)。
+
+    雙帳號模式（設定 M2_04_B_BROKER_RUN_AS_USER）：Broker 以另一 OS 帳號執行，
+    並斷言測試行程無法讀取 Broker 的 /proc/<pid>/environ，作為帳號分離證據。
+    三帳號模式（另設 M2_04_B_API_RUN_AS_USER）：socket 目錄群組設為 Broker 主要群組（0750），
+    socket 0660，ALLOWED_PEER_UIDS 同時列入測試主行程與 API 帳號的 uid，
+    讓測試主行程（維運者）與專用 API 帳號都能連線 Broker。
+    單一帳號回歸模式（未設定）：Broker 與測試同帳號；僅以 monkeypatch 讓端點驗證看到不同的
+    API euid。此模式「不證明帳號分離」，只保留 B3 其餘授權案例的回歸。
+    """
+    from src import knowledge_search
+    from src.qdrant_token_broker import validate_trusted_broker_endpoint as real_validate
+
+    run_as = os.getenv("M2_04_B_BROKER_RUN_AS_USER")
+    api_run_as = os.getenv("M2_04_B_API_RUN_AS_USER")
+    test_uid = os.geteuid()
+    broker_env = {
+        "PATH": os.environ.get("PATH", ""),
+        "PYTHONPATH": api_dir,
+        f"{_BROKER_ENV_PREFIX}JWT_SECRET": secret,
+        f"{_BROKER_ENV_PREFIX}ALLOWED_MODEL_SPEC_HASHES": spec_hash,
+    }
+    sock_dir: str | None = None
+    proc = None
+    broker_pid = None
+
+    def _as_user(*cmd, **kw):
+        return subprocess.run(["sudo", "-n", "-u", run_as, *cmd], check=True, **kw)
+
+    try:
+        if run_as:
+            broker_uid = int(subprocess.run(["id", "-u", run_as], check=True, capture_output=True, text=True).stdout)
+            assert broker_uid != test_uid, "M2_04_B_BROKER_RUN_AS_USER 不可與測試帳號相同"
+            sock_dir = _as_user("mktemp", "-d", "/tmp/eaia-qb-XXXXXX", capture_output=True, text=True).stdout.strip()
+            _as_user("chmod", "0750", sock_dir)
+            sock = Path(sock_dir) / "t.sock"
+            # 目錄由 Broker 帳號建立並改為其主要群組（例如 eaia-qsock），0750 讓同群組成員可進入；
+            # 測試主行程與 API 帳號須加入該群組才能連到 0660 的 socket。
+            broker_group = _as_user("id", "-gn", capture_output=True, text=True).stdout.strip()
+            _as_user("chgrp", broker_group, sock_dir)
+            _as_user("chmod", "0750", sock_dir)
+            allowed_uids = [test_uid]
+            if api_run_as:
+                api_uid = int(subprocess.run(["id", "-u", api_run_as], check=True, capture_output=True, text=True).stdout)
+                assert api_uid not in (0, test_uid, broker_uid), "API 帳號不可是 root、測試帳號或 Broker 帳號"
+                allowed_uids.append(api_uid)
+            broker_env.update({
+                f"{_BROKER_ENV_PREFIX}SOCKET_PATH": str(sock),
+                f"{_BROKER_ENV_PREFIX}SOCKET_MODE": str(0o660),
+                f"{_BROKER_ENV_PREFIX}ALLOWED_PEER_UIDS": ",".join(str(u) for u in allowed_uids),
+            })
+            keep = ",".join(sorted(k for k in broker_env if k.startswith(_BROKER_ENV_PREFIX)) + ["PYTHONPATH"])
+            print(f"[B3] 雙帳號模式：Broker 以 {run_as}(uid={broker_uid}) 執行")
+            proc = subprocess.Popen(
+                ["sudo", "-n", "-u", run_as, f"--preserve-env={keep}", sys.executable, "-m", "src.qdrant_token_broker"],
+                cwd=api_dir, env=broker_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            monkeypatch.setattr(search_settings, "qdrant_token_broker_uid", broker_uid)
+        else:
+            sock_dir = tempfile.mkdtemp(prefix="eaia-qb-")
+            sock = Path(sock_dir) / "t.sock"
+            broker_env[f"{_BROKER_ENV_PREFIX}SOCKET_PATH"] = str(sock)
+            msg = (
+                "[B3] 單一帳號回歸模式：Broker 與測試同一 OS 帳號，以 monkeypatch 注入不同 API euid；"
+                "此模式不證明帳號分離，只保留 B3 其餘授權案例的回歸"
+            )
+            print(msg)
+            logging.getLogger(__name__).warning(msg)
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "src.qdrant_token_broker"],
+                cwd=api_dir, env=broker_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            monkeypatch.setattr(search_settings, "qdrant_token_broker_uid", test_uid)
+            monkeypatch.setattr(
+                knowledge_search,
+                "validate_trusted_broker_endpoint",
+                lambda raw, trusted: real_validate(raw, trusted, api_euid=test_uid + 1),
+            )
+
+        deadline = time.monotonic() + 5.0
+        while not sock.exists():
+            if proc.poll() is not None:
+                raise RuntimeError(f"QdrantTokenBroker exited early: {proc.stderr.read().decode()}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("QdrantTokenBroker socket startup timed out")
+            time.sleep(0.05)
+
+        if run_as:
+            broker_pid = _find_broker_child(proc.pid)
+            assert _proc_uid(broker_pid) == broker_uid != test_uid
+            assert os.stat(sock).st_uid == broker_uid
+            with pytest.raises(PermissionError):
+                Path(f"/proc/{broker_pid}/environ").read_bytes()
+        yield sock, proc
+    finally:
+        try:
+            if run_as:
+                if broker_pid is not None:
+                    subprocess.run(["sudo", "-n", "-u", run_as, "kill", "-TERM", str(broker_pid)], check=False)
+            elif proc is not None:
+                proc.terminate()
+        finally:
+            if proc is not None:
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    if run_as and broker_pid is not None:
+                        subprocess.run(["sudo", "-n", "-u", run_as, "kill", "-KILL", str(broker_pid)], check=False)
+                    proc.kill()
+                    proc.wait(timeout=3)
+            if sock_dir:
+                if run_as:
+                    subprocess.run(["sudo", "-n", "-u", run_as, "rm", "-rf", sock_dir], check=False)
+                else:
+                    shutil.rmtree(sock_dir, ignore_errors=True)
+
+
 def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_path, monkeypatch):
-    """B3/B4 真實整合：獨立 UDS Token Broker 隔離、未發布 v2、舊版 v1、無權 Doc2、偽候選、跨租戶、不取文與 DB 斷線 503。"""
-    import tempfile
+    """B3/B4 真實整合：獨立 UDS Token Broker（設定 M2_04_B_BROKER_RUN_AS_USER 時為雙帳號並斷言 /proc environ 不可讀；未設定時為單一帳號回歸，不證明帳號分離）、未發布 v2、舊版 v1、無權 Doc2、偽候選、跨租戶、不取文與 DB 斷線 503。"""
     from sqlalchemy.orm import Session
 
     admin_engine = create_engine(_admin_url())
@@ -1104,30 +1491,10 @@ def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_pat
     monkeypatch.delenv("QDRANT_JWT_SECRET", raising=False)
     monkeypatch.delenv("QDRANT_BROKER_JWT_SECRET", raising=False)
     api_dir = str(Path(__file__).resolve().parents[1])
-    with tempfile.TemporaryDirectory(prefix="eaia-qb-") as sock_dir:
-        broker_sock = Path(sock_dir) / "t.sock"
-        broker_proc = subprocess.Popen(
-            [sys.executable, "-m", "src.qdrant_token_broker"],
-            cwd=api_dir,
-            env={
-                "PATH": os.environ.get("PATH", ""),
-                "PYTHONPATH": api_dir,
-                "QDRANT_BROKER_JWT_SECRET": qdrant_secret,
-                "QDRANT_BROKER_ALLOWED_MODEL_SPEC_HASHES": hybrid_spec.spec_hash,
-                "QDRANT_BROKER_SOCKET_PATH": str(broker_sock),
-            },
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+    with _launch_token_broker(
+        monkeypatch, secret=qdrant_secret, spec_hash=hybrid_spec.spec_hash, api_dir=api_dir
+    ) as (broker_sock, broker_proc):
         try:
-            deadline = time.monotonic() + 5.0
-            while not broker_sock.exists():
-                if broker_proc.poll() is not None:
-                    raise RuntimeError(f"QdrantTokenBroker exited early: {broker_proc.stderr.read().decode()}")
-                if time.monotonic() > deadline:
-                    raise TimeoutError("QdrantTokenBroker socket startup timed out")
-                time.sleep(0.05)
-
             monkeypatch.setattr(search_settings, "qdrant_url", _qdrant_url())
             monkeypatch.setattr(search_settings, "qdrant_token_broker_socket", str(broker_sock))
             monkeypatch.setattr(search_settings, "knowledge_embedding_model_dir", str(_HYBRID_MODEL_DIR))
@@ -1240,7 +1607,7 @@ def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_pat
             assert src1_doc2["version_id"] not in seen_candidate_versions
             assert d2_t2_v1_id not in seen_candidate_versions
 
-            # 4. admin 可查得 Doc2；viewer 查相同專用字詞回空（空與不可見一致）且不取 Doc2 文
+            # 4. admin 可查得 Doc2；viewer 查相同專用字詞時結果不得含 Doc2（可能仍回傳其他可見文件，並非必定為空）且不取 Doc2 文
             seen_candidate_versions.clear()
             r_viewer_doc2 = client.post(
                 "/api/v1/knowledge/search",
@@ -1339,12 +1706,229 @@ def test_b3_real_qdrant_query_search_api_acl_revocation_and_cross_tenant(tmp_pat
             app.dependency_overrides.clear()
             rt1_engine.dispose()
             rt2_engine.dispose()
-            broker_proc.terminate()
-            try:
-                broker_proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                broker_proc.kill()
-                broker_proc.wait(timeout=3)
+
+
+@pytest.mark.skipif(
+    not (os.getenv("M2_04_B_BROKER_RUN_AS_USER") and os.getenv("M2_04_B_API_RUN_AS_USER")),
+    reason="需要 Broker 與 API 兩個專用帳號",
+)
+def test_b3_separate_api_process_without_master_secret_searches_and_cannot_write_qdrant(tmp_path, monkeypatch):
+    """B3 主密鑰隔離證據（三帳號模型）：API 子行程以專用非 root 帳號、空白環境執行。
+
+    帳號：測試主行程（如 kuang）持有 QDRANT_JWT_SECRET 並扮演「維運者」，可 `sudo -n -u` 切換成
+    Broker 帳號（M2_04_B_BROKER_RUN_AS_USER）與 API 帳號（M2_04_B_API_RUN_AS_USER）；測試的 sudoers 規則
+    不授予其免密碼切換 root（維運者帳號本身仍可能具備需密碼的 sudo，屬可信管理角色，本測試不宣稱其無 root 能力）。
+    API 帳號沒有任何 sudo 權限，且與主行程、Broker 皆為不同 uid；`sudo -n true` 失敗僅證明該探測被拒，
+    不等同完整的 sudo／capabilities 稽核。
+    限制（必讀）：主行程為了建立固定資料而持有主密鑰，因此被驗證的對象是 API 子行程，
+    不是主行程；正式環境中 API 帳號不得與任何持有主密鑰的行程共用 UID。
+
+    子行程內斷言（失敗時回報具體項目）：euid 非 root／非主行程 uid／非 Broker uid；環境無主密鑰變數；
+    主行程與 Broker 的 /proc/<pid>/environ 與 /proc/<pid>/mem 皆 PermissionError；`sudo -n true` 失敗；
+    真實 /api/v1/knowledge/search 授權正確；以 Broker 簽發的唯讀 token 嘗試 PUT points／POST delete／
+    DELETE collection 皆 403，且 Qdrant 點數不變。
+    """
+    admin_engine = create_engine(_admin_url())
+    hybrid_spec = _load_spec(_HYBRID_MANIFEST)
+    base_url = _admin_url()
+
+    src = _create_completed_source(admin_engine, role="staff")
+    tid, owner_id, doc1_id, doc1_ver = src["tenant_id"], src["actor_id"], src["document_id"], src["version_id"]
+    owner_session, viewer_id, viewer_session, admin_id, admin_session = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    with admin_engine.begin() as conn:
+        _insert_text_chunks(conn, src, [(0, 1, 1, "隔離驗證一般文件庫存缺貨規範")])
+        job1 = _accept_job(conn, src["runtime_role"], src, model_hash=hybrid_spec.spec_hash).job_id
+        for uid_, sid_, role_ in [(viewer_id, viewer_session, "viewer"), (admin_id, admin_session, "admin")]:
+            conn.execute(
+                text("INSERT INTO public.users (id, email, password_hash, status) VALUES (:u, :e, 'hash', 'active')"),
+                {"u": str(uid_), "e": f"{role_}-{uid_.hex[:8]}@example.invalid"},
+            )
+            conn.execute(
+                text("INSERT INTO public.memberships (tenant_id, user_id, role) VALUES (:t, :u, :r)"),
+                {"t": str(tid), "u": str(uid_), "r": role_},
+            )
+        for uid_, sid_ in [(owner_id, owner_session), (viewer_id, viewer_session), (admin_id, admin_session)]:
+            conn.execute(
+                text("INSERT INTO public.sessions (id, user_id, expires_at) VALUES (:s, :u, clock_timestamp() + interval '1 hour')"),
+                {"s": str(sid_), "u": str(uid_)},
+            )
+        conn.execute(
+            text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'viewer')"),
+            {"t": str(tid), "d": str(doc1_id)},
+        )
+        w_role = f"vw_iso_{uuid4().hex[:8]}"
+        _register_worker(conn, w_role, tid)
+
+    rt_url = f"{base_url.split('://')[0]}://{src['runtime_role']}:{src['runtime_pw']}@{base_url.split('@', 1)[1]}"
+    rt_engine = create_engine(rt_url)
+    doc2 = _create_completed_doc_or_version_in_tenant(
+        admin_engine, rt_engine,
+        tenant_id=tid, actor_id=owner_id, session_id=owner_session,
+        runtime_role=src["runtime_role"], runtime_pw=src["runtime_pw"], document_id=None,
+    )
+    with admin_engine.begin() as conn:
+        _insert_text_chunks(conn, doc2, [(0, 1, 1, "隔離驗證管理員專用庫存缺貨規範機密條文")])
+        job2 = _accept_job(conn, src["runtime_role"], doc2, model_hash=hybrid_spec.spec_hash).job_id
+        conn.execute(
+            text("INSERT INTO public.document_acl (tenant_id, document_id, role) VALUES (:t, :d, 'admin')"),
+            {"t": str(tid), "d": str(doc2["document_id"])},
+        )
+
+    col = f"vec_{tid.hex}_{hybrid_spec.spec_hash[:12]}"
+    _precreate_collection_as_admin(col, profile_version="hybrid_v1")
+    w_url = f"{base_url.split('://')[0]}://{w_role}:probe-password@{base_url.split('@', 1)[1]}"
+    w_engine = create_engine(w_url, echo=False, hide_parameters=True)
+    builds = {}
+    try:
+        for tag, jid in (("d1", job1), ("d2", job2)):
+            wk = VectorIndexWorker(
+                db_engine=w_engine,
+                model_spec=hybrid_spec,
+                qdrant_store=QdrantVectorStore(
+                    base_url=_qdrant_url(),
+                    api_token=_mint_rw_jwt(_qdrant_secret(), col),
+                    config=QdrantCollectionConfig(
+                        collection_name=col,
+                        tenant_id=str(tid),
+                        model_spec_hash=hybrid_spec.spec_hash,
+                        dimensions=1024,
+                        profile_version="hybrid_v1",
+                    ),
+                ),
+                systemd_deployment=SystemdEmbeddingDeployment(
+                    mode="user",
+                    allow_user_mode_for_tests=True,
+                    model_dir=str(_HYBRID_MODEL_DIR),
+                    manifest_path=str(_HYBRID_MANIFEST),
+                    state_dir=_make_state_dir(tmp_path / f"iso_{tag}"),
+                    guard_so=str(_GUARD_SO),
+                ),
+                allow_user_mode_for_tests=True,
+            )
+            res = wk.process_job(jid, lease_ttl_seconds=90)
+            assert res.status == "completed"
+            builds[tag] = res.build_id
+    finally:
+        w_engine.dispose()
+
+    def _override_db():
+        with rt_engine.connect() as c:
+            yield c
+
+    app.dependency_overrides[get_db] = _override_db
+    jwt_key = os.environ["JWT_SIGNING_KEY"]
+    try:
+        publisher = TestClient(app)
+        owner_tok = issue_access_token(owner_id, owner_session, jwt_key).token
+        for doc_, ver_, bld_ in ((doc1_id, doc1_ver, builds["d1"]), (doc2["document_id"], doc2["version_id"], builds["d2"])):
+            assert publisher.post(
+                f"/api/v1/documents/{doc_}/versions/{ver_}/publish",
+                headers={"Authorization": f"Bearer {owner_tok}", "X-Tenant-ID": str(tid)},
+                json={"build_id": str(bld_), "expected_publication_revision": 0},
+            ).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+    # 取一個真實點位 id 供子行程嘗試刪除（預期 403，點位不應被刪）
+    scroll = urllib_request.Request(
+        f"{_qdrant_url()}/collections/{col}/points/scroll",
+        data=json.dumps({"limit": 1}).encode(),
+        headers={"api-key": _qdrant_secret(), "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib_request.urlopen(scroll, timeout=10) as resp:
+        points_before = json.loads(resp.read().decode())["result"]["points"]
+    any_point_id = points_before[0]["id"]
+
+    def _point_count() -> int:
+        req = urllib_request.Request(
+            f"{_qdrant_url()}/collections/{col}/points/count",
+            data=json.dumps({"exact": True}).encode(),
+            headers={"api-key": _qdrant_secret(), "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib_request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode())["result"]["count"]
+
+    count_before = _point_count()
+    api_dir = str(Path(__file__).resolve().parents[1])
+    viewer_tok = issue_access_token(viewer_id, viewer_session, jwt_key).token
+    admin_tok = issue_access_token(admin_id, admin_session, jwt_key).token
+    with _launch_token_broker(
+        monkeypatch, secret=_qdrant_secret(), spec_hash=hybrid_spec.spec_hash, api_dir=api_dir
+    ) as (broker_sock, broker_proc):
+        broker_pid = _find_broker_child(broker_proc.pid)
+        broker_uid = _proc_uid(broker_pid)
+        # 空白環境：只放必要項目；絕不放 QDRANT_JWT_SECRET 或 QDRANT_BROKER_*
+        api_run_as = os.environ["M2_04_B_API_RUN_AS_USER"]
+        child_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": api_dir,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "DATABASE_URL": rt_url,
+            "JWT_SIGNING_KEY": jwt_key,
+            "QDRANT_URL": _qdrant_url(),
+            "QDRANT_TOKEN_BROKER_SOCKET": str(broker_sock),
+            "QDRANT_TOKEN_BROKER_UID": str(broker_uid),
+            "KNOWLEDGE_EMBEDDING_MODEL_DIR": str(_HYBRID_MODEL_DIR),
+            "KNOWLEDGE_EMBEDDING_MANIFEST_PATH": str(_HYBRID_MANIFEST),
+        }
+        assert not [k for k in child_env if k == "QDRANT_JWT_SECRET" or k.startswith(_BROKER_ENV_PREFIX)]
+        child_req = {
+            "tenant_id": str(tid),
+            "collection": col,
+            "model_spec_hash": hybrid_spec.spec_hash,
+            "broker_pid": broker_pid,
+            "broker_uid": broker_uid,
+            "main_pid": os.getpid(),
+            "main_uid": os.geteuid(),
+            "any_point_id": str(any_point_id),
+            "searches": {
+                "viewer_admin_only_term": {"token": viewer_tok, "query": "管理員專用庫存缺貨規範機密條文"},
+                "admin_admin_only_term": {"token": admin_tok, "query": "管理員專用庫存缺貨規範機密條文"},
+            },
+        }
+        # pytest 的 tmp_path 通常為 0700 且屬於測試帳號，API 帳號無法進入；改用 0755 的空目錄，
+        # 同樣避免 Settings 讀到 apps/api/.env。
+        child_cwd = tempfile.mkdtemp(prefix="eaia-qapi-cwd-")
+        os.chmod(child_cwd, 0o755)
+        keep = ",".join(sorted(child_env))
+        try:
+            proc = subprocess.run(
+                [
+                    "sudo", "-n", "-u", api_run_as, f"--preserve-env={keep}",
+                    sys.executable, "-B", str(Path(__file__).with_name("m2_04_b_subprocess_helpers.py")), "api_search",
+                ],
+                input=json.dumps(child_req),
+                env=child_env,
+                cwd=child_cwd,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+        finally:
+            shutil.rmtree(child_cwd, ignore_errors=True)
+        assert proc.returncode == 0, f"子行程失敗：{proc.stdout[-400:]} {proc.stderr[-400:]}"
+        child = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    # 子行程內的隔離斷言結果（空清單才通過；失敗時列出具體項目）
+    assert child["isolation_failures"] == [], f"API 帳號隔離失敗項目：{child['isolation_failures']}"
+    assert child["leaked_master_env"] == []
+    assert child["broker_environ_readable"] is False
+    assert child["euid"] not in (0, os.geteuid(), broker_uid)
+
+    # 授權結果：viewer 看不到 admin-only Doc2；admin 看得到
+    viewer_res = child["searches"]["viewer_admin_only_term"]
+    admin_res = child["searches"]["admin_admin_only_term"]
+    assert viewer_res["status"] == 200 and admin_res["status"] == 200
+    assert str(doc2["document_id"]) not in viewer_res["document_ids"]
+    assert str(doc2["document_id"]) in admin_res["document_ids"]
+
+    # Broker 簽發的憑證只能讀：寫入與刪除都應為 403，且資料未被改動
+    assert child["broker_token_attempts"] == {"put_points": 403, "delete_points": 403, "delete_collection": 403}
+    assert _point_count() == count_before
+
+    rt_engine.dispose()
 
 
 def test_0022_old_revision_upgrade_to_0023_preserves_data_and_fixes_acl_race():

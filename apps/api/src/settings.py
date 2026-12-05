@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     minio_secure: bool = True
     qdrant_url: str | None = None
     qdrant_token_broker_socket: str | None = None
+    # 可信 Qdrant Token Broker 的 OS UID；必須與 API 行程帳號不同。
+    # 未設定時 Search API 一律 fail-closed（503），不退回只檢查路徑。
+    qdrant_token_broker_uid: int | None = None
     knowledge_embedding_model_dir: str | None = None
     knowledge_embedding_manifest_path: str | None = None
     knowledge_search_timeout_seconds: float = 10.0

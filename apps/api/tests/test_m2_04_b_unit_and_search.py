@@ -422,6 +422,219 @@ def test_b3_b4_search_api_openapi_and_security_contract(monkeypatch):
         app.dependency_overrides.clear()
 
 
+def _pretend_api_is_separate_account(monkeypatch, *, broker_uid=None, api_euid=None):
+    """單一帳號的測試環境下模擬「API 與 Broker 為不同 OS 帳號」。
+
+    以目前 euid 作為可信 Broker UID（測試用 socket／目錄皆由本帳號擁有），
+    並透過 `api_euid` 注入不同的 API 帳號，使帳號分離檢查可在無第二帳號時驗證。
+    """
+    import os
+
+    from src import knowledge_search
+    from src.qdrant_token_broker import validate_trusted_broker_endpoint as real_validate
+    from src.settings import settings as app_settings
+
+    uid = os.geteuid() if broker_uid is None else broker_uid
+    fake_api = uid + 1 if api_euid is None else api_euid
+    monkeypatch.setattr(app_settings, "qdrant_token_broker_uid", uid)
+    monkeypatch.setattr(
+        knowledge_search,
+        "validate_trusted_broker_endpoint",
+        lambda raw, trusted: real_validate(raw, trusted, api_euid=fake_api),
+    )
+
+
+def _bound_socket(tmp_path):
+    """在 tmp_path 建立一個真實 UDS socket 檔（僅綁定，不需接受連線）。"""
+    import os
+    import socket
+
+    os.chmod(tmp_path, 0o700)
+    sock_path = tmp_path / "b.sock"
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(str(sock_path))
+    os.chmod(sock_path, 0o600)
+    return s, sock_path
+
+
+def _assert_deidentified(excinfo, *forbidden):
+    text = str(excinfo.value)
+    # `from None`：不保留 __cause__，且隱藏 __context__，避免原始例外內容外洩
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ or excinfo.value.__context__ is None
+    for item in forbidden:
+        assert str(item) not in text
+
+
+def test_broker_uid_unset_or_invalid_fails_closed_with_503(monkeypatch, tmp_path):
+    from src.knowledge_search import KnowledgeDependencyUnavailable, _fetch_readonly_qdrant_token
+    from src.settings import settings as app_settings
+
+    s, sock_path = _bound_socket(tmp_path)
+    try:
+        monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+        for bad_uid in (None, 0, -1, 65534):
+            monkeypatch.setattr(app_settings, "qdrant_token_broker_uid", bad_uid)
+            with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+                _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+            _assert_deidentified(ei, sock_path, bad_uid)
+    finally:
+        s.close()
+
+
+def test_broker_uid_equal_to_api_euid_is_rejected(monkeypatch, tmp_path):
+    import os
+
+    from src.knowledge_search import KnowledgeDependencyUnavailable, _fetch_readonly_qdrant_token
+    from src.settings import settings as app_settings
+
+    s, sock_path = _bound_socket(tmp_path)
+    try:
+        uid = os.geteuid()
+        monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+        _pretend_api_is_separate_account(monkeypatch, broker_uid=uid, api_euid=uid)
+        with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+            _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+        _assert_deidentified(ei, sock_path, uid)
+    finally:
+        s.close()
+
+
+def test_socket_or_directory_owner_mismatch_is_rejected(monkeypatch, tmp_path):
+    import os
+
+    from src.knowledge_search import KnowledgeDependencyUnavailable, _fetch_readonly_qdrant_token
+    from src.settings import settings as app_settings
+
+    s, sock_path = _bound_socket(tmp_path)
+    try:
+        real_uid = os.geteuid()
+        monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+        # 可信 UID 與實際擁有者不同：socket 與目錄擁有者皆不符
+        other_uid = real_uid + 12345
+        _pretend_api_is_separate_account(monkeypatch, broker_uid=other_uid, api_euid=real_uid)
+        with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+            _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+        _assert_deidentified(ei, sock_path, other_uid)
+
+        # 僅目錄擁有者不符：偽造 lstat 讓目錄回報他人擁有，socket 仍為可信帳號
+        import src.qdrant_token_broker as broker_mod
+
+        real_lstat = os.lstat
+        parent = str(sock_path.parent)
+
+        def fake_lstat(p, *a, **kw):
+            st = real_lstat(p, *a, **kw)
+            if str(p) == parent:
+                values = list(st)
+                values[4] = real_uid + 777
+                return os.stat_result(values)
+            return st
+
+        _pretend_api_is_separate_account(monkeypatch, broker_uid=real_uid, api_euid=real_uid + 1)
+        monkeypatch.setattr(broker_mod.os, "lstat", fake_lstat)
+        with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+            _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+        _assert_deidentified(ei, sock_path, real_uid)
+    finally:
+        s.close()
+
+
+def test_lstat_permission_error_returns_503_without_path_or_uid(monkeypatch, tmp_path):
+    import os
+
+    import src.qdrant_token_broker as broker_mod
+    from src.knowledge_search import KnowledgeDependencyUnavailable, _fetch_readonly_qdrant_token
+    from src.settings import settings as app_settings
+
+    s, sock_path = _bound_socket(tmp_path)
+    try:
+        monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+        _pretend_api_is_separate_account(monkeypatch)
+        real_lstat = os.lstat
+
+        def deny(p, *a, **kw):
+            if str(p) == str(sock_path):
+                raise PermissionError(13, "denied", str(p))
+            return real_lstat(p, *a, **kw)
+
+        monkeypatch.setattr(broker_mod.os, "lstat", deny)
+        with pytest.raises(KnowledgeDependencyUnavailable) as ei:
+            _fetch_readonly_qdrant_token(uuid4(), HYBRID_V1_HASH, expected_collection="c")
+        _assert_deidentified(ei, sock_path, os.geteuid())
+        assert ei.value.__cause__ is None
+        assert ei.value.__suppress_context__ is True
+
+        # 端到端：經真實 get_qdrant_search_store 工廠，Search API 回 503 去識別訊息，不是 500
+        monkeypatch.setattr(app_settings, "qdrant_url", "http://127.0.0.1:6333")
+        monkeypatch.setattr("src.auth.settings.jwt_signing_key", "synthetic-unit-test-jwt-signing-key-only")
+        from src.knowledge_search import get_qdrant_search_store
+
+        with pytest.raises(KnowledgeDependencyUnavailable):
+            get_qdrant_search_store(uuid4(), HYBRID_V1_HASH)
+
+        tenant_id, user_id, session_id = uuid4(), uuid4(), uuid4()
+
+        class _Embedder:
+            def count_tokens(self, query):
+                return 3
+
+            def embed_query(self, query, *, expected_model_spec_hash):
+                return HybridEmbedding(dense=[0.1] * 1024, sparse=SparseVector((10,), (0.5,)))
+
+        pub = AuthorizedPublication(uuid4(), uuid4(), 1, uuid4(), 1, HYBRID_V1_HASH)
+        monkeypatch.setattr("src.knowledge_search.list_authorized_publications", lambda db, t, u, s: [pub])
+        app.dependency_overrides[get_current_user] = lambda: Principal(
+            user_id=user_id, session_id=session_id, email="u@example.invalid"
+        )
+        app.dependency_overrides[get_tenant_context] = lambda: TenantContext(
+            tenant_id=tenant_id, user_id=user_id, name="T1", role="viewer"
+        )
+        app.dependency_overrides[get_db] = lambda: MagicMock()
+        app.dependency_overrides[get_query_embedder] = lambda: _Embedder()
+        try:
+            resp = TestClient(app).post("/api/v1/knowledge/search", json={"query": "ok"})
+        finally:
+            app.dependency_overrides.clear()
+        assert resp.status_code == 503
+        assert resp.json()["error"]["code"] == "KNOWLEDGE_SERVICE_UNAVAILABLE"
+        assert str(sock_path) not in resp.text
+        assert str(os.geteuid()) not in resp.text
+    finally:
+        s.close()
+
+
+def test_valid_trusted_endpoint_yields_token(monkeypatch, tmp_path):
+    import os
+    import threading
+
+    from src.knowledge_search import _fetch_readonly_qdrant_token
+    from src.qdrant_token_broker import QdrantTokenBrokerServer
+    from src.settings import settings as app_settings
+
+    os.chmod(tmp_path, 0o700)
+    sock_path = tmp_path / "b.sock"
+    broker = QdrantTokenBrokerServer(
+        socket_path=sock_path,
+        jwt_secret="synthetic-qdrant-broker-test-secret-32b!",
+        allowed_model_spec_hashes=frozenset({HYBRID_V1_HASH}),
+    )
+    t = threading.Thread(target=broker.serve_forever, daemon=True)
+    t.start()
+    try:
+        tid = uuid4()
+        monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
+        monkeypatch.setattr(app_settings, "knowledge_search_timeout_seconds", 5.0)
+        _pretend_api_is_separate_account(monkeypatch)
+        token = _fetch_readonly_qdrant_token(
+            tid, HYBRID_V1_HASH, expected_collection=f"vec_{tid.hex}_{HYBRID_V1_HASH[:12]}"
+        )
+        assert token.count(".") == 2
+    finally:
+        broker.shutdown()
+        t.join(timeout=2.0)
+
+
 def test_qdrant_token_broker_isolates_secret_and_enforces_whitelist(monkeypatch):
     import http.client
     import socket
@@ -479,6 +692,7 @@ def test_qdrant_token_broker_isolates_secret_and_enforces_whitelist(monkeypatch)
             monkeypatch.setattr(app_settings, "qdrant_url", "http://127.0.0.1:6333")
             monkeypatch.setattr(app_settings, "qdrant_token_broker_socket", str(sock_path))
             monkeypatch.setattr(app_settings, "knowledge_search_timeout_seconds", 5.0)
+            _pretend_api_is_separate_account(monkeypatch)
 
             store = get_qdrant_search_store(tid, HYBRID_V1_HASH)
             decoded = jwt.decode(store._api_token, secret, algorithms=["HS256"])

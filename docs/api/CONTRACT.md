@@ -110,7 +110,7 @@
 
 兩支 API 均要求 `X-Tenant-ID` 與既有登入，Cookie 請求另帶 `X-Session-Request: 1`。`top_k` 為整數 `1–20`，預設 `5`。`query`／`question` 去首尾空白後為 1–1000 字元，另須通過固定模型輸入 token 上限，超出回 `422`。
 
-`POST /knowledge/search` 請求 `{"query":"缺貨時如何處理？","top_k":5}`，`200` 回 `{"items":[{"document_id":"<uuid>","version_id":"<uuid>","version":2,"chunk_index":7,"page_start":3,"page_end":4,"excerpt":"應先確認現有庫存。","score":0.12}],"trace_id":"trace-example"}`。未找到可用授權來源時 `items: []`。
+`POST /knowledge/search` 請求 `{"query":"缺貨時如何處理？","top_k":5}`，`200` 回 `{"items":[{"document_id":"<uuid>","version_id":"<uuid>","version":2,"chunk_index":7,"page_start":3,"page_end":4,"excerpt":"應先確認現有庫存。","score":0.12}],"trace_id":"trace-example"}`。未找到可用授權來源時 `items: []`。Qdrant Token Broker（唯讀權杖簽發行程）不可用，或其 socket、UID 與帳號分離等端點查核失敗時，回 `503 KNOWLEDGE_SERVICE_UNAVAILABLE`，訊息不含路徑或 UID；設定與信任邊界見 [SECURITY.md 第 4 節「Qdrant 主密鑰隔離與 Token Broker」](../security/SECURITY.md)。
 
 `POST /knowledge/ask` 請求：
 

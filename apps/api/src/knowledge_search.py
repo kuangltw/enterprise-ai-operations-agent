@@ -39,7 +39,7 @@ from .knowledge_auth import (
     list_authorized_publications,
     verify_query_chunks,
 )
-from .qdrant_token_broker import QdrantBrokerConfigurationError, validate_uds_path
+from .qdrant_token_broker import QdrantBrokerConfigurationError, validate_trusted_broker_endpoint
 from .qdrant_vector_store import (
     QdrantCollectionConfig,
     QdrantStoreError,
@@ -264,14 +264,29 @@ def _validated_qdrant_url() -> str:
 
 
 def _fetch_readonly_qdrant_token(tenant_id: UUID, model_spec_hash: str, *, expected_collection: str) -> str:
-    """自獨立 Unix Domain Socket Broker 取得單一 collection 之短效唯讀 JWT。"""
+    """自獨立 Unix Domain Socket Broker 取得單一 collection 之短效唯讀 JWT。
+
+    設計理由：Qdrant 主密鑰只存在 Broker 端；若 API 能替換或冒充 Broker 端點，
+    隔離即失效。因此連線前必須以 `validate_trusted_broker_endpoint` 核對
+    可信 Broker UID、socket／目錄擁有者與權限。
+
+    不變條件：
+    - API 與 Broker 必須是不同 OS 帳號（由 validate_trusted_broker_endpoint 強制）。
+    - 未設定 socket 或可信 UID 時一律 fail-closed，不退回只檢查路徑。
+    - 查核階段可預期的 QdrantBrokerConfigurationError／OSError（含權限不足、
+      競態下檔案消失）統一轉成去識別的 KnowledgeDependencyUnavailable（503），
+      訊息與例外鏈結不外洩路徑或 UID（`from None` 切斷原始例外內容）。
+    """
     raw_socket = settings.qdrant_token_broker_socket
     if not raw_socket:
         raise KnowledgeDependencyUnavailable("尚未設定 Qdrant 唯讀權杖 Broker")
+    trusted_uid = settings.qdrant_token_broker_uid
+    if type(trusted_uid) is not int or trusted_uid <= 0:
+        raise KnowledgeDependencyUnavailable("尚未設定可信 Qdrant 權杖 Broker 帳號")
     try:
-        socket_path = validate_uds_path(raw_socket, must_exist=True)
-    except QdrantBrokerConfigurationError as exc:
-        raise KnowledgeDependencyUnavailable("Qdrant 唯讀權杖通道設定無效") from exc
+        socket_path = validate_trusted_broker_endpoint(raw_socket, trusted_uid)
+    except (QdrantBrokerConfigurationError, OSError):
+        raise KnowledgeDependencyUnavailable("Qdrant 唯讀權杖通道設定無效") from None
 
     search_timeout = _validated_search_timeout()
     io_timeout = min(_BROKER_IO_MAX_TIMEOUT_SECONDS, search_timeout)

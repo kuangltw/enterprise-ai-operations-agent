@@ -1,6 +1,71 @@
 # 驗收證據索引
 
 
+## 2026-12-05 M2-04-B 修正複驗與三帳號隔離實測證據
+
+修正基準 `3983717`，目前工作樹基準 HEAD `5b1c994`，本次修正尚未提交。文中密鑰與連線密碼一律以 `<synthetic>` 表示。測試結束後一次性容器已移除，未掛資料卷。
+
+### 1. 環境
+
+- 作業系統與 Python：WSL2 Ubuntu，Python 3.14.7（`/tmp/eaia-b-venv`）。
+- PostgreSQL：一次性 `postgres:16-alpine` ×2（Migration 升至 `0023`；另一個用於舊版 `0022 -> 0023` 驗證）。
+- Qdrant：一次性 `qdrant/qdrant:v1.13.6`，`JWT_RBAC=true`。
+- 嵌入模型：真實 BGE-M3 ONNX；隔離執行器為 `systemd --user`。
+- 三帳號隔離（僅本機開發環境）：
+  - 維運者：uid 1000，持有 Qdrant 主密鑰，具需密碼的 sudo。
+  - Token Broker：`eaia-qbroker`，uid 997。
+  - API 行程：`eaia-qapi`，uid 995，無 sudo。
+
+### 2. 測試資產
+
+- 模型：`BAAI/bge-m3`，revision `5617a9f61b028005a4858fdac845db406aefb181` 的 ONNX。
+- 資產於 `wsl --shutdown` 清空 `/tmp` 後，由 WSL 家目錄下的主副本 `eaia-test-assets/` 以 `restore-tmp.sh` 還原。
+- 重建後雜湊精確相符：
+  - Dense spec hash：`416983be0c46060c5ef1831578ca758911ecc5ee262f79fc46c5326fc8d9c137`
+  - `hybrid_v1` `model_spec_hash`：`8907de79dd1c0c60e7593f3cd6b628f43cd4318ffe535136f89a81d34096725d`
+  - `sparse_linear.npz` SHA-256：`f063b3738963fbba2ca762f9f4d8b3180a75854942c553720a33947315aea3d1`
+- 兩份 manifest 依格式重新組裝，原始位元組已遺失，無法回到原始檔。
+- `libindex_parser_guard.so` 以 `apt-get download` 取得的 libseccomp-dev 標頭編譯，不需要 root。
+
+### 3. 執行指令與結果
+
+單元與契約（依主代理提供之檔案清單，`apps/api` 目錄下執行）：
+
+```
+pytest -q -p no:cacheprovider tests/test_m2_04_b_unit_and_search.py tests/test_m2_04_b_broker_lifecycle.py
+```
+
+整合（三帳號模式）：
+
+```
+M2_04_B_BROKER_RUN_AS_USER=eaia-qbroker M2_04_B_API_RUN_AS_USER=eaia-qapi \
+pytest -v -rs -p no:cacheprovider tests/test_m2_04_b_postgres_qdrant.py tests/test_m2_04_a_postgres.py
+```
+
+搭配的連線字串與 `QDRANT_JWT_SECRET`、`JWT_SIGNING_KEY` 等以 `<synthetic>` 代入；另設 `PYTHONPATH=.:tests`、`PYTHONDONTWRITEBYTECODE=1`、`RUN_M2_04_B_INTEGRATION_TESTS=1`、`RUN_POSTGRES_TESTS=1`、`QDRANT_URL=http://127.0.0.1:16333`、`TEST_ADMIN_DATABASE_URL`／`DATABASE_URL`（15436）與 `TEST_OLD_0022_ADMIN_URL`（15437，每次完整執行前重建）。`QDRANT_JWT_SECRET` 為每次隨機產生的 48 位元組合成值（`secrets.token_hex(24)`），符合 Broker ≥32 位元組要求。
+
+| 項目 | 次數 | 結果 |
+|---|---:|---|
+| 單元：`test_m2_04_b_unit_and_search.py` + `test_m2_04_b_broker_lifecycle.py` | 1 | **32 passed** |
+| Broker lifecycle 連跑（修正前的檔案版本，之後新增 root 測試） | 3 | 各 19 passed |
+| `apps/api` 預設全集 | 1 | **232 passed、7 failed、355 skipped、70 subtests passed** |
+| 真實整合，單一帳號回歸模式 | 3 | 各 **11 passed、1 skipped** |
+| 真實整合，三帳號模式 | 2 | 各 **12 passed、0 skipped、0 failed** |
+| 真實整合，三帳號模式，修正 `_find_broker_child` 之前 | 1 | **2 failed**（assert 0 == 997） |
+
+- 預設全集 7 項失敗於乾淨 HEAD 副本重現，結果相同，與本差異無關：
+  - `test_vector_acceptance_fence_preservation.py` 6 項，尚未調查。
+  - `test_index_systemd_embedding.py::test_system_launcher_script_checks_cgroup2fs_and_controllers` 1 項。已確認原因為 Windows 工作樹中 `scripts/deployment/vector-embedding-systemd` 為 CRLF，git blob 為 LF。
+- `_find_broker_child` 修正：sudo 1.9 的 use_pty 會產生 root monitor 行程，舊版因此誤選 uid 0 的行程。
+- 單一帳號模式的 1 項 skipped 為 `test_b3_separate_api_process_without_master_secret_searches_and_cannot_write_qdrant`（當時原因「需要雙帳號」，後改為「需要 Broker 與 API 兩個專用帳號」）。
+
+### 4. 範圍限制
+
+- 單一帳號模式不證明帳號分離，僅作回歸。帳號分離證據以三帳號模式為準。
+- 本段為開發環境實測，不是正式部署驗收。`mode="system"`、專用帳號、私網端點與實體模型資產，仍依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 於目標主機驗證。
+- 2026-12-03 段落第 33 行所列 `QDRANT_JWT_SECRET` 為 26 位元組合成值，不符合 Broker 要求的 ≥32 位元組。該舊段落保持原樣，不得沿用該值作為本段或後續證據。本段的 `<synthetic>` 實際長度未於本次紀錄列出。
+- 間歇失敗（B2）的調查紀錄見 [M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)。本段所有通過結果均不代表該間歇失敗已修復。
+
 ## 2026-12-03 M2-04-B 實作與整合實測證據
 
 開發分支：`dev/m2-04`（承接 M2-04-A 產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d` 與結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`）。所有測試皆於最終程式碼狀態實測通過，測試後已清除一次性 Docker 容器（`eaia-pg-b`、`eaia-pg-old`、`eaia-qdrant-b`）。
