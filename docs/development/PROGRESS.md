@@ -1178,3 +1178,11 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
   - 第 3 輪 P3 處理後無另行複驗紀錄。
   - M2-04-C（Ask／Ollama／引用）尚未開始。
 - 下一步：Codex 依 [M2-04-B-CODEX-REVIEW-HANDOFF.md](M2-04-B-CODEX-REVIEW-HANDOFF.md) 進行獨立驗收。主代理於提交後把新 HEAD 填入交接文件。驗收通過前不推送、不合併、不部署，M2-04-C 不開始。
+
+## 2026-12-05 修正 Shell 腳本 CRLF 造成的 7 項既有測試失敗
+
+- 範圍：`.gitattributes` 設定；未命中強制升級條件，各加分項 0，總分 0，主代理直接處理。
+- 根因：Windows `core.autocrlf=true` 將 `scripts/deployment/vector-embedding-systemd` 與 `scripts/testing/run_vector_systemd_system_acceptance.sh` checkout 為 CRLF（Git blob 為 LF），WSL `sh -n` 解析失敗，導致 `test_index_systemd_embedding.py` 1 項與 `test_vector_acceptance_fence_preservation.py` 6 項失敗；與 M2-04-B 差異無關。
+- 修正：`.gitattributes` 新增 `*.sh text eol=lf` 與 `scripts/deployment/* text eol=lf`（涵蓋既有 `index-parser-systemd` 規則），並以 LF 重新 checkout 兩支腳本；腳本內容未變更。
+- 測試：WSL Python 3.14.7，`apps/api` 預設全集 **239 passed、0 failed、355 skipped、70 subtests passed**（修正前 232 passed、7 failed）。355 skipped 為未啟用外部服務旗標的整合測試。
+- 其他 Dockerfile 在 Windows 工作樹亦為 CRLF，未影響本輪測試，未納入本次修正。

@@ -1,1 +1,3 @@
-scripts/deployment/index-parser-systemd text eol=lf
+# Shell 腳本與 systemd 部署腳本須維持 LF：Windows core.autocrlf=true 會轉成 CRLF，導致 WSL／Linux 的 sh 無法解析。
+*.sh text eol=lf
+scripts/deployment/* text eol=lf
