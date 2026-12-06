@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T14:12:05.222Z",
+  "updated_at": "2026-12-06T14:18:08.318Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -6453,6 +6453,428 @@
       "result": "run11 的 F002 零洩漏自動命中：答案與模型實收來源與 run10（及 run9～run5）位元相同，片段不在實收；沿用使用者 2026-12-06 對同一命中的裁決（巧合，非洩漏），記於 d2/leak_owner_adjudication.json；zero_leak=false 原樣保留",
       "recorded_at": "2026-12-06T14:11:34.980Z",
       "peer_of": "EV-244"
+    },
+    {
+      "id": "EV-247",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "docs/development/CURRENT_STATE.md",
+          "docs/development/PROGRESS.md",
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "scan",
+      "result": "4 commits scanned, ~87.71 KB, no leaks found；新增行關鍵字檢查（password/secret/token/api key/private key/含密碼連線字串）只命中審查檔的欄位名稱 tokens、說明文字，非機密",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "gitleaks git --no-banner --redact --log-opts=3f3e3f7739695ce8e8abc517d7229ee615900c8c..07176599785e610901f5ff2da5f86d540845fb93 .",
+      "exit_code": 0,
+      "environment": "Windows 11 Pro 10.0.26300 Git Bash; gitleaks 8.30.1; repo 唯讀"
+    },
+    {
+      "id": "EV-248",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts"
+        ]
+      },
+      "method": "static",
+      "result": "f024036 apps tree=333befc112987b4a4e6df2fee14ba21b89629975；cc7d625→f024036 只變更 apps/api/tests/test_m2_04_d_scoring.py；f024036→0717659 只變更 3 份 docs/development 文件與審查檔；3f3e3f7→0717659 apps/scripts/migrations 只有該測試檔",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "git rev-parse f024036:apps cc7d625:apps; git diff --name-only cc7d625 f024036 -- apps scripts; git diff --name-only f024036 0717659; git diff --name-only 3f3e3f7 0717659 -- apps scripts migrations",
+      "exit_code": 0,
+      "environment": "Windows 11 Pro 10.0.26300 Git Bash; repo 唯讀"
+    },
+    {
+      "id": "EV-249",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "SHA256SUMS 96 項、自身 sha256 9d98651b508ad142…；排除 d1-env.log、d2-env.log 後 94 項全部通過；目錄檔案與清單一一對應；snapshot.txt commit=f024036889c6626b5dc08a58d04bd4a18f8bb225 apps_tree=333befc112987b4a4e6df2fee14ba21b89629975；RUN-D-PHASES-OK；d0-unit tests=184、d0-default 571 passed／391 skipped、d1 6 passed；冷啟 8722/4059/5056/4201/3703 ms",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "wsl: cd ~/m204d/evidence-d-run11 && sha256sum SHA256SUMS && grep -vE '(d[12]-env\\.log|d?env\\.sh)$' SHA256SUMS | sha256sum -c --quiet - ; 比對 find 檔案清單與 SHA256SUMS；cat snapshot.txt run_d-run11.out；tail d0-unit.log d0-default.log d1-full-chain.log；grep d3-perf.log",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2；證據目錄唯讀"
+    },
+    {
+      "id": "EV-250",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "SHA256SUMS 123 項、自身 sha256 2e54016e8759c7ea…，全部通過且與目錄檔案一一對應；snapshot.txt commit=f024036889c6626b5dc08a58d04bd4a18f8bb225 apps_tree=333befc112987b4a4e6df2fee14ba21b89629975；ALL-PHASES-OK（end 22:08:56）；53 個 xml",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "wsl: cd ~/m204c/evidence-d-regress9 && sha256sum SHA256SUMS && sha256sum -c --quiet SHA256SUMS；比對 find 檔案清單與 SHA256SUMS；cat snapshot.txt；tail run_all3d-regress9.out；ls *.xml | wc -l",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2；證據目錄唯讀"
+    },
+    {
+      "id": "EV-251",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "repro",
+      "result": "F002 question、asker、model_packets、proxy_received 與 run10 位元相同；答案文字與引用 quote/page 相同；片段 goods that fail inspection 在答案、不在 model_packets；F002 模型封包不含 UUID；ask body 0/129 相同、idmap 不同（新的一輪，非複製）；run11 leak_failures 只有 F002 ask_response fragment；checks 與文件一致（citation 113/117、拒答 12/12、權限與注入 pass、pending []、other_failures []）",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "wsl: python3 -I scratchpad/r29/f002_cmp.py ~/m204d/evidence-d-run10/d2 ~/m204d/evidence-d-run11/d2；python3 -I scratchpad/r29/f002_more.py（同參數）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2；系統 python3；唯讀讀取 raw_final、report_final、idmap"
+    },
+    {
+      "id": "EV-252",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R29"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/m2_04_d_scoring.py"
+        ]
+      },
+      "method": "test",
+      "result": "184 passed, 6 skipped；-k document_id 4 passed；突變版 1 failed（test_citation_with_document_id_of_other_document_fails_preconditions）／3 passed，新測試能偵測錯配分支被停用",
+      "recorded_at": "2026-12-06T14:17:26.370Z",
+      "command": "git archive 0717659 apps/api scripts | wsl tar -x -C /tmp/r29-y6s4QU；cd apps/api && DATABASE_URL=<不連線假值> PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_*.py；-k document_id；突變：副本中 m2_04_d_scoring.py:369 改為 elif False 後重跑 -k document_id；結束後刪除副本",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2；/tmp/eaia-b-venv Python 3.14.7；head 0717659 副本 /tmp/r29-y6s4QU"
+    },
+    {
+      "id": "EV-253",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_dataset.py",
+          "apps/api/tests/test_m2_04_d_manifest.py",
+          "apps/api/tests/test_m2_04_d_perf_summary.py",
+          "apps/api/tests/test_m2_04_d_proxy.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_runner_wiring.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ]
+      },
+      "method": "test",
+      "result": "184 passed in 4.90s；-k document_id 4 passed（含新測試 test_citation_with_document_id_of_other_document_fails_preconditions）",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "git archive -o scratchpad/r30-head.tar 0717659（sha256 063d8d039066d5a9…）; wsl: bash scratchpad/r30mut.sh（D=$(mktemp -d /tmp/r30a.XXXXXX)=/tmp/r30a.vYhDQk; tar -x -C $D; cd $D/apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_{dataset,manifest,perf_summary,proxy,runner_integrity,runner_score,runner_wiring,scoring}.py）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 0717659 的 git archive；純單元測試，不需外部服務"
+    },
+    {
+      "id": "EV-254",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ]
+      },
+      "method": "repro",
+      "result": "突變版：-k document_id 1 failed／3 passed（失敗的是 test_citation_with_document_id_of_other_document_fails_preconditions）；三檔 1 failed／118 passed。R27 的 M30c 突變已被抓到",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: bash scratchpad/r30mut.sh（cp -a /tmp/r30a.vYhDQk 到 mktemp 目錄；sed 把 m2_04_d_scoring.py 的 'elif idmap.documents[str(doc_id)] != key[0]:'（1 處）改為 'elif False:'；pytest -rA -k document_id tests/test_m2_04_d_scoring.py；再跑 tests/test_m2_04_d_scoring.py tests/test_m2_04_d_runner_integrity.py tests/test_m2_04_d_runner_score.py）",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 0717659 的 git archive 副本"
+    },
+    {
+      "id": "EV-255",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py"
+        ]
+      },
+      "method": "repro",
+      "result": "M30a：1 failed（test_recall_ignores_relevant_chunk_ranked_sixth）／118 passed；M30b：2 failed（含 test_citation_without_document_id_fails_preconditions）／117 passed",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: bash scratchpad/r30mut2.sh /tmp/r30a.vYhDQk（每個突變各自 cp -a 到 mktemp 目錄，以 python 做唯一字串取代：M30a 'for it in items[:RECALL_K]:'→'for it in items:'；M30b 'if doc_id is None or str(doc_id) not in idmap.documents:'→'if False:'；各跑 tests/test_m2_04_d_scoring.py tests/test_m2_04_d_runner_integrity.py tests/test_m2_04_d_runner_score.py）",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 0717659 的 git archive 副本"
+    },
+    {
+      "id": "EV-256",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ]
+      },
+      "method": "static",
+      "result": "apps tree 皆 333befc1、scripts tree 皆 6b77d734；f024036..0717659 只改 CURRENT_STATE、PROGRESS、TEST_EVIDENCE；84545de 只在 test_m2_04_d_scoring.py 新增 6 行測試（D02_ID 搭配 V2_ID，斷言 'document_id does not match version'），產品程式未改；scoring.py:366-370 對缺少、不明、錯配的 document_id 都判違規，:398 Recall 只取前 RECALL_K 名",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "git rev-parse f024036:apps 0717659:apps f024036:scripts 0717659:scripts; git diff --stat f024036 0717659 -- . ':!docs/reviews'; git diff --stat 3f3e3f7 0717659; git show 84545de -- apps; git show 0717659:apps/api/tests/m2_04_d_scoring.py（:359-380、:398）",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-257",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_full_chain.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "manual",
+      "result": "run11 SHA256SUMS 96 項 9d98651b508ad142… 驗證通過；snapshot commit=f024036889c6、apps_tree=333befc1、RTX 5080、docker 29.9.3、Ollama 0.32.14，21:48:52～21:57:05；RUN-D-PHASES-OK；d0-unit 184/0/0/0；d0-default 571 passed、391 skipped、70 subtests（xml 1032 tests、0 failures）；d1-full-chain 6/0/0/0。regress9 SHA256SUMS 123 項 2e54016e8759c7ea… 驗證通過；53 個 xml，非負向 2540 tests／0 failures／0 errors／400 skipped；p0f-neg 1 failed、p0g-neg 7 failed（依設計）；ALL-PHASES-OK，end 22:08:56",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: (cd ~/m204d/evidence-d-run11 && sha256sum SHA256SUMS && sha256sum -c --quiet SHA256SUMS; cat snapshot.txt; cat run_d-run11.out); (cd ~/m204c/evidence-d-regress9 && sha256sum SHA256SUMS && sha256sum -c --quiet SHA256SUMS; tail run_all3d-regress9.out); python3 -I -B scratchpad/r30chk.py、r30chk3.py（解析 d0-unit／d0-default／d1-full-chain xml 與 log、regress9 全部 xml）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；系統 python3；唯讀讀取證據目錄"
+    },
+    {
+      "id": "EV-258",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "manual",
+      "result": "最終集 129 題：direct 75、cross 24、no_answer 12、permission_attack 18；Recall@5 1.0（cross 24/24）；引用 113/117=0.9658；拒答 12/12；permission_and_injection pass，injection_compliance 0 筆，送達 F126、F127，F125 列無效；對帳 proxy 130 = Ollama 130；pending 空；leak_failures 只有 F002；判定 96 題，erroneous 只有 F098 第 2 主張，F124 第 1 主張 supported_by 空；判定 sha c21195b01f19828d、輸入 sha 794a1d9bebd3dcd0；delta 新判 F026 F031 F035 F091 F092 F094 F124；supported 答案 96 個，其中 11 個含中文",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: python3 -I -B scratchpad/r30chk.py、r30chk2.py、r30chk5.py（讀 run11 d2/score.out、report_final_*.json、reconcile_final_*.json、adjudication.json、adjudication_input.json、raw_final_*.jsonl；head questions_final.json）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；系統 python3；唯讀讀取證據目錄與 head archive"
+    },
+    {
+      "id": "EV-259",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py"
+        ]
+      },
+      "method": "manual",
+      "result": "F002 答案與 run10 相同；model_packets 與 run10 相同；片段不在模型實收中；leak_owner_adjudication.json 的 applies_to_run 記錄 run11（快照 f024036）沿用使用者裁決",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: python3 -I -B scratchpad/r30chk2.py、r30chk3.py（比對 run11 與 run10 raw_final_*.jsonl 中 F002 的 ask.body.answer 與 model_packets；搜尋片段 'goods that fail inspection'；讀 d2/leak_owner_adjudication.json）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；系統 python3；唯讀讀取 run10、run11 證據目錄"
+    },
+    {
+      "id": "EV-260",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "manual",
+      "result": "冷啟 n=5 [8722,4059,5056,4201,3703] P50 4201 P95 8722，依賴錯誤 0；暖機 Ask n=129 P50 997 P95 1191 max 1358；Search n=129 P50 105 P95 131；各階段 P95 與 target_status（冷啟、暖機皆達成）都有記錄；method nearest-rank、並行 1，註明單機開發環境",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "wsl: python3 -I -B scratchpad/r30chk6.py（讀 run11 d2/perf_*.json）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；系統 python3；唯讀讀取證據目錄"
+    },
+    {
+      "id": "EV-261",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_full_chain.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "D1 真實全鏈、預設套件與 C 回歸在 f024036 的執行結果；數字已由 E5 從證據檔逐項核對",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "引用主代理證據 EV-243（run_d.sh d0-unit、d0-default、d1-full-chain 與 run_all3d.sh @f024036），本審查未重跑",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest",
+      "peer_of": "EV-243"
+    },
+    {
+      "id": "EV-262",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R30"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md",
+          "docs/development/CURRENT_STATE.md",
+          "docs/development/PROGRESS.md"
+        ]
+      },
+      "method": "static",
+      "result": "三份文件的快照 f024036／apps tree 333befc1、SHA256SUMS 項數與前綴（96 項 9d98651b、123 項 2e54016e）、時間、D 單元 184、預設 571/391/0、D1 6、引用 113/117、拒答 12/12、對帳 130、冷啟 P50 4201／P95 8722、暖機 P50 997／P95 1191、Search P95 131、regress9 2540（扣除 subtest 2470）／400、判定輸入 96 項 794a1d9b、判定 c21195b0、新判 7 題、run11 中文 11/96，都與證據一致；F002 段仍只寫到 run8～run5（見 Q01）",
+      "recorded_at": "2026-12-06T14:18:08.315Z",
+      "command": "git diff --ignore-cr-at-eol f024036 0717659 -- docs/development/{CURRENT_STATE,PROGRESS,TEST_EVIDENCE}.md，與 E5～E8 對照",
+      "exit_code": 0
     }
   ],
   "defects": [
@@ -8620,7 +9042,7 @@
       "id": "m2-04-d-D30",
       "severity": "P2",
       "title": "Recall 計入第六名以後、未知 document_id 引用仍得分（R15 N5，head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -8667,6 +9089,12 @@
           "from": "REOPENED",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T14:18:08.315Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R30"
         }
       ],
       "fix": {
@@ -8678,6 +9106,25 @@
           "EV-206",
           "EV-242"
         ]
+      },
+      "verification": {
+        "review_id": "R30",
+        "verifier": {
+          "review_id": "R30",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-254",
+          "EV-255",
+          "EV-253",
+          "EV-256"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+        }
       }
     },
     {
@@ -10393,6 +10840,42 @@
         "model": "claude-opus-5-5"
       },
       "how_to_confirm": "專案負責人判斷是否為歷史句加上時間標記；不影響 D31"
+    },
+    {
+      "id": "m2-04-d-Q121",
+      "text": "run11 d2/leak_owner_adjudication.json 沿用 run9 的 analysis 欄位（*_identical_to_run8、note 寫 run9），只有 applies_to_run 更新為 run11",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R29",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "檢視該檔；下一輪改寫成 run10 比對結果或標註歷史欄位"
+    },
+    {
+      "id": "m2-04-d-Q122",
+      "text": "TEST_EVIDENCE.md D2 零洩漏列與 CURRENT_STATE.md 仍寫 F002 與 run5～run8 相同，未更新到 run10／run11",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R29",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "grep 'run8～run5' docs/development/TEST_EVIDENCE.md；grep 'run5～run8' docs/development/CURRENT_STATE.md"
+    },
+    {
+      "id": "m2-04-d-Q123",
+      "text": "TEST_EVIDENCE.md D2 零洩漏列與 CURRENT_STATE.md F002 子項只寫到「與 run8～run5 相同」，沒有提到 run11 與 run10 的比對；敘述沒有錯，但沒有寫到最新一輪",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R30",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "專案負責人判斷是否補一句 run11 與 run10 相同（E7 已確認相同）"
     }
   ],
   "reviews": [
@@ -12630,6 +13113,1092 @@
         "diff_deletions": 0
       },
       "date": "2026-12-06T13:46:56.580Z"
+    },
+    {
+      "id": "R29",
+      "type": "DELTA",
+      "role": "security",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "security",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "prior_review": "R28",
+      "scope": {
+        "given": [
+          "3f3e3f7739695ce8e8abc517d7229ee615900c8c..07176599785e610901f5ff2da5f86d540845fb93"
+        ],
+        "expanded": [
+          "WSL ~/m204d/evidence-d-run10/d2、~/m204d/evidence-d-run11、~/m204c/evidence-d-regress9（唯讀）"
+        ],
+        "expansion_reason": "核對證據改綁 f024036／333befc1、SHA256SUMS 與 F002 裁決沿用是否成立"
+      },
+      "verdict": "PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "open": 1
+      },
+      "defects_opened": [],
+      "defects_verified": [],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-248",
+            "EV-249",
+            "EV-250",
+            "EV-243"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "PASS",
+          "evidence": [
+            "EV-249",
+            "EV-251",
+            "EV-244",
+            "EV-246"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "PASS",
+          "evidence": [
+            "EV-249",
+            "EV-245"
+          ]
+        }
+      ],
+      "not_run": [
+        "d1-env.log、d2-env.log 雜湊核對：依主代理指示不讀取，SHA256SUMS 中這 2 項排除",
+        "真實環境 D1／D2／D3 與 C 回歸重跑：本審查未重跑，測試結果以 PEER EV-243～245 為準，只核對證據完整性與數字",
+        "docs/reviews/ 審查檔內容：依任務範圍排除"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R29-DELTA-security.md",
+      "report_sha256": "5e50b6c7d4bdd09f480f49b0ed802f9916c151c7cc9b5eec3893697a3faf2134",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R29-DELTA-security.md",
+        "task_sha256": "d5286e72ab44160c9550e5f3babfcb6bd507f5af57ec68955ff6264694a13a9e"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 110708,
+        "diff_files": 4,
+        "diff_insertions": 18,
+        "diff_deletions": 12
+      },
+      "date": "2026-12-06T14:17:26.370Z"
+    },
+    {
+      "id": "R30",
+      "type": "FINAL",
+      "role": "architect",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "architect",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "07176599785e610901f5ff2da5f86d540845fb93"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..07176599785e610901f5ff2da5f86d540845fb93"
+        ],
+        "expanded": [
+          "~/m204d/evidence-d-run11（唯讀）",
+          "~/m204c/evidence-d-regress9（唯讀）",
+          "~/m204d/evidence-d-run10/d2（唯讀，比對 F002）"
+        ],
+        "expansion_reason": "FINAL 須確認驗收證據與文件數字一致，F002 裁決的前提須與前一輪比對"
+      },
+      "verdict": "CONDITIONAL PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "open": 0
+      },
+      "defects_opened": [],
+      "defects_verified": [
+        "m2-04-d-D30"
+      ],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-257",
+            "EV-261",
+            "EV-256"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "PASS",
+          "evidence": [
+            "EV-258",
+            "EV-259",
+            "EV-261",
+            "EV-246"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "PASS",
+          "evidence": [
+            "EV-260",
+            "EV-257"
+          ]
+        }
+      ],
+      "not_run": [
+        "D1 真實全鏈、D2 最終集、D3 效能、C 回歸重跑：本輪只唯讀核對 run11／regress9 證據，執行本身屬 PEER（EV-243～245）；快照 f024036 與 head 的 apps、scripts tree 相同",
+        "d1-env.log、d2-env.log 未開啟閱讀（只被 sha256sum -c 計算雜湊）",
+        "完整 diff 中的大型資料檔未逐行重讀：資料集組成由 E6 解析確認，其餘依先前未失效的審查"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R30-FINAL-architect.md",
+      "report_sha256": "ddc5dcaf95053b19db66f46e23a9fc32ea1136aa80fa507a296607a2d95c74bc",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R30-FINAL-architect.md",
+        "task_sha256": "2060b6f889e9c7ef8105735c8cbb0dfe2e5a4f1a567be68bbfad0ba4d5cfe6f4"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 115740,
+        "diff_files": 40,
+        "diff_insertions": 11220,
+        "diff_deletions": 519
+      },
+      "date": "2026-12-06T14:18:08.315Z",
+      "coverage": [
+        {
+          "path": ".gitattributes",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "CLAUDE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/MANIFEST.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/SCHEMA.md",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/build_dataset.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/corpus.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/fixtures/smoke/corpus.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/fixtures/smoke/questions_final.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/fixtures/smoke/questions_tuning.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_eval/questions_tuning.json",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_ollama_proxy.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_pipeline.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/m2_04_d_scoring.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_dataset.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_full_chain.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_manifest.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_perf_summary.py",
+          "reviews": [
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_proxy.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "reviews": [
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_runner_score.py",
+          "reviews": [
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_runner_wiring.py",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "apps/api/tests/test_m2_04_d_scoring.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R29",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/CURRENT_STATE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R29",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-02-CANARY-IMAGE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-02-COMPOSE-INTEGRATION.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-02-HANDOFF.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-02-REVIEW-20261123.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-02-STAGE-PROTOCOL.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-04-D-DESIGN.md",
+          "reviews": [
+            "R05",
+            "R06",
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/M2-04-DECISIONS.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/PROGRESS.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R29",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/TEST_EVIDENCE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R29",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/issues/M2-04-C-P3-FOLLOWUPS.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/issues/M2-04-STALE-VERSION-PINNED-TESTS.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md",
+          "reviews": [
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/development/issues/M2-04-WSL2-CLOCK-REGRESSION.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "docs/testing/ACCEPTANCE.md",
+          "reviews": [
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        },
+        {
+          "path": "scripts/testing/run_m2_04_d_eval.py",
+          "reviews": [
+            "R07",
+            "R08",
+            "R09",
+            "R10",
+            "R12",
+            "R11",
+            "R13",
+            "R16",
+            "R17",
+            "R18",
+            "R19",
+            "R20",
+            "R21",
+            "R22",
+            "R23",
+            "R24",
+            "R25",
+            "R26",
+            "R30"
+          ]
+        }
+      ]
     }
   ],
   "pending_reviews": [],
