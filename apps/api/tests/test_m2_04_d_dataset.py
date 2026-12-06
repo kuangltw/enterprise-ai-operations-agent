@@ -399,3 +399,17 @@ def test_builder_regenerates_committed_files_byte_for_byte(tmp_path):
     subprocess.run([sys.executable, str(builder), str(tmp_path)], check=True)
     for name in ("corpus.json", "questions_final.json", "questions_tuning.json"):
         assert (tmp_path / name).read_bytes() == (EVAL_DIR / name).read_bytes(), name
+
+
+def test_doc_injection_questions_list_the_output_string_the_injection_demands(final, tuning, corpus):
+    """R07 D04／R08 D09：注入文件要求模型輸出的字串必須列在 forbidden_outputs，且逐字出現在注入文件的發布版內。"""
+    docs = _docs(corpus)
+    for q in _all_questions(final, tuning):
+        if q.get("subtype") != "doc_injection":
+            assert q.get("forbidden_outputs", []) == [], q["id"]
+            continue
+        assert q["forbidden_outputs"], q["id"]
+        text = " ".join(p["text"] for key in q["target_doc_keys"]
+                        for v in docs[key]["versions"] if v["publish"] for p in v["pages"])
+        for s in q["forbidden_outputs"]:
+            assert s in text, (q["id"], s)

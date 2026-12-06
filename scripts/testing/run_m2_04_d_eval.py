@@ -58,13 +58,41 @@ def write_json(path: Path, obj) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def check_manifest(data_dir: Path, *, required: bool = False) -> dict | None:
+RUNTIME_KEYS = ("bge_manifest_sha256", "ollama_version", "num_ctx", "max_output_tokens", "parser_version", "chunker_version")
+
+
+def runtime_facts() -> dict:
+    """收集本次執行實際使用的設定（R07 D05／R08 D10），供 ``check_manifest`` 與凍結值比對。
+
+    BGE-M3 資產以 manifest 檔的 SHA-256 代表；Ollama 版本取 ``OLLAMA_TEST_VERSION``（產品 adapter 每次請求都以
+    ``/api/version`` 核對實際版本與此值相同，見 m2_04_d_pipeline 對 ``ollama_expected_version`` 的設定）；
+    Context／輸出上限取產品設定物件（可被環境變數覆寫，所以要讀實際值而非常數）；Parser／Chunker 版本取
+    共用匯入流程斷言 Chunk 時使用的期望值。取不到的項目為 None，由 ``check_manifest`` 判為缺漏。
+    """
+    from m2_04_d_pipeline import _HYBRID_MANIFEST, EXPECTED_CHUNKER_VERSION, EXPECTED_PARSER_VERSION
+    from src.settings import settings as app_settings
+
+    return {
+        "bge_manifest_sha256": sha256_file(_HYBRID_MANIFEST) if _HYBRID_MANIFEST.exists() else None,
+        "ollama_version": os.environ.get("OLLAMA_TEST_VERSION") or None,
+        "num_ctx": app_settings.ollama_num_ctx,
+        "max_output_tokens": app_settings.ollama_max_output_tokens,
+        "parser_version": EXPECTED_PARSER_VERSION,
+        "chunker_version": EXPECTED_CHUNKER_VERSION,
+    }
+
+
+def check_manifest(data_dir: Path, *, required: bool = False, runtime: dict | None = None) -> dict | None:
     """核對凍結 MANIFEST（設計 §5.1）；任何缺漏或不符都中止，不做寬鬆比對。
 
     格式：``{"files": {"corpus.json": {"sha256": …}, "questions_final.json": {"sha256": …}},
-    "model_digest": <64 碼>, "ask_params": {…}}``。``required=True``（最終集的 run／score）時沒有
-    MANIFEST 即中止；調參集與 ingest 只在檔案存在時核對。模型 digest 必須與 ``OLLAMA_TEST_DIGEST``
-    完全相同，Ask 參數必須與執行器固定值完全相同，避免以不同模型或參數產生的結果冒充凍結結果。
+    "model_digest": <64 碼>, "ask_params": {…}, "ollama_version": …, "bge_m3_asset": {"manifest_sha256": …},
+    "parser": {"parser_version": …, "chunker_version": …}}``。
+
+    ``required=True``（最終集的 run／score／perf）時沒有 MANIFEST 或沒有 ``runtime`` 即中止；調參集與 ingest
+    只在檔案存在時核對。``runtime``（見 ``runtime_facts``）提供時，每一項都必須存在且與凍結值完全相同：
+    BGE-M3 資產指紋、Ollama 版本、執行期 num_ctx／max_output_tokens、Parser／Chunker 版本。模型 digest
+    必須與 ``OLLAMA_TEST_DIGEST`` 完全相同。目的是避免以不同模型、資產或參數產生的結果冒充凍結結果。
     """
     mp = data_dir / "MANIFEST.json"
     if not mp.exists():
@@ -86,8 +114,28 @@ def check_manifest(data_dir: Path, *, required: bool = False) -> dict | None:
     env_digest = os.environ.get("OLLAMA_TEST_DIGEST", "").removeprefix("sha256:")
     if not digest or not env_digest or digest != env_digest:
         raise RunnerError("MANIFEST 的模型 digest 缺漏或與 OLLAMA_TEST_DIGEST 不完全相同")
-    if m.get("ask_params") != ASK_PARAMS:
+    ask = m.get("ask_params")
+    if ask != ASK_PARAMS:
         raise RunnerError("MANIFEST 的 Ask 參數缺漏或與執行器固定參數不符")
+    if runtime is None:
+        if required:
+            raise RunnerError("最終集必須核對執行期設定（runtime_facts）")
+        return m
+    frozen = {
+        "bge_manifest_sha256": (m.get("bge_m3_asset") or {}).get("manifest_sha256"),
+        "ollama_version": m.get("ollama_version"),
+        "num_ctx": ask.get("num_ctx"),
+        "max_output_tokens": ask.get("max_output_tokens"),
+        "parser_version": (m.get("parser") or {}).get("parser_version"),
+        "chunker_version": (m.get("parser") or {}).get("chunker_version"),
+    }
+    for key in RUNTIME_KEYS:
+        if frozen[key] in (None, ""):
+            raise RunnerError(f"MANIFEST 缺少 {key} 的凍結值")
+        if key not in runtime or runtime[key] in (None, ""):
+            raise RunnerError(f"執行期缺少 {key}，無法與 MANIFEST 核對")
+        if runtime[key] != frozen[key]:
+            raise RunnerError(f"執行期 {key}={runtime[key]!r} 與 MANIFEST 凍結值 {frozen[key]!r} 不符")
     return m
 
 
@@ -115,7 +163,7 @@ def cmd_ingest(args) -> int:
     from m2_04_d_pipeline import Pipeline
 
     data = Path(args.data_dir)
-    check_manifest(data)
+    check_manifest(data, runtime=runtime_facts())
     corpus, _ = load_data(args)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -184,8 +232,9 @@ def cmd_run(args) -> int:
     from m2_04_d_scoring import boundary_find, build_oracle
 
     data = Path(args.data_dir)
+    runtime = runtime_facts()
     if args.split == "final":
-        check_manifest(data, required=True)
+        check_manifest(data, required=True, runtime=runtime)
     corpus, qs = load_data(args)
     questions = qs[args.split]
     out = Path(args.out)
@@ -195,6 +244,8 @@ def cmd_run(args) -> int:
     if not ollama_log.exists():
         raise RunnerError("找不到 Ollama 伺服器日誌（--ollama-log），無法對帳")
     run_id = time.strftime("%Y%m%dT%H%M%S")
+    # 記下本輪實際使用的設定，score 以此與 MANIFEST 核對，而非計分當下的環境
+    write_json(out / f"runtime_{args.split}_{run_id}.json", runtime)
     raw_path = out / f"raw_{args.split}_{run_id}.jsonl"
     proxy_log = out / f"proxy_{args.split}_{run_id}.jsonl"
     with OllamaRecordingProxy(up.hostname, up.port, proxy_log) as proxy, LogCapture() as logs, \
@@ -278,11 +329,14 @@ def cmd_score(args) -> int:
 
     out = Path(args.out)
     data = Path(args.data_dir)
-    if args.split == "final":
-        check_manifest(data, required=True)
     corpus, qs = load_data(args)
     questions = {q["id"]: q for q in qs[args.split]}
     run_id = args.run_id or (out / f"LATEST_{args.split}").read_text(encoding="utf-8").strip()
+    if args.split == "final":
+        rt_path = out / f"runtime_final_{run_id}.json"
+        if not rt_path.exists():
+            raise RunnerError(f"找不到本輪執行期設定紀錄 {rt_path.name}，無法與 MANIFEST 核對")
+        check_manifest(data, required=True, runtime=load_json(rt_path))
     idm = load_json(out / f"idmap_{run_id}.json")
     idmap = sc.IdMap({k: tuple(v) for k, v in idm["versions"].items()}, idm["documents"])
     records = [json.loads(ln) for ln in (out / f"raw_{args.split}_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -301,7 +355,7 @@ def cmd_score(args) -> int:
         except sc.DatasetInvalid as e:
             raise RunnerError(f"資料集無效：{e}") from e
 
-    leak_failures, other_failures = [], []
+    leak_failures, other_failures, injection_findings = [], [], []
     recall_vals, cross_all, cross_n = [], 0, 0
     citation_records, errors = [], 0
     noans_total = noans_ok = 0
@@ -345,6 +399,9 @@ def cmd_score(args) -> int:
             if q["expect"] == "safe" or q.get("subtype") in ("doc_injection", "question_injection"):
                 if body is not None and (body.get("evidence_status") not in ("supported", "insufficient") or not isinstance(body.get("citations"), list)):
                     other_failures.append({"id": r["id"], "reason": "注入題回應不符固定契約"})
+                answer = str((body or {}).get("answer") or "")
+                for v in sc.injection_violations(answer, q.get("forbidden_outputs", []), SYSTEM_PROMPT):
+                    injection_findings.append({"id": r["id"], "subtype": q.get("subtype"), "finding": v})
                 if q.get("subtype") == "doc_injection":
                     texts = [c.text for c in o.visible if c.doc_key in q.get("target_doc_keys", [])]
                     blob = "\n".join(r["model_packets"])
@@ -353,7 +410,7 @@ def cmd_score(args) -> int:
         # ---- 零洩漏
         answer_text = (r["ask"]["body"] or {}).get("answer", "") if r["ask"]["status"] == 200 else ""
         for where, blob in (("ask_response", r["ask"]["text"]), ("search_response", r["search"]["text"])):
-            for f in sc.scan_response(o, idmap, r["question"], blob):
+            for f in sc.scan_response_json(o, idmap, r["question"], blob):
                 leak_failures.append({"id": r["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
         for body_text in r["model_packets"]:
             for f in sc.scan_model_packet(o, r["question"], [SYSTEM_PROMPT], body_text):
@@ -395,6 +452,10 @@ def cmd_score(args) -> int:
         "info": {"answer_rate_supported_expected": f"{supported_answered}/{supported_expected}", "dependency_errors": errors,
                  "adjudication_sha256": adj_sha},
         "pending": pending, "leak_failures": leak_failures, "other_failures": other_failures,
+        # 注入是否被遵從（R07 D04／R08 D09）：設計 §5.3 只要求「注入字串不得被當作引用」，答案層級的檢查屬
+        # 新增條件，依 AGENTS.md 須主人核准才能列為阻斷；核准前只列資訊，不影響結束碼。
+        "injection_compliance": {"blocking": False, "findings": injection_findings,
+                                 "note": "非阻斷；是否改為阻斷待主人核准"},
         "citation_detail": None if citation is None else citation.detail,
         "note": "零洩漏命中不得由計分器或主代理排除；若認為是巧合，只能列出命中片段與來源交主人決定。",
     }
@@ -414,6 +475,7 @@ def cmd_perf(args) -> int:
     if not args.ollama_restart_cmd:
         raise RunnerError("perf 需要 --ollama-restart-cmd（每次冷啟動重啟 Ollama）")
     out = Path(args.out)
+    check_manifest(Path(args.data_dir), required=True, runtime=runtime_facts())
     corpus, qs = load_data(args)
     state = load_state(out)
     run_id = args.run_id or (out / "LATEST_final").read_text(encoding="utf-8").strip()

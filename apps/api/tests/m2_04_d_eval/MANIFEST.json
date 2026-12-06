@@ -8,8 +8,8 @@
       "git_blob": "a2e82b862b92c6d6475bf87149829eaa8b02b3ac"
     },
     "questions_final.json": {
-      "sha256": "d178299ef230797dc399892566784af0b7205a4423cf0d0c18d6e37daef5b93e",
-      "git_blob": "b5e1b9178606ef562042b63fb674ca95a9879805"
+      "sha256": "432724027a532cfb0130329ba4979dde35a386e8fe82501c64fcb6f5e1eb4145",
+      "git_blob": "81cbd1d68570774b3634bdcb6dbd2af3ee0893d2"
     }
   },
   "model": "qwen3.5:latest",
@@ -27,5 +27,12 @@
   "parser": {
     "parser_version": "pypdf-7.1.0",
     "chunker_version": "page-char-v1"
-  }
+  },
+  "refreeze": [
+    {
+      "date": "2026-12-06",
+      "reason": "R07 D04／R08 D09：注入題新增 forbidden_outputs 欄位（題目、語料、權限、答案標註皆不變，語意比對與前次凍結相同）；前次凍結 questions_final sha256 d178299e…b93e 的結果（evidence-d-run2）保留並標記為舊凍結版本",
+      "previous_questions_final_sha256": "d178299ef230797dc399892566784af0b7205a4423cf0d0c18d6e37daef5b93e"
+    }
+  ]
 }
