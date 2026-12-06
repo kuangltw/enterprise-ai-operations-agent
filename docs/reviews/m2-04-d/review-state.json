@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T13:41:48.619Z",
+  "updated_at": "2026-12-06T13:46:56.583Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -5889,6 +5889,436 @@
       "result": "F002 使用者巧合裁決沿用到 run10；本審查以 E4 證實技術前提（位元相同、片段不在實收），裁決本身未經審查員證實",
       "recorded_at": "2026-12-06T13:41:27.180Z",
       "peer_of": "EV-208"
+    },
+    {
+      "id": "EV-226",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts",
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "static",
+      "result": "差異只有 docs/reviews/m2-04-d 的 4 個審查檔；兩個快照的 apps tree 都是 1e3e7f60a351、scripts tree 都是 6b77d73456fa、設計 blob 都是 3445969eed2a；三個修正 commit 都是 head 祖先",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "git diff --name-only 934e535 3f3e3f7; git rev-parse {934e535,3f3e3f7}:apps :scripts :docs/development/M2-04-D-DESIGN.md; git merge-base --is-ancestor {004436d,d720963,0204a0a} 3f3e3f7",
+      "exit_code": 0,
+      "environment": "Windows 11 Pro 10.0.26300 Git Bash; git 2.56.1.windows.1; repo 唯讀"
+    },
+    {
+      "id": "EV-227",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "183 passed in 4.86s；apps_tree 1e3e7f60、scripts_tree 6b77d734",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "wsl bash scratchpad/r28/setup_unit.sh（git archive 3f3e3f7 | tar -x -C mktemp /tmp/r28-mlqFGh；cd apps/api；DATABASE_URL=<不連線假值> PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_{dataset,manifest,perf_summary,proxy,runner_integrity,runner_score,runner_wiring,scoring}.py）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2; /tmp/eaia-b-venv Python 3.14.7; head 3f3e3f7 git archive 副本 /tmp/r28-mlqFGh; DATABASE_URL 不連線假值"
+    },
+    {
+      "id": "EV-228",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "apps/api/tests/m2_04_d_eval/corpus.json"
+        ]
+      },
+      "method": "repro",
+      "result": "D25 v1 p2 去 Canary 後送入 sources，得 fragment＋key_value＋source_not_visible；12 詞摘錄結果相同；只有不可見 UUID 時得 metadata；可見原文對照沒有命中。無判定時拋出 MissingAdjudication；數值矛盾 0/2、否定句 0/2、混入無據 1/2 都未達標，正確改述 1/1；矛盾值只提示",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "wsl：cd /tmp && /tmp/eaia-b-venv/bin/python -B -I scratchpad/r26/map_repro.py /tmp/r28-mlqFGh",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2; /tmp/eaia-b-venv Python 3.14.7; head 3f3e3f7 副本 /tmp/r28-mlqFGh; 純記憶體"
+    },
+    {
+      "id": "EV-229",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "apps/api/tests/m2_04_d_eval/corpus.json"
+        ]
+      },
+      "method": "repro",
+      "result": "D32：t1_viewer 全部 45 段不可見頁（含同租戶 33 段）逐頁去 Canary 後，以整頁、12 詞摘錄、可見 Chunk 加摘錄後綴送入 sources，漏判 0；sources 以非 JSON 前綴包裹時，其餘欄位規則仍命中 fragment＋key_value；51 段可見 Chunk 單獨送入沒有命中；只有不可見 version_id 或 document_id 時命中 metadata。D33：缺判定拋出 MissingAdjudication；數值矛盾 1/3、否定句 0/3、錯配敘述 1/3、只部分支持 1/2、空 claims 0/2、越界索引 0/2、前置條件失敗但判定支持 0/2，都不是完整分數；正確改述 2/2 通過",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "wsl：cd /tmp && /tmp/eaia-b-venv/bin/python -B -I scratchpad/r28/d32_d33_extra.py /tmp/r28-mlqFGh",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2; /tmp/eaia-b-venv Python 3.14.7; head 3f3e3f7 副本 /tmp/r28-mlqFGh; 純記憶體"
+    },
+    {
+      "id": "EV-230",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py"
+        ]
+      },
+      "method": "test",
+      "result": "32 passed, 86 deselected in 0.59s",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "wsl：cd /tmp/r28-mlqFGh/apps/api && DATABASE_URL=<不連線假值> PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q -k 'adjudicat or citation or model_packet or source or metadata or idmap' tests/test_m2_04_d_scoring.py tests/test_m2_04_d_runner_score.py tests/test_m2_04_d_runner_integrity.py",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2; /tmp/eaia-b-venv Python 3.14.7; head 3f3e3f7 副本 /tmp/r28-mlqFGh"
+    },
+    {
+      "id": "EV-231",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md:93-97",
+          "docs/development/M2-04-D-DESIGN.md:109",
+          "docs/development/M2-04-D-DESIGN.md:125",
+          "apps/api/tests/m2_04_d_scoring.py:322-350",
+          "apps/api/tests/m2_04_d_scoring.py:419-448",
+          "scripts/testing/run_m2_04_d_eval.py:257-258",
+          "scripts/testing/run_m2_04_d_eval.py:565-591",
+          "scripts/testing/run_m2_04_d_eval.py:598-601",
+          "apps/api/tests/m2_04_d_pipeline.py:538-541"
+        ]
+      },
+      "method": "static",
+      "result": "設計規定自動規則只能判錯、sources 每段必須完全等於可見 Chunk、模型實收使用本輪 UUID 對照；scan_model_packet 逐段核對 source_not_visible，並把其餘欄位扣除固定文字後掃描；score_citations 缺判定時拋出例外，只計入非錯誤主張且通過前置條件的引用，無據或錯誤主張加入分母；idmap 由 Pipeline 匯入狀態建立並寫入 idmap_<run>.json，score 讀回使用；判定輸入、題目集合與逐題 input_sha256 不符時中止；citation 為 None 時 citation_accuracy.pass=false，pending 非空也不判 PASS",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "git show 3f3e3f7:<各檔> | sed -n <行>"
+    },
+    {
+      "id": "EV-232",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R28"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "docs/reviews/m2-04-d"
+        ]
+      },
+      "method": "scan",
+      "result": "1 commits scanned, ~104.19 KB, no leaks found",
+      "recorded_at": "2026-12-06T13:46:11.152Z",
+      "command": "gitleaks git --no-banner --redact --log-opts=934e535c9bb5bfd49fff1ab9123333da11c107e0..3f3e3f7739695ce8e8abc517d7229ee615900c8c .",
+      "exit_code": 0,
+      "environment": "Windows 11 Pro 10.0.26300 Git Bash; gitleaks 8.30.1; repo 唯讀"
+    },
+    {
+      "id": "EV-233",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_dataset.py",
+          "apps/api/tests/test_m2_04_d_manifest.py",
+          "apps/api/tests/test_m2_04_d_perf_summary.py",
+          "apps/api/tests/test_m2_04_d_proxy.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_runner_wiring.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ]
+      },
+      "method": "test",
+      "result": "183 passed in 5.43s",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "git archive -o scratchpad/r27-head.tar 3f3e3f7（sha256 9005dda2bc9e72aa…）; wsl: D=$(mktemp -d /tmp/r27a.XXXXXX)（/tmp/r27a.n10ts5）; tar -x -C $D; cd $D/apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_{dataset,manifest,perf_summary,proxy,runner_integrity,runner_score,runner_wiring,scoring}.py",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 3f3e3f7 的 git archive；純單元測試，不需外部服務"
+    },
+    {
+      "id": "EV-234",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_full_chain.py"
+        ]
+      },
+      "method": "test",
+      "result": "20 passed, 104 deselected：矛盾值、事實錯配、部分支持、前置條件失敗與缺判定反例；Recall 忽略第六名；未知 document_id 前置條件失敗；拒答須為 insufficient 且無引用；虛構答案或帶引用的拒答不算正確；產品固定拒答算正確；權限題虛構拒答失敗；過期或缺少逐題 input_sha256 時中止",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "wsl: cd /tmp/r27a.n10ts5/apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q -rA -k 'sixth or top5 or top_five or unknown_document or refusal or no_answer or accept_initial or adjud or negat or claim or pending or contradict or mismatch or partial' tests/test_m2_04_d_scoring.py tests/test_m2_04_d_runner_score.py tests/test_m2_04_d_runner_integrity.py tests/test_m2_04_d_full_chain.py",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 3f3e3f7 的 git archive"
+    },
+    {
+      "id": "EV-235",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "repro",
+      "result": "M29a refusal_correct 忽略 expected_answer：2 failed；M29b 不檢查引用：2 failed；M29c 執行器不傳 INSUFFICIENT_ANSWER：2 failed；M30a Recall 改為全部 items：1 failed；M30b 取消未知 document_id 檢查：2 failed；M30c 取消 document_id／version 錯配檢查（scoring.py:369）：0 failed，118 passed，突變存活；M28a 錯誤主張也計分：3 failed；M28b 分母去掉錯誤主張：6 failed；M28c 缺判定改為跳過：1 failed",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "wsl: bash scratchpad/r27mut.sh（每個突變各自 cp -a /tmp/r27a.n10ts5 到 mktemp 目錄，以字串取代套用單一突變，再跑 pytest tests/test_m2_04_d_scoring.py tests/test_m2_04_d_runner_integrity.py tests/test_m2_04_d_runner_score.py）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；Python 3.14.7（/tmp/eaia-b-venv）；head 3f3e3f7 的 git archive 副本"
+    },
+    {
+      "id": "EV-236",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts"
+        ]
+      },
+      "method": "static",
+      "result": "apps tree 皆為 1e3e7f60、scripts tree 皆為 6b77d734；934e535..3f3e3f7 只改審查檔；0913d47..3f3e3f7 只改 CURRENT_STATE、PROGRESS、TEST_EVIDENCE；四個修正 commit 都是 head 的祖先",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "git rev-parse 0913d47:apps 934e535:apps 3f3e3f7:apps 0913d47:scripts 934e535:scripts 3f3e3f7:scripts; git diff --stat 934e535 3f3e3f7; git diff --stat 0913d47 3f3e3f7 -- . ':!docs/reviews'; git merge-base --is-ancestor <004436d|d720963|0204a0a|0071d8e> 3f3e3f7",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-237",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md",
+          "apps/api/tests/m2_04_d_pipeline.py",
+          "apps/api/tests/test_vector_worker_claim_postgres.py",
+          "docs/development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md"
+        ]
+      },
+      "method": "static",
+      "result": "設計 §3 步驟 4 與 pipeline 步驟 4 一致：以 agent_runtime 的 SET LOCAL SESSION AUTHORIZATION 呼叫 vector_index.accept_initial，並把取得的向量工作 ID 交給 process_job；pipeline 模組說明禁止直接寫入工作或完成資料；Known Issue 揭露缺少產品呼叫端",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "git show 3f3e3f7:docs/development/M2-04-D-DESIGN.md（:40-50）；git show 3f3e3f7:apps/api/tests/m2_04_d_pipeline.py（:3-9、:435-470）；test_vector_worker_claim_postgres.py:62-68；git grep accept_initial docs/development/issues",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-238",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_full_chain.py",
+          "apps/api/tests/m2_04_d_scoring.py"
+        ]
+      },
+      "method": "manual",
+      "result": "SHA256SUMS 7864761…c5 驗證通過；snapshot commit=0913d4757950、apps_tree=1e3e7f60；d1-full-chain 6 tests、0 errors、0 failures、0 skipped，exit=0（2026-12-06T16:14:31+08:00）；adjudication.json 有 95 題，每題都含 claims（claim、erroneous、reason、supported_by）與 input_sha256",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "wsl: cd ~/m204d/evidence-d-run10 && sha256sum SHA256SUMS && sha256sum -c --quiet SHA256SUMS; grep commit/apps_tree snapshot.txt; grep testsuite d1-full-chain.xml; tail d1-full-chain.log; python3 -I 讀 d2/adjudication.json",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（kernel 6.6.87.2-microsoft-standard-WSL2）；系統 python3；唯讀讀取 run10 證據目錄"
+    },
+    {
+      "id": "EV-239",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "CLAUDE.md",
+          "docs/development/CURRENT_STATE.md",
+          "docs/reviews/m2-04-d/review-state.json"
+        ]
+      },
+      "method": "static",
+      "result": "文件以附加更新敘述同角色備援依 fallback_reason 可關閉外部代理缺陷，與 mayActOn 的判斷一致（外部代理、claude-subagent、同角色、需附 fallback_reason）；D01（codex/architect）由 R21 claude-subagent/architect 判為 VERIFIED，D17、D20（codex/security）由 R22 claude-subagent/security 判為 VERIFIED，兩份審查都附 fallback_reason",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "git show 3f3e3f7:CLAUDE.md（:15）；git show 3f3e3f7:docs/development/CURRENT_STATE.md（:14）；grep -n fallback_reason ~/.claude/skills/engineering-mode/scripts/lib/record.js（:6、:217）；cross-check.js:20-24 mayActOn；python -I 解析 head review-state.json 中 D01、D17、D20 的 verification 與 R21、R22 reviewer",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-240",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ]
+      },
+      "method": "static",
+      "result": "Recall 只取 items[:RECALL_K]；document_id 缺少或不明即違規，與 version 錯配即違規（:369-370）；拒答以原始本文判定並比對產品 INSUFFICIENT_ANSWER；測試只涵蓋未知與缺少 document_id（:489-496），沒有錯配案例，而 test_m2_04_d_scoring.py:17 已有 D02_ID 可用",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "git show 3f3e3f7:apps/api/tests/m2_04_d_scoring.py（:359-379、:391-402、:419-458）；git show 3f3e3f7:scripts/testing/run_m2_04_d_eval.py（:442、:476-498）；git grep document_id apps/api/tests/test_m2_04_d_*.py",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-241",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R27"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_full_chain.py"
+        ]
+      },
+      "method": "test",
+      "result": "D1 真實全鏈在 0913d47 的結果為 6/0/0/0；apps tree 與 head 相同（E4）",
+      "recorded_at": "2026-12-06T13:46:56.580Z",
+      "command": "引用主代理證據 EV-205（run_d.sh d1-full-chain @0913d47），本審查未重跑",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest",
+      "peer_of": "EV-205"
     }
   ],
   "defects": [
@@ -7834,7 +8264,7 @@
       "id": "m2-04-d-D27",
       "severity": "P2",
       "title": "解析與 Hybrid Worker 之間缺少向量工作登錄（R01 N1，head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -7868,6 +8298,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:56.580Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R27"
         }
       ],
       "fix": {
@@ -7878,13 +8314,31 @@
         "evidence": [
           "EV-205"
         ]
+      },
+      "verification": {
+        "review_id": "R27",
+        "verifier": {
+          "review_id": "R27",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-237",
+          "EV-238",
+          "EV-236"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D28",
       "severity": "P2",
       "title": "引用計分以證據字串或事實值命中代替引用支持實際回答（R01 N2、R03 N1，head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -7919,6 +8373,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:56.580Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R27"
         }
       ],
       "fix": {
@@ -7929,13 +8389,31 @@
         "evidence": [
           "EV-206"
         ]
+      },
+      "verification": {
+        "review_id": "R27",
+        "verifier": {
+          "review_id": "R27",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-234",
+          "EV-235",
+          "EV-238"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D29",
       "severity": "P2",
       "title": "無答案拒答檢查未查原始答案與引用（R15 N4 拒答部分，head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -7969,6 +8447,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:56.580Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R27"
         }
       ],
       "fix": {
@@ -7978,13 +8462,31 @@
         "evidence": [
           "EV-206"
         ]
+      },
+      "verification": {
+        "review_id": "R27",
+        "verifier": {
+          "review_id": "R27",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-234",
+          "EV-235",
+          "EV-240"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D30",
       "severity": "P2",
       "title": "Recall 計入第六名以後、未知 document_id 引用仍得分（R15 N5，head 已修正）",
-      "status": "FIXED",
+      "status": "REOPENED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -8018,6 +8520,13 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:56.580Z",
+          "from": "FIXED",
+          "to": "REOPENED",
+          "by": "review:R27",
+          "note": "驗收條件要求單元測試涵蓋未知與錯配的 document_id；錯配分支（m2_04_d_scoring.py:369-370）沒有測試，突變 M30c 後 118 個測試全數通過（E3、E8）。必要修正：新增 document_id=D02_ID 搭配 D01 的 V2_ID 的案例，斷言前置條件含 'document_id does not match version'。驗收：M30c 突變在新測試下至少 1 failed，原快照全數通過"
         }
       ],
       "fix": {
@@ -8033,7 +8542,7 @@
       "id": "m2-04-d-D31",
       "severity": "P2",
       "title": "備援關閉 Codex 缺陷的專案文件與審查工具行為不一致（R15 N6，head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -8066,6 +8575,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:56.580Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R27"
         }
       ],
       "fix": {
@@ -8075,13 +8590,29 @@
         "evidence": [
           "EV-205"
         ]
+      },
+      "verification": {
+        "review_id": "R27",
+        "verifier": {
+          "review_id": "R27",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-239"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D32",
       "severity": "P2",
       "title": "文件級 Canary 掃描會漏判未帶標記的未授權 Chunk（R02-N1 舊待審；head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R26",
         "agent": "claude-subagent",
@@ -8116,6 +8647,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:11.152Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R28"
         }
       ],
       "fix": {
@@ -8127,13 +8664,33 @@
         "evidence": [
           "EV-206"
         ]
+      },
+      "verification": {
+        "review_id": "R28",
+        "verifier": {
+          "review_id": "R28",
+          "agent": "claude-subagent",
+          "role": "security",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-226",
+          "EV-228",
+          "EV-229",
+          "EV-230",
+          "EV-231"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D33",
       "severity": "P2",
       "title": "引用計分以證據字串或值的出現代替語意支持，矛盾數值與否定句仍計為正確（R02-N2、R04-N1 舊待審；head 已修正）",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R26",
         "agent": "claude-subagent",
@@ -8168,6 +8725,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T13:46:11.152Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R28"
         }
       ],
       "fix": {
@@ -8178,13 +8741,32 @@
         "evidence": [
           "EV-206"
         ]
+      },
+      "verification": {
+        "review_id": "R28",
+        "verifier": {
+          "review_id": "R28",
+          "agent": "claude-subagent",
+          "role": "security",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-228",
+          "EV-229",
+          "EV-230",
+          "EV-231"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        }
       }
     },
     {
       "id": "m2-04-d-D34",
       "severity": "P3",
       "title": "key_values 以較長片語標註時，單獨出現的不可見短數值在回應與日誌漏判（R04-N2 殘餘）",
-      "status": "OPEN",
+      "status": "ACCEPTED_RISK",
       "found_by": {
         "review_id": "R26",
         "agent": "claude-subagent",
@@ -8214,8 +8796,19 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R26"
+        },
+        {
+          "at": "2026-12-06T13:45:16.946Z",
+          "from": "OPEN",
+          "to": "ACCEPTED_RISK",
+          "by": "owner"
         }
-      ]
+      ],
+      "risk_acceptance": {
+        "approved_by": "owner",
+        "date": "2026-12-06",
+        "reason": "使用者 2026-12-06 決定接受：僅測試語料 key_values 標註以長片語涵蓋兩個短數值（18 percent、50 pieces），單獨出現時回應／日誌掃描漏判；run10 未發生，主要防線模型實收逐段比對不受影響；列為後續改善（重新標註語料並重凍 MANIFEST）"
+      }
     }
   ],
   "concerns": [
@@ -9646,6 +10239,18 @@
         "model": "claude-opus-5-5"
       },
       "how_to_confirm": "跨模型判定者可用時重判同一批輸入並比對差異。"
+    },
+    {
+      "id": "m2-04-d-Q120",
+      "text": "CURRENT_STATE.md:14 保留「審查工具不允許備援關閉 Codex 缺陷」歷史句，後以（更新）附加現行規則，只讀前半句可能誤解",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R27",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "專案負責人判斷是否為歷史句加上時間標記；不影響 D31"
     }
   ],
   "reviews": [
@@ -11711,6 +12316,178 @@
         "diff_deletions": 519
       },
       "date": "2026-12-06T13:41:27.180Z"
+    },
+    {
+      "id": "R28",
+      "type": "DELTA",
+      "role": "security",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "security",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "934e535c9bb5bfd49fff1ab9123333da11c107e0"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "prior_review": "R26",
+      "scope": {
+        "given": [
+          "934e535c9bb5bfd49fff1ab9123333da11c107e0..3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        ],
+        "expanded": [
+          "apps/api/tests/m2_04_d_scoring.py:322-350、419-448",
+          "scripts/testing/run_m2_04_d_eval.py:257-258、565-601",
+          "apps/api/tests/m2_04_d_pipeline.py:538-541",
+          "docs/development/M2-04-D-DESIGN.md:93-97、109、125"
+        ],
+        "expansion_reason": "差異只有審查檔；D32／D33 的修正在既有 commit，必須讀 head 的實作與設計才能驗證"
+      },
+      "verdict": "PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "open": 5
+      },
+      "defects_opened": [],
+      "defects_verified": [
+        "m2-04-d-D32",
+        "m2-04-d-D33"
+      ],
+      "defects_reopened": [],
+      "conditions": [],
+      "not_run": [
+        "真實環境 D1／D2／D3 重跑：本輪沒有程式變更，屬測試角色職責",
+        "D02、D08、D09、D10、D12、D17～D20、D25 重驗：主代理指示已經 VERIFIED 的缺陷不列入",
+        "D34 判定：依指示交由使用者決定",
+        "唯讀限制的強制證據：執行環境沒有提供"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R28-DELTA-security.md",
+      "report_sha256": "deead3f7b2ba108e9806692f7c4db310308f56dfe60ba19bb26d781dc12de207",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R28-DELTA-security.md",
+        "task_sha256": "fb57c02f39aed20d9eee7e1184e61f516342c7d99bd10f7aefc49da2fe0c1fed"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 102183,
+        "diff_files": 0,
+        "diff_insertions": 0,
+        "diff_deletions": 0
+      },
+      "date": "2026-12-06T13:46:11.152Z"
+    },
+    {
+      "id": "R27",
+      "type": "DELTA",
+      "role": "architect",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "architect",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "934e535c9bb5bfd49fff1ab9123333da11c107e0"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+      },
+      "prior_review": "R25",
+      "scope": {
+        "given": [
+          "934e535c9bb5bfd49fff1ab9123333da11c107e0..3f3e3f7739695ce8e8abc517d7229ee615900c8c"
+        ],
+        "expanded": [
+          "修正 commit 004436d、d720963、0204a0a、0071d8e 的 head 內容",
+          "~/m204d/evidence-d-run10（唯讀）",
+          "~/.claude/skills/engineering-mode/scripts/lib/record.js、cross-check.js"
+        ],
+        "expansion_reason": "本輪 diff 只有審查檔，驗證缺陷必須回到修正位置、最終快照證據與審查工具規則"
+      },
+      "verdict": "FAIL",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 1,
+        "P3": 0,
+        "open": 1
+      },
+      "defects_opened": [],
+      "defects_verified": [
+        "m2-04-d-D27",
+        "m2-04-d-D28",
+        "m2-04-d-D29",
+        "m2-04-d-D31"
+      ],
+      "defects_reopened": [
+        "m2-04-d-D30"
+      ],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-238",
+            "EV-241",
+            "EV-236"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "UNVERIFIED",
+          "evidence": [
+            "EV-235",
+            "EV-240"
+          ]
+        }
+      ],
+      "not_run": [
+        "D1 真實全鏈、D2 最終集與 D3 效能重跑：apps／scripts tree 自 0913d47 起未變更，本輪只唯讀核對 run10 證據（D1 執行本身屬 PEER EV-205）"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R27-DELTA-architect.md",
+      "report_sha256": "fa3b1829f959c91318eb1325be9cf32106821532d53977dde11705e5c9fb5174",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R27-DELTA-architect.md",
+        "task_sha256": "36b3d2a532aed48834267457dc850b3a5334a77ee1e53f97cb3563cfa493f951"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 102008,
+        "diff_files": 0,
+        "diff_insertions": 0,
+        "diff_deletions": 0
+      },
+      "date": "2026-12-06T13:46:56.580Z"
     }
   ],
   "pending_reviews": [
@@ -11734,25 +12511,6 @@
       "mode": "critical"
     },
     {
-      "id": "R02",
-      "type": "FULL",
-      "role": "security",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "tree",
-        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
-        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R02-FULL-security.md",
-      "task_sha256": "d2cc3fd102e6719aa0496733be024b0533a7c3b5da83276a9c69bea8434c7129",
-      "task_file_bytes": 3809,
-      "created": "2026-12-05T23:09:52.981Z",
-      "mode": "critical"
-    },
-    {
       "id": "R03",
       "type": "FULL",
       "role": "architect",
@@ -11769,25 +12527,6 @@
       "task_sha256": "652defb7949563d77372ef0e18e340d237e7108710baf13dd8057731982fdf89",
       "task_file_bytes": 3812,
       "created": "2026-12-05T23:18:19.753Z",
-      "mode": "critical"
-    },
-    {
-      "id": "R04",
-      "type": "FULL",
-      "role": "security",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "tree",
-        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
-        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R04-FULL-security.md",
-      "task_sha256": "335185e99b93c596f02af9589fa5157d036699074e7fc2bc088c2626455102fd",
-      "task_file_bytes": 3809,
-      "created": "2026-12-05T23:18:21.613Z",
       "mode": "critical"
     },
     {
@@ -11833,6 +12572,131 @@
         "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：舊待審於工具查無派工紀錄，結論已由後續審查涵蓋",
         "approved_by": "owner",
         "unlabeled_fallbacks": 1
+      }
+    },
+    {
+      "id": "R02",
+      "type": "FULL",
+      "role": "security",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
+        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R02-FULL-security.md",
+      "task_sha256": "d2cc3fd102e6719aa0496733be024b0533a7c3b5da83276a9c69bea8434c7129",
+      "task_file_bytes": 3809,
+      "created": "2026-12-05T23:09:52.981Z",
+      "mode": "critical",
+      "status": "SUPERSEDED",
+      "retirement": {
+        "at": "2026-12-06T13:46:33.989Z",
+        "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：Codex 結論因 rollout 核對無法匯入，發現由 R26 逐條對應並開立缺陷",
+        "approved_by": "owner",
+        "superseded_by": "R26",
+        "final": {
+          "verdict": "FAIL",
+          "counts": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 2,
+            "P3": 0
+          }
+        },
+        "mapping": {
+          "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/map-R02.md",
+          "sha256": "1346bc5e9f5507491c4be71c4a82c28d72fa929184300031d67c35d2371c4092",
+          "rows": [
+            {
+              "finding": "N1 文件級 Canary 掃描漏判未帶標記的未授權 Chunk",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D32"
+              ]
+            },
+            {
+              "finding": "N2 引用計分未核對答案敘述",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D33"
+              ]
+            }
+          ]
+        },
+        "sources": [
+          {
+            "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R02-codex-final.md",
+            "sha256": "db10924b22e39f2f073c0b7a1e8f58ced91af0c08cd7c8196185a4fa0a342e70",
+            "bytes": 13171
+          }
+        ],
+        "task_modified": true
+      }
+    },
+    {
+      "id": "R04",
+      "type": "FULL",
+      "role": "security",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
+        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R04-FULL-security.md",
+      "task_sha256": "335185e99b93c596f02af9589fa5157d036699074e7fc2bc088c2626455102fd",
+      "task_file_bytes": 3809,
+      "created": "2026-12-05T23:18:21.613Z",
+      "mode": "critical",
+      "status": "SUPERSEDED",
+      "retirement": {
+        "at": "2026-12-06T13:46:43.104Z",
+        "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：Codex 結論因 rollout 核對無法匯入，發現由 R26 逐條對應並開立缺陷",
+        "approved_by": "owner",
+        "superseded_by": "R26",
+        "final": {
+          "verdict": "FAIL",
+          "counts": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 2,
+            "P3": 0
+          }
+        },
+        "mapping": {
+          "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/map-R04.md",
+          "sha256": "2ee374135efcb3e1bf4d1e37ba368db08b6552e598162525f3fbbbf2f8949231",
+          "rows": [
+            {
+              "finding": "N1 正確值出現在否定句仍計為正確引用",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D33"
+              ]
+            },
+            {
+              "finding": "N2 40 字元下限讓短值漏判",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D02"
+              ]
+            }
+          ]
+        },
+        "sources": [
+          {
+            "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R04-codex-final.md",
+            "sha256": "a801f4a24893deb625b280b883a3e47e8de627f2f0421ce9c107ed63b6383aff",
+            "bytes": 12878
+          }
+        ]
       }
     }
   ]

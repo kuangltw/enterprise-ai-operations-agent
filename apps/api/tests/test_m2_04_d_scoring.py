@@ -490,6 +490,12 @@ def test_citation_with_unknown_document_id_fails_preconditions(oracle):
     assert "unknown document_id" in sc.citation_preconditions(oracle, IDMAP, _cit(document_id="9" * 8 + "-0000-0000-0000-000000000000"))
 
 
+def test_citation_with_document_id_of_other_document_fails_preconditions(oracle):
+    # R27 D30：document_id 存在於本輪對照，但屬於另一份文件（D02），版本卻是 D01 的 V2
+    errs = sc.citation_preconditions(oracle, IDMAP, _cit(version_id=V2_ID, document_id=D02_ID))
+    assert "document_id does not match version" in errs
+
+
 def test_citation_without_document_id_fails_preconditions(oracle):
     cit = _cit()
     del cit["document_id"]
