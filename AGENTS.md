@@ -1,6 +1,6 @@
 # AI Coding（AI 輔助程式開發）協作規範
 
-本 Repository 的 M1 已於 2026-11-13 標記為 Accepted with Known Issues（有條件驗收通過），目前進行 M2 文件與 RAG 開發。開始或恢復工作時，先讀取 `README.md`、自主開發循環及當前交接摘要，再依任務範圍讀取相關架構、Schema、API、Workflow、安全與驗收文件；不得省略適用的安全契約。
+本 Repository 的 M1 已於 2026-11-13 標記為 Accepted with Known Issues（有條件驗收通過）。M2 文件與 RAG 開發中，M2-04（SOP 檢索與問答）已於 2026-12-06 結案並合併（PR #4），後續工作與部署前必要驗收依[當前交接](docs/development/CURRENT_STATE.md)進行。開始或恢復工作時，先讀取 `README.md`、自主開發循環及當前交接摘要，再依任務範圍讀取相關架構、Schema、API、Workflow、安全與驗收文件；不得省略適用的安全契約。
 
 ## 語言與版本管理規範
 
