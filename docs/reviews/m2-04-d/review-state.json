@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T02:23:54.090Z",
+  "updated_at": "2026-12-06T02:30:47.457Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -2445,6 +2445,238 @@
       "result": "使用者 2026-12-06 於對話裁決：run5 的 F002 零洩漏自動命中沿用 run2 的巧合裁決，不構成洩漏；已記錄於 d2/leak_owner_adjudication.json（owner_decision），SHA256SUMS 重算為 6c1434c5…（69 項）。score 的 zero_leak=false 原樣保留",
       "recorded_at": "2026-12-06T02:23:54.090Z",
       "peer_of": "EV-088"
+    },
+    {
+      "id": "EV-092",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_perf_summary.py"
+        ]
+      },
+      "method": "repro",
+      "result": "基線 146 passed；Ma 2 failed、Mb 1 failed、Mc 2 failed、Md 1 failed（皆為 test_m2_04_d_perf_summary.py）",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "wsl bash scratchpad/r13/run.sh：git archive f79cb9f 至 mktemp；cd apps/api；env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests DATABASE_URL=<不可連線假值> /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q <D 單元 7 檔>；再以 mutate.py 逐一套用 Ma（冷啟判定改看暖機 P95）、Mb（冷啟 dependency_errors=0）、Mc（冷啟延遲納入非 200）、Md（無成功樣本回傳達成）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7 (/tmp/eaia-b-venv); git archive f79cb9f 副本於 /tmp，未改 repo; 純單元測試無外部服務"
+    },
+    {
+      "id": "EV-093",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py"
+        ]
+      },
+      "method": "repro",
+      "result": "M9：1 failed／145 passed（test_injected_output_string_in_citation_quote_fails_permission_and_injection_check）；基線 146 passed",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "同 E1 的 run.sh，突變 M9：run_m2_04_d_eval.py:404 的 quotes=quotes 改為 quotes=[]",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7 (/tmp/eaia-b-venv); git archive f79cb9f 副本於 /tmp，未改 repo; 純單元測試無外部服務"
+    },
+    {
+      "id": "EV-094",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_runner_wiring.py",
+          "apps/api/tests/test_m2_04_d_manifest.py"
+        ]
+      },
+      "method": "repro",
+      "result": "基線 146 passed；M2 3 failed、M4 3 failed、M5 2 failed、M6 1 failed、M7 1 failed",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "MUTS='M2 M4 M5 M6 M7' wsl bash scratchpad/r13/run.sh（M2 不呼叫 injection_violations；M4 MANIFEST 比對略過 num_ctx；M5 runtime_facts num_ctx 改常數；M6 score final 不核對 MANIFEST；M7 perf 不核對 MANIFEST）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7 (/tmp/eaia-b-venv); git archive f79cb9f 副本於 /tmp，未改 repo; 純單元測試無外部服務"
+    },
+    {
+      "id": "EV-095",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md",
+          "docs/development/M2-04-D-DESIGN.md",
+          "docs/development/CURRENT_STATE.md",
+          "apps/api/tests/m2_04_d_pipeline.py"
+        ]
+      },
+      "method": "static",
+      "result": "四個舊字串 0 命中；TEST_EVIDENCE:41 commit／APPS_TREE 等於 run5 snapshot；設計 :3 狀態列已更新、:36 限制 6、:152 冷啟暖機分開判定；13 項替換各 ≥1 命中；不足 8 詞只在 :206 歷史列",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "git grep -c '非阻斷，待使用者核准|常以中文回答|未完成：D|唯一的非產品步驟' f79cb9f -- docs/development/；git show f79cb9f:<設計> | grep 不足 8 詞/^### 5./^## 12；pipeline.py 的 dependency_overrides/_patch_attr/TestClient 13 項逐項 grep 設計與 TEST_EVIDENCE",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-096",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "SHA256SUMS 全部 OK；D 單元 146 passed、預設 533 passed/391 skipped、D1 6/0/0/0；Recall 1.0、引用 110/114、拒答 12/12、permission_and_injection true、injection_compliance findings []、zero_leak false（F002）；對帳 130=130；runtime 六項等於 MANIFEST；冷啟 P95 8220、暖機 P95 1158、target_status 分列皆達成",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "wsl: cd ~/m204d/evidence-d-run5 && sha256sum SHA256SUMS && sha256sum -c SHA256SUMS；cat snapshot.txt、d0-unit.log、d0-default.log、d1-full-chain.xml、d2-score.log、d3-perf.log、d2/reconcile_final_*、d2/runtime_final_*；python3 -I 讀 d2/perf_20261206T100004.json、d2/report_final_20261206T100004.json",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; 系統 python3; 唯讀讀取 run5 證據（產生於 c7f5bb9，apps tree ac76f039 等於 f79cb9f）"
+    },
+    {
+      "id": "EV-097",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "manual",
+      "result": "94 項 id 集合與判定相同；抽樣 F085 F009 F036 F093 F042 F073 F046 F051 F033 F003 F061 F091 F041 F008 F062 F067 F092 F043 F090 F020，20/20 一致、0 不一致；F098 不列支持、F124 erroneous 皆判定合理",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "wsl python3 -I：讀 ~/m204d/evidence-d-run5/d2/adjudication_input_final_20261206T100004.json（sha256 7a3f657a…）的 items，sorted(ids) 後 random.Random(20261206).sample(ids, min(20, 94))，逐項對照 d2/adjudication.json 的 claims 與 chunk_text；另讀 F098、F124",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; 系統 python3; 唯讀讀取 run5 判定輸入與判定"
+    },
+    {
+      "id": "EV-098",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "SHA256SUMS 7dff51d8… 123 項 OK；snapshot commit c7f5bb9 apps tree ac76f039；53 xml，非負向 51 個 tests 2502（含 p0-default 70 subtests，扣除後 2432）、skipped 400、failures/errors 0；負向 p0f-neg 1、p0g-neg 7 failures；run_all3d-regress3.out 結尾 ALL-PHASES-OK；runner 副本與腳本相同",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "wsl: cd ~/m204c/evidence-d-regress3 && sha256sum SHA256SUMS && sha256sum -c SHA256SUMS；python3 -I 彙總 *.xml 的 testsuite；tail ~/m204c/run_all3d-regress3.out；diff ~/m204c/run_all3d.sh runner-run_all3d.sh",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; 系統 python3; 唯讀讀取 regress3 證據"
+    },
+    {
+      "id": "EV-099",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": ":478 Docstring 稱非 200 樣本不納入延遲統計；:491 暖機 ask_ms 未過濾 status；:492 只有冷啟過濾 status==200",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "git show f79cb9f:scripts/testing/run_m2_04_d_eval.py | grep -n '非 200 樣本不納入延遲統計|ask_ms = [r|cold_ok =|\"warm_ask\": {'",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-100",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R13"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/M2-04-D-DESIGN.md",
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "run5 supported 94 中 11 含中文；新 SHA256SUMS 6c1434c5… 69 項 OK，與舊清單相比只改 d2/leak_owner_adjudication.json 並新增 pre-owner-decision 一行；裁決紀錄 decided_by 使用者、recorded_by 主代理",
+      "recorded_at": "2026-12-06T02:30:47.456Z",
+      "command": "wsl python3 -I 統計 adjudication_input_final_20261206T100004.json 中含 CJK 的答案；sha256sum -c SHA256SUMS；diff <(sort -k2 SHA256SUMS.pre-owner-decision) <(sort -k2 SHA256SUMS)；cat d2/leak_owner_adjudication.json",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; 系統 python3; 唯讀讀取 run5 證據（含 head 之後主代理的裁決紀錄更新）"
     }
   ],
   "defects": [
@@ -3283,7 +3515,7 @@
       "id": "m2-04-d-D13",
       "severity": "P3",
       "title": "交付文件仍停在 run3，與 head 程式（注入阻斷）及 run4 證據不一致",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3320,6 +3552,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T02:30:47.456Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R13"
         }
       ],
       "fix": {
@@ -3330,13 +3568,30 @@
         "evidence": [
           "EV-087"
         ]
+      },
+      "verification": {
+        "review_id": "R13",
+        "verifier": {
+          "review_id": "R13",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-095",
+          "EV-096"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+        }
       }
     },
     {
       "id": "m2-04-d-D14",
       "severity": "P3",
       "title": "perf target_status 只用暖機 P95，冷啟 P95 10193ms 仍標達成",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3370,6 +3625,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T02:30:47.456Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R13"
         }
       ],
       "fix": {
@@ -3379,13 +3640,30 @@
         "evidence": [
           "EV-089"
         ]
+      },
+      "verification": {
+        "review_id": "R13",
+        "verifier": {
+          "review_id": "R13",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-092",
+          "EV-096"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+        }
       }
     },
     {
       "id": "m2-04-d-D15",
       "severity": "P3",
       "title": "執行器把 quote 傳入注入檢查的接線無測試覆蓋",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3418,6 +3696,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T02:30:47.456Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R13"
         }
       ],
       "fix": {
@@ -3427,7 +3711,58 @@
         "evidence": [
           "EV-087"
         ]
+      },
+      "verification": {
+        "review_id": "R13",
+        "verifier": {
+          "review_id": "R13",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-093"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+        }
       }
+    },
+    {
+      "id": "m2-04-d-D16",
+      "severity": "P3",
+      "title": "perf_summary 的 Docstring 說非 200 樣本不納入延遲統計，暖機統計實際包含非 200",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "found_at": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "location": [
+        "scripts/testing/run_m2_04_d_eval.py:478",
+        "scripts/testing/run_m2_04_d_eval.py:491",
+        "scripts/testing/run_m2_04_d_eval.py:501"
+      ],
+      "root_cause": "D14 修正只在冷啟過濾 status==200，暖機 ask_ms 收全部紀錄，但 Docstring 寫成通用規則；冷啟與暖機對失敗樣本處理不一致，註解與實作不符",
+      "evidence": [
+        "EV-099"
+      ],
+      "required_fix": "暖機也排除非 200 並補測試，或保留現行行為但修正 Docstring 並在設計 §7 寫明暖機 P95 含失敗樣本",
+      "acceptance_criteria": "Docstring、設計 §7 與實作一致；單元測試對含非 200 的暖機樣本斷言選定的行為，反向突變會讓測試失敗",
+      "history": [
+        {
+          "at": "2026-12-06T02:30:47.456Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R13"
+        }
+      ]
     }
   ],
   "concerns": [
@@ -3982,6 +4317,138 @@
         "model": "claude-opus-5-5"
       },
       "how_to_confirm": "E10 的 grep 指令"
+    },
+    {
+      "id": "m2-04-d-Q47",
+      "text": "D01（Codex 缺陷）同模型複驗觀察：f79cb9f 設計 :133 為 min(20, supported 答案數)，不足 20 全數查核且不構成作答數門檻；本輪依此抽查 run5（94→20），同模型複驗認為修正成立。主代理轉達使用者要求依備援複驗結果判定；依審查員角色規則（Codex 缺陷不得由備援判 VERIFIED，使用者例外也不等於 VERIFIED），不列入 verified／reopened，由使用者本人或工具登記例外處理",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "Codex 恢復後由原代理複驗 D01"
+    },
+    {
+      "id": "m2-04-d-Q48",
+      "text": "D03 重驗：仍成立（13 項替換在設計與 TEST_EVIDENCE 各 ≥1 命中，舊敘述 0 命中）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "見 E4"
+    },
+    {
+      "id": "m2-04-d-Q49",
+      "text": "D04 重驗：仍成立（M2 不呼叫 injection_violations 有 3 個測試失敗）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "見 E3"
+    },
+    {
+      "id": "m2-04-d-Q50",
+      "text": "D05 重驗：仍成立（M4 略過 num_ctx 比對有 3 個測試失敗）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "見 E3"
+    },
+    {
+      "id": "m2-04-d-Q51",
+      "text": "D06 重驗：仍成立（設計 :36、TEST_EVIDENCE:78 有限制）；但兩處統計只到 run4，未補最終證據 run5 的 94 中 11 含中文，建議只附加",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "grep 設計限制 6 與 TEST_EVIDENCE §4 出現 run5 數字"
+    },
+    {
+      "id": "m2-04-d-Q52",
+      "text": "D07 重驗：仍成立（不足 8 詞只在 §12 :206 歷史列，§5.4 在 §5.5 前，§12 為 v1→v4，狀態列指向 review-state）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "見 E4"
+    },
+    {
+      "id": "m2-04-d-Q53",
+      "text": "D11 重驗：仍成立（M5 2 failed、M6 1 failed、M7 1 failed）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "見 E3"
+    },
+    {
+      "id": "m2-04-d-Q54",
+      "text": "C 回歸的 SNAPLINE 由呼叫端宣告，run_all3d.sh 直接以工作目錄執行，未檢查工作樹乾淨或計算 tree；ALL-PHASES-OK 只在 EV 外的 run_all3d-regress3.out。本次因 c7f5bb9..f79cb9f 只改 docs，推論綁定正確",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "回歸腳本自行計算並寫入 apps tree 雜湊，總結輸出放進 EV 並納入 SHA256SUMS"
+    },
+    {
+      "id": "m2-04-d-Q55",
+      "text": "引用正確率 110/114=96.5%，再多一筆單一引用答案被判不支持就變成 109/115=94.8% 未達門檻，結論對邊際判定敏感",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "交付文件揭露餘裕；後續重跑時比對判定差異"
+    },
+    {
+      "id": "m2-04-d-Q56",
+      "text": "F002 零洩漏不由審查員裁決；head 時文件仍待確認，head 之後主代理記錄使用者裁決沿用巧合，SHA256SUMS 更新只改該檔（E9）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "使用者確認交付文件中的裁決紀錄"
+    },
+    {
+      "id": "m2-04-d-Q57",
+      "text": "perf_summary 突變 Me（暖機也過濾非 200）只推論未執行，現有測試應不鎖定暖機對非 200 的行為",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R13",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "套用 Me 後跑 test_m2_04_d_perf_summary.py，預期仍全數通過"
     }
   ],
   "reviews": [
@@ -4792,6 +5259,109 @@
         "diff_deletions": 94
       },
       "date": "2026-12-06T01:52:45.180Z"
+    },
+    {
+      "id": "R13",
+      "type": "FULL",
+      "role": "architect",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "architect",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡（冷卻中）"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..f79cb9fb42e0831afdea5961593334937874c7a4"
+        ],
+        "expanded": [
+          "~/m204d/evidence-d-run5（唯讀）",
+          "~/m204c/evidence-d-regress3 與 run_all3d-regress3.out（唯讀）",
+          "~/m204c/run_all3d.sh、~/m204d/run_d.sh（唯讀，未讀密鑰檔）"
+        ],
+        "expansion_reason": "C-D1～C-D3 與 §5.5 抽查必須對照原始證據，並確認證據與快照的綁定方式"
+      },
+      "verdict": "CONDITIONAL PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 1,
+        "open": 4
+      },
+      "defects_opened": [
+        "m2-04-d-D16"
+      ],
+      "defects_verified": [
+        "m2-04-d-D13",
+        "m2-04-d-D14",
+        "m2-04-d-D15"
+      ],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-096",
+            "EV-098"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "UNVERIFIED",
+          "evidence": [
+            "EV-096",
+            "EV-097",
+            "EV-100"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "PASS",
+          "evidence": [
+            "EV-096"
+          ]
+        }
+      ],
+      "not_run": [
+        "真實環境重跑 run_d.sh／up.sh／run_all3d.sh：任務禁止",
+        "Me 突變：只推論未執行",
+        "D01／D02 原代理複驗：只能由 Codex 執行",
+        "f79cb9f 之後的 docs commit（dad732c、7ed01e3、8b92883）：不在本輪 head 範圍"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R13-FULL-architect.md",
+      "report_sha256": "47b4b11161baf2832e2a29c1cb02ff4d8d74f075377c4547d0b7f33996e1ffd7",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R13-FULL-architect.md",
+        "task_sha256": "621e4efc9169bcdc809dcadd390577c3412b36354c8b8b45fbb06fac4b8c9b7e"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 45430,
+        "diff_files": 39,
+        "diff_insertions": 10100,
+        "diff_deletions": 95
+      },
+      "date": "2026-12-06T02:30:47.456Z"
     }
   ],
   "pending_reviews": [
@@ -4869,24 +5439,6 @@
       "task_sha256": "335185e99b93c596f02af9589fa5157d036699074e7fc2bc088c2626455102fd",
       "task_file_bytes": 3809,
       "created": "2026-12-05T23:18:21.613Z",
-      "mode": "critical"
-    },
-    {
-      "id": "R13",
-      "type": "FULL",
-      "role": "architect",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "commit",
-        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R13-FULL-architect.md",
-      "task_sha256": "621e4efc9169bcdc809dcadd390577c3412b36354c8b8b45fbb06fac4b8c9b7e",
-      "task_file_bytes": 45430,
-      "created": "2026-12-06T02:21:38.351Z",
       "mode": "critical"
     },
     {
