@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T13:46:56.583Z",
+  "updated_at": "2026-12-06T13:48:16.827Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -76,7 +76,8 @@
         "status": "UNVERIFIED",
         "evidence": [
           "EV-206",
-          "EV-208"
+          "EV-208",
+          "EV-242"
         ]
       },
       {
@@ -6319,6 +6320,33 @@
       "exit_code": 0,
       "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest",
       "peer_of": "EV-205"
+    },
+    {
+      "id": "EV-242",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "84545de9ef633243cdebf5f14ea61c7ee9dacea6"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/m2_04_d_scoring.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "D 單元 184 passed、6 skipped；新增 test_citation_with_document_id_of_other_document_fails_preconditions。突變版（錯配分支停用）1 failed／3 passed，原程式 4 passed",
+      "recorded_at": "2026-12-06T13:48:06.303Z",
+      "command": "pytest -q tests/test_m2_04_d_*.py（9 檔）；突變對照：把 m2_04_d_scoring.py 的錯配分支改為 elif False 後跑 -k document_id",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7 /tmp/eaia-b-venv"
     }
   ],
   "defects": [
@@ -8486,7 +8514,7 @@
       "id": "m2-04-d-D30",
       "severity": "P2",
       "title": "Recall 計入第六名以後、未知 document_id 引用仍得分（R15 N5，head 已修正）",
-      "status": "REOPENED",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R25",
         "agent": "claude-subagent",
@@ -8527,14 +8555,22 @@
           "to": "REOPENED",
           "by": "review:R27",
           "note": "驗收條件要求單元測試涵蓋未知與錯配的 document_id；錯配分支（m2_04_d_scoring.py:369-370）沒有測試，突變 M30c 後 118 個測試全數通過（E3、E8）。必要修正：新增 document_id=D02_ID 搭配 D01 的 V2_ID 的案例，斷言前置條件含 'document_id does not match version'。驗收：M30c 突變在新測試下至少 1 failed，原快照全數通過"
+        },
+        {
+          "at": "2026-12-06T13:48:16.827Z",
+          "from": "REOPENED",
+          "to": "FIXED",
+          "by": "main"
         }
       ],
       "fix": {
         "commits": [
-          "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+          "0204a0a3c00083c1ed4953701ceb5e107e928e5a",
+          "84545de9ef633243cdebf5f14ea61c7ee9dacea6"
         ],
         "evidence": [
-          "EV-206"
+          "EV-206",
+          "EV-242"
         ]
       }
     },
