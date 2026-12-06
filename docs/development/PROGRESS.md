@@ -1260,38 +1260,38 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
   2. Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址：納入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)（已寫入 ACCEPTANCE）。
   3. Codex 額度恢復後的跨模型驗收：本輪已完成（見下方審查）。
   4. P3 待辦：本輪處理，四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）。
-  5. 本輪發現的 JWT iat 問題：本輪修正（`dc7a121`）。
+  5. 本輪發現的 JWT iat 問題：本輪修正（`2029306`）。
   - 可分工者經 HC 派出。
 - **提交（皆未 push）**：
-  - `ed31550` fix：
+  - `5e2fef1` fix：
     - `_DeadlineWatchdog` 取消旗標與到期回呼共用一把鎖；`cancel()` 返回後保證不再 shutdown。
     - `_resolve` Docstring 更正；時鐘倒退測試只計倒退，且要求至少 2 次倒退、每次幅度 ≥ 0.35 秒。
     - `dog2` 改注入時鐘。
     - 新增 `tests/test_m2_04_c_ask_logging.py`（Ask 各失敗路徑的記錄外洩測試，對應 Codex R04 S1）。
     - P2 兩檔：A 的 MinIO 測試改斷言 Alembic script head；`run_key_registry.py` 將 `test_document_status_postgres.py` 移出 0012 段，改在 `alembic upgrade head` 後單獨執行。
     - ACCEPTANCE 新增 `OLLAMA_HOST` 項目。
-  - `c7bf5e1` test：記錄外洩測試每個情境以精確到達證據（請求數、`/api/chat` 次數、驗權次數、事件序列、解析探針）證明走到指定分支；期限情境改為只延遲 `/api/chat`；敏感字串比對含 JSON 跳脫、`repr` 與 ASCII 哨兵，並有負向自測（對應 Codex R05 兩項 P3）。
-  - `dc7a121` fix：JWT 驗證見下方 JWT iat 項目。
-- **JWT iat 修正（`dc7a121`）**：
+  - `6ef3088` test：記錄外洩測試每個情境以精確到達證據（請求數、`/api/chat` 次數、驗權次數、事件序列、解析探針）證明走到指定分支；期限情境改為只延遲 `/api/chat`；敏感字串比對含 JSON 跳脫、`repr` 與 ASCII 哨兵，並有負向自測（對應 Codex R05 兩項 P3）。
+  - `2029306` fix：JWT 驗證見下方 JWT iat 項目。
+- **JWT iat 修正（`2029306`）**：
   - 起因：第 6 輪驗收 p6 `tests/test_document_api_postgres.py:112` 得到 401。`iat` 截到整秒，登入後 WSL2 實際時鐘倒退約 1.15 秒，PyJWT 丟出 `ImmatureSignatureError`；以 `patch jwt.api_jwt.datetime` 倒退 1.15 秒可決定性重現。
   - 修正：關閉 PyJWT 的 `verify_iat`，改自行檢查 `iat` 為整數、`iat <= now + 5 秒`（`_IAT_CLOCK_SKEW_SECONDS`）、`iat <= exp`；`exp` 也須為整數；`exp`／`nbf` 維持零容許，不延長壽命；簽章、HS256、issuer、audience 與必要宣告不變。
   - 性質：M1 起即存在的既有行為，非本輪引入；屬失敗關閉。正式主機 NTP 步進校時也可能觸發。
   - 已實作並實測：run7 p6 10 passed；R08 審查 PASS。正式環境未驗證。
 - **審查**（Codex `GPT-6.1-Sol / high`，hc 終端 `t4w`，`-s read-only -a never`，跨模型；畫面顯示模型為 GPT-6.1-Sol high）：
-  - R04 FULL（`e0fc4a2`→`5747cec` 的 C 差異）：CONDITIONAL PASS，P0–P2 = 0；P3 共六項（A1 監看競態、A2 倒退判定、A3 Py3.12 未實跑、A4 dog2 餘裕、A5 `_resolve` Docstring 過時、S1 記錄外洩測試覆蓋不足）。第 2 節修正方向有條件核准。
-  - R05 DELTA（`0444076`→`ed31550`）：CONDITIONAL PASS，新增 2 項 P3（S1 測試未證明到達分支、未比對 `\uXXXX` 跳脫）。
-  - R06 DELTA（`ed31550`→`c7bf5e1`）：PASS，P0–P3 = 0。
+  - R04 FULL（`e0fc4a2`→`0e7f9d7` 的 C 差異）：CONDITIONAL PASS，P0–P2 = 0；P3 共六項（A1 監看競態、A2 倒退判定、A3 Py3.12 未實跑、A4 dog2 餘裕、A5 `_resolve` Docstring 過時、S1 記錄外洩測試覆蓋不足）。第 2 節修正方向有條件核准。
+  - R05 DELTA（`bdfaadd`→`5e2fef1`）：CONDITIONAL PASS，新增 2 項 P3（S1 測試未證明到達分支、未比對 `\uXXXX` 跳脫）。
+  - R06 DELTA（`5e2fef1`→`6ef3088`）：PASS，P0–P3 = 0。
   - R07 前置安全設計（JWT iat）：有條件核准（只自訂 `iat`、`type is int`、`exp`／`nbf` 零容許、測試須同時控制 PyJWT 與 `src.tokens` 兩邊時鐘）。
-  - R08 DELTA（`c7bf5e1`→`dc7a121`）：PASS，P0–P3 = 0；拒絕非整數 `exp` 屬型別收緊，可接受。
+  - R08 DELTA（`6ef3088`→`2029306`）：PASS，P0–P3 = 0；拒絕非整數 `exp` 屬型別收緊，可接受。
 - **實作與測試代理**：本輪由 HC 派出 Claude Sonnet 5.5（medium），各自獨立 worktree：`t4x`（P2 兩檔）、`t4y`（記錄外洩測試新檔）、`t4z`（R05 兩項 P3）。主代理（Claude Opus 5.5）實作監看鎖、A2／A4／A5 與 JWT 修正。
 - **完整真實驗收（第 4 輪＝evidence-run7）**：
-  - 快照：commit `dc7a12128faea95a85a379d468245d97efe1b02b`，`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
+  - 快照：commit `202930603920054fc3afb1a94d79b1d1b4cb0270`，`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
   - 腳本 WSL `~/m204c/run_all3.sh`（`set -euo pipefail`，任一步失敗即中止）；執行 2026-12-06 06:35:02～06:52:59（+08:00），總結束碼 0，`ALL-PHASES-OK`。
   - 證據 WSL `~/m204c/evidence-run7/`，130 檔；完整階段表見 [TEST_EVIDENCE](TEST_EVIDENCE.md) 最上方一節。
   - 結果摘要：
     - p0 預設套件 772 項：395 passed、377 skipped、0 failed。
     - p0b 時鐘倒退：1 passed（3 次倒退，幅度 -1.946／-1.971／-1.914 秒）。
-    - 負向對照如預期失敗：p0b-neg（`27c9e22`＋目前測試）、p0f-neg（`5747cec` 監看＋目前測試）、p0g-neg（`c7bf5e1` `tokens.py`＋目前測試，7 failed）。
+    - 負向對照如預期失敗：p0b-neg（`27c9e22`＋目前測試）、p0f-neg（`0e7f9d7` 監看＋目前測試）、p0g-neg（`6ef3088` `tokens.py`＋目前測試，7 failed）。
     - p0c 單元測試連續 10 次皆 116 passed／1 skipped。
     - p0d `python:3.12-slim`（Python 3.12.16）C 單元 116 passed／1 skipped，時鐘倒退測試 1 passed。
     - p0e 16 個忙碌迴圈下監看測試重複 30 次，皆 5 passed。
@@ -1302,7 +1302,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - **P2／P3 處置**：
   - P2 版本固定測試失效：已修正，真實 p7／p8 通過；證據限開發主機 WSL2。
   - P3 四項：已結案，各項處置見 [P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)。
-- **已實作與已測試的界線**：上列修正均已在 `dc7a121` 快照上實跑；D 未做；部署前必要驗收未於目標環境執行；repo Compose 沒有 Ollama 服務。
+- **已實作與已測試的界線**：上列修正均已在 `2029306` 快照上實跑；D 未做；部署前必要驗收未於目標環境執行；repo Compose 沒有 Ollama 服務。
 - **未完成**：
   - D（品質、效能、完整全鏈）。
   - 部署前必要驗收（含 `OLLAMA_HOST`、`OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。

@@ -1,14 +1,46 @@
 # 驗收證據索引
 
-## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 d39ce09／ef22879）
+## 2026-12-06 dev/m2-04 commit 訊息改寫與雜湊對照
 
-設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`。先前快照 `811034b` 的 run2（`~/m204d/evidence-d-run2`）已被本節取代，保留以供追溯。
+使用者核准將分支中 commit 訊息的對話稱呼改為中性用語（`git filter-branch --msg-filter`，只改訊息）。範圍是 `0baabae` 起的 22 筆 commit；每筆的 tree、作者與時間皆不變（逐筆核對 0 筆不符），程式內容零差異。
+
+- 本檔與審查紀錄中的引用已改為新雜湊。WSL 證據目錄（`~/m204c/evidence-*`、`~/m204d/evidence-*`）的 `snapshot.txt` 是原始證據，保留舊雜湊未改；請以下表與 tree 雜湊對應。
+- 改寫前的分支保留於本機 `backup/dev-m2-04-before-msg-rewrite`。
+
+| 原始 commit | 改寫後 commit | tree（不變） | 主旨 |
+|---|---|---|---|
+| `0baabae` | `510e009` | `c5a3ea9e5547` | docs: 使用者確認納入 M2-04-C 兩條 Ollama 部署前必要驗收 |
+| `20dcff4` | `075ac33` | `eabab14f84bd` | docs: Codex 額度不足時直接改派 Claude 備援審查 |
+| `6493ef8` | `3ac0a4c` | `662c1f5cd762` | docs: 額度不足備援改引用全域規則 |
+| `5747cec` | `0e7f9d7` | `c725eeb25eda` | fix: M2-04-C 期限改用單調時鐘輪詢並完成真實環境完整重驗 |
+| `0444076` | `bdfaadd` | `20ba50a251d4` | docs: 新增 M2-04-C P3 待辦追蹤並自交接文件連結 |
+| `6a4f369` | `4e90ff7` | `5ee6a2e7d402` | docs: 里程碑完成後才由 Claude Code 建立正式 PR，關閉未完成的 M2-04 草稿 PR |
+| `ed31550` | `5e2fef1` | `8da7e02ed9a4` | fix: M2-04-C 監看競態加鎖並修正既有版本固定測試與 P3 測試缺口 |
+| `c7bf5e1` | `6ef3088` | `71f12e545aa4` | test: M2-04-C 記錄外洩測試補上到達證據與跳脫形式比對 |
+| `dc7a121` | `2029306` | `771d28896932` | fix: JWT 驗證容許簽發後實際時鐘小幅倒退（iat 上限 5 秒） |
+| `3f04246` | `0498639` | `be2664264447` | docs: 記錄 M2-04-C 第 4 輪重驗、P2／P3 結案與 JWT iat 修正 |
+| `858ee4c` | `004436d` | `ddf6801a29cd` | docs: M2-04-D 驗收設計 v3、評估資料集格式與設計審查紀錄 |
+| `19ecb44` | `d720963` | `225a50f2618f` | test: M2-04-D 全鏈整合、評估資料集、計分與執行器 |
+| `ff2b869` | `4da4eee` | `9cf9cfb20eb6` | test: 凍結 M2-04-D 最終驗收集（MANIFEST） |
+| `811034b` | `3e63f2d` | `90b104f18004` | chore: M2-04-D 凍結評估資料固定 LF 行尾 |
+| `9a06e6c` | `cf1f1f1` | `9627538f3ea4` | test: 修正 M2-04-D 實作審查 P3 發現（注入遵從、MANIFEST 執行期核對、JSON 解碼掃描） |
+| `d39ce09` | `46d121c` | `769904d6c2df` | docs: M2-04-D 設計 v4 揭露測試替換依賴、登錄向量工作 Known Issue 與 R07／R08 審查紀錄 |
+| `ef22879` | `377c99f` | `858e17cf3544` | test: 補 M2-04-D 執行器 MANIFEST 執行期核對的接線測試（R09 N1） |
+| `55ce7b8` | `82bf4b6` | `07e13791a5ed` | docs: M2-04-D 測試證據新增 D 節並揭露替換依賴與限制（R09 重開 D03／D06） |
+| `0471882` | `37b641e` | `d8b7d0d2e26b` | docs: M2-04-D R09／R10 複驗紀錄與 run3 證據登錄 |
+| `050c333` | `a05429d` | `f38d3929eda8` | test: M2-04-D 注入遵從改為阻斷並補格式變體偵測 |
+| `3b48e7b` | `cdbde1c` | `3baa06b43780` | docs: 文件、審查紀錄與專案指引中的對話稱呼改為中性用語「使用者」 |
+| `9ed8d0f` | `768b80d` | `2a236603f5a1` | docs: 登錄 Ask 回答語言不符系統提示與評估集缺中文題的 Known Issue |
+
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 46d121c／377c99f）
+
+設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`。先前快照 `3e63f2d` 的 run2（`~/m204d/evidence-d-run2`）已被本節取代，保留以供追溯。
 
 ### 1. 程式快照與證據位置
 
-- 真實環境執行（D1／D2／D3）：commit `d39ce098e7c0659163c2fc86e7939361b1035ead`，`APPS_TREE=291ba3164a3d5a02bb2b4740ad7f912f065e6ccb`；WSL `~/m204d/evidence-d-run3/`，`SHA256SUMS` 的 SHA-256 為 `ff2e7e09b5e15c9b72d38823d369369614418a1e7c26efa4ec340f831ca57e7e`；2026-12-06 08:44:02～08:52:41（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
-- 單元與預設套件（最終程式快照）：commit `ef22879`（只比 `d39ce09` 多一個測試檔 `test_m2_04_d_runner_wiring.py`），以 `git archive` 完整 repo 執行；WSL `~/m204d/evidence-d-unit4/`，`SHA256SUMS` 的 SHA-256 為 `49b3c60cf2c8e4b6a903524444afbfc4da08f9e818ad47426e6860cc8e69b9c8`。
-- C 回歸（沿用）：`~/m204c/evidence-d-regress2`（快照 `811034b`，`ALL-PHASES-OK`，51 個階段 2377 tests／1977 passed／0 failed／400 skipped）。`811034b..ef22879` 沒有修改 `apps/api/src`、Migration、相依套件、Demo ERP、前端與 compose；非 D 測試沒有引用 D 模組（R09 E12）。依使用者核准，回歸略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
+- 真實環境執行（D1／D2／D3）：commit `46d121c964480ee2e231f9b1b122b2383b13eae6`，`APPS_TREE=291ba3164a3d5a02bb2b4740ad7f912f065e6ccb`；WSL `~/m204d/evidence-d-run3/`，`SHA256SUMS` 的 SHA-256 為 `ff2e7e09b5e15c9b72d38823d369369614418a1e7c26efa4ec340f831ca57e7e`；2026-12-06 08:44:02～08:52:41（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
+- 單元與預設套件（最終程式快照）：commit `377c99f`（只比 `46d121c` 多一個測試檔 `test_m2_04_d_runner_wiring.py`），以 `git archive` 完整 repo 執行；WSL `~/m204d/evidence-d-unit4/`，`SHA256SUMS` 的 SHA-256 為 `49b3c60cf2c8e4b6a903524444afbfc4da08f9e818ad47426e6860cc8e69b9c8`。
+- C 回歸（沿用）：`~/m204c/evidence-d-regress2`（快照 `3e63f2d`，`ALL-PHASES-OK`，51 個階段 2377 tests／1977 passed／0 failed／400 skipped）。`3e63f2d..377c99f` 沒有修改 `apps/api/src`、Migration、相依套件、Demo ERP、前端與 compose；非 D 測試沒有引用 D 模組（R09 E12）。依使用者核准，回歸略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
 
 ### 2. 環境
 
@@ -19,9 +51,9 @@
 
 | 項目 | 結果 |
 |---|---|
-| D 單元測試（`ef22879`） | 131 passed |
-| 預設套件（`ef22879`） | 518 passed、391 skipped、0 failed（skipped 為需要外部服務旗標的整合測試） |
-| D1 真實全鏈（`d39ce09`） | 6 passed、0 skipped、0 failed |
+| D 單元測試（`377c99f`） | 131 passed |
+| 預設套件（`377c99f`） | 518 passed、391 skipped、0 failed（skipped 為需要外部服務旗標的整合測試） |
+| D1 真實全鏈（`46d121c`） | 6 passed、0 skipped、0 failed |
 | D2 Recall@5（門檻 0.85） | 1.0；跨文件 24/24 |
 | D2 引用正確率（門檻 0.95） | 114/116 = 98.3%；erroneous 只有 F124（假前提） |
 | D2 無答案拒答（門檻 0.95） | 12/12 |
@@ -46,13 +78,13 @@ D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完
 
 以上 Broker、正式 ASGI／Nginx、`systemd --system` Parser 與向量工作登錄列為部署前必要驗收。
 
-## 2026-12-06 M2-04-C 第 4 輪完整重驗（綁定程式快照 dc7a121）
+## 2026-12-06 M2-04-C 第 4 輪完整重驗（綁定程式快照 2029306）
 
 本節取代下一節「2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）」，成為 C 的有效證據。第 3 輪節保留以供追溯，其程式快照 `75813e6` 已不是目前程式，不得沿用其證據。
 
 ### 1. 程式快照與證據位置
 
-- commit `dc7a12128faea95a85a379d468245d97efe1b02b`（`dev/m2-04`），`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
+- commit `202930603920054fc3afb1a94d79b1d1b4cb0270`（`dev/m2-04`），`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
 - 原始證據：WSL `~/m204c/evidence-run7/`，共 130 個檔案。`SHA256SUMS` 本身的 SHA-256 為 `37030cbb1c3c447b88f50dc8d70862f158801ea189283acd2600c0ab8ec7e450`。
 - 總控腳本：WSL `~/m204c/run_all3.sh`，以 `set -euo pipefail` 執行，任一步失敗即中止。
 - 執行時間：2026-12-06 06:35:02～06:52:59（+08:00），總結束碼 0，輸出 `ALL-PHASES-OK`。
@@ -75,8 +107,8 @@ D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完
 | p0 | 預設套件（不啟用整合旗標），772 項 | **395 passed、377 skipped、0 failed** |
 | p0b | 真實時鐘倒退下的期限（期間實際倒退 -1.946／-1.971／-1.914 秒） | **1 passed**；`chat_max` 1.002 s、`resolve_max` 0.301 s |
 | p0b-neg | 負向對照：快照 `27c9e22` 程式＋目前測試 | 如預期失敗：`assert 2.94 < 1.3` |
-| p0f-neg | 負向對照：`5747cec` 監看程式＋目前測試 | 如預期失敗：`cancel()` 在回呼執行中提前返回 |
-| p0g-neg | 負向對照：`c7bf5e1` 的 `tokens.py`＋目前 `test_tokens.py` | 如預期 **7 failed／8 passed／0 error**，含倒退 1.15 秒案例 |
+| p0f-neg | 負向對照：`0e7f9d7` 監看程式＋目前測試 | 如預期失敗：`cancel()` 在回呼執行中提前返回 |
+| p0g-neg | 負向對照：`6ef3088` 的 `tokens.py`＋目前 `test_tokens.py` | 如預期 **7 failed／8 passed／0 error**，含倒退 1.15 秒案例 |
 | p0c | C 單元測試連續 10 次 | 每次 **116 passed／1 skipped**（skip 為需 `RUN_CLOCK_STEP_TESTS` 的時鐘倒退測試） |
 | p0d | `python:3.12-slim`（Python 3.12.16）C 單元 | **116 passed／1 skipped**；時鐘倒退測試 **1 passed**（倒退 3 次，`chat_max` 1.002、`resolve_max` 0.301） |
 | p0e | 16 個忙碌迴圈（`nproc` 16，load average 19.19）下監看測試重複 30 次 | 每次 **5 passed** |
@@ -93,10 +125,10 @@ D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完
 
 p7 與 p8 原為既有問題，已於本輪修正，見 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)。
 
-### 4. 第 6 輪 p6 JWT 401 與 dc7a121
+### 4. 第 6 輪 p6 JWT 401 與 2029306
 
 - evidence-run6 的 p6 在 `tests/test_document_api_postgres.py:112` 得到 401（已封存為 `evidence-run6-p6jwt-archive-20261206T063502`），原因為 JWT `iat` 截到整秒，遇 WSL2 時鐘倒退約 1.15 秒。
-- 修正後（`dc7a121`）本輪 run7 的 p6 為 10 passed。細節見 [M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md) 的 2026-12-06 相關發現。
+- 修正後（`2029306`）本輪 run7 的 p6 為 10 passed。細節見 [M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md) 的 2026-12-06 相關發現。
 
 ### 5. 作廢與封存（均未刪除）
 
@@ -104,7 +136,7 @@ p7 與 p8 原為既有問題，已於本輪修正，見 [版本固定測試失�
 - `evidence-run4-dockerdown-archive-20261206T060136`：Docker Desktop 停止，環境重建即中止。
 - `evidence-run4-voided-archive-20261206T060653`：R05 發現後主動作廢。
 - `evidence-run5-checkerbug-archive-20261206T061150`：負向對照實際以期限斷言失敗，但腳本檢查器比對 pytest 改寫後訊息的方式錯誤而中止；檢查器已修正，run7 使用修正後的腳本。
-- `evidence-run6-p6jwt-archive-20261206T063502`：p6 JWT `iat` 401，觸發 `dc7a121` 修正。
+- `evidence-run6-p6jwt-archive-20261206T063502`：p6 JWT `iat` 401，觸發 `2029306` 修正。
 
 ### 6. 限制與剩餘風險
 
@@ -125,7 +157,7 @@ p7 與 p8 原為既有問題，已於本輪修正，見 [版本固定測試失�
 
 ### 1. 程式快照與證據位置
 
-- 基準 HEAD `6493ef8`，加上未提交的修正。
+- 基準 HEAD `3ac0a4c`，加上未提交的修正。
 - 快照：
   - `TREE=f2ed1a10`
   - `APPS_TREE=75813e6e3a048e85a81dd1c45ad73dfb57d5a172`

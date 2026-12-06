@@ -8,9 +8,9 @@
 
 ## M2-04 接續開發
 
-- **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `dc7a121`），待使用者決定交付。**
+- **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `2029306`），待使用者決定交付。**
   - 第 4 輪快照 `APPS_TREE=241e3a91`（證據 `evidence-run7`，總結束碼 0）：預設套件 395 passed、377 skipped、0 failed；時鐘倒退、Python 3.12.16 實跑、真實 PostgreSQL／Qdrant／BGE-M3／Ollama 撤權、DNS 三種情境、併發與逾時回收、三帳號 B／A 均通過。審查為 Codex GPT-6.1-Sol high（跨模型，R04–R08，最終 R08 PASS）。[紀錄](PROGRESS.md)、[證據](TEST_EVIDENCE.md)。
-  - 使用者 2026-12-06 已決定（不再待決）：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md) 已修正（真實 p7／p8 通過）；`OLLAMA_HOST` 私網綁定已納入部署前必要驗收；Codex 跨模型驗收已完成；P3 四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）；本輪發現的 JWT `iat` 401 已修正（`dc7a121`，見 [WSL2 時鐘文件](issues/M2-04-WSL2-CLOCK-REGRESSION.md)）。
+  - 使用者 2026-12-06 已決定（不再待決）：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md) 已修正（真實 p7／p8 通過）；`OLLAMA_HOST` 私網綁定已納入部署前必要驗收；Codex 跨模型驗收已完成；P3 四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）；本輪發現的 JWT `iat` 401 已修正（`2029306`，見 [WSL2 時鐘文件](issues/M2-04-WSL2-CLOCK-REGRESSION.md)）。
   - 未完成：D（品質、效能、完整全鏈）；部署前必要驗收（含 `OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。
   - 分支 `dev/m2-04` 已推送到 `origin`。2026-12-06 開過草稿 PR #3，因 M2-04 未完成已關閉。依 CLAUDE.md，等 M2-04 全部完成並經使用者核准結案後，由 Claude Code 建立正式 PR 並回報。[紀錄](PROGRESS.md#2026-12-06-m2-04-c-真實環境完整重驗與修正待使用者決定交付)、[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-c-真實環境完整重驗第-3-輪綁定程式快照)。
 - 以下是 2026-12-05 首次開發時的紀錄，數字已被上述重驗取代：**M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。

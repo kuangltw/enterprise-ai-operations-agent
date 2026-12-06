@@ -9,7 +9,7 @@
 - 工作包：`m2-04-d`
 - 審查員：Codex · `gpt-6.1-sol` · `high`；已核對本工作階段 `turn_context`，沙箱為 `read-only`。
 - 獨立性：未修改任何檔案、未啟動其他代理；實作者模型未核實，不宣稱跨模型。設計 §12 的其他審查結論未作為本次判定依據。
-- 快照：base `3f04246d245de94ff28bcbd495783b2b9e70bf9d` → head tree `543d0401c7c7f179a65523c4f33d2da011ae799a`。
+- 快照：base `0498639d0e96aa418f0a37f84f6b8f971c33500c` → head tree `543d0401c7c7f179a65523c4f33d2da011ae799a`。
 - 範圍：完整差異共一份設計文件，新增 201 行。
 - 範圍擴大：核對驗收矩陣、決策、I/O 與安全契約，以及 Ask、Search、Ollama Adapter、Parser／Worker 和相關既有測試，確認設計與現有路徑的交界。
 - 工作目錄存在未追蹤檔案；審查內容一律取自指定快照庫。

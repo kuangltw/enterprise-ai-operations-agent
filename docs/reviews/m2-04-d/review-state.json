@@ -5,7 +5,7 @@
   "branch": "dev/m2-04",
   "review_root": "docs/reviews",
   "mode": "critical",
-  "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
+  "base": "0498639d0e96aa418f0a37f84f6b8f971c33500c",
   "updated_at": "2026-12-06T01:10:21.771Z",
   "config": {
     "global_paths": [
@@ -202,7 +202,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+        "sha": "004436dc473b0d36109bcc14b22db27436e3b610"
       },
       "scope": {
         "paths": [
@@ -225,7 +225,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+        "sha": "004436dc473b0d36109bcc14b22db27436e3b610"
       },
       "scope": {
         "paths": [
@@ -248,7 +248,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -260,7 +260,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 811034b（apps tree f223c24）：d0 D 單元 91 passed；預設套件 478 passed/391 skipped/0 failed；D1 真實全鏈 6 passed/0 skipped/0 failed（全新環境 up.sh）。證據 ~/m204d/evidence-d-run2/{snapshot.txt,d0-*,d1-full-chain.*,SHA256SUMS}。API/Migration/授權/Worker 完整回歸另行登錄",
+      "result": "快照 3e63f2d（apps tree f223c24）：d0 D 單元 91 passed；預設套件 478 passed/391 skipped/0 failed；D1 真實全鏈 6 passed/0 skipped/0 failed（全新環境 up.sh）。證據 ~/m204d/evidence-d-run2/{snapshot.txt,d0-*,d1-full-chain.*,SHA256SUMS}。API/Migration/授權/Worker 完整回歸另行登錄",
       "recorded_at": "2026-12-06T00:23:16.807Z",
       "command": "EV=~/m204d/evidence-d-run2 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）",
       "exit_code": 0,
@@ -275,7 +275,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -305,7 +305,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -331,7 +331,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -344,7 +344,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 811034b（apps tree f223c24）ALL-PHASES-OK：51 個 JUnit 階段合計 tests=2377 passed=1977 failed=0 skipped=400（skips 皆在各階段 check_junit 允許清單內）；含 p0 預設、p0c 重複 10 次、p0d Python 3.12、p0e 高負載 30 次、p0f/p0g 負向對照、p1-p3 Ollama 網路、p5 三帳號 B/A、p6 API 應用、p6b Redis、p7 Key Registry、p8 MinIO。略過的時鐘倒退段原因：WSL2 70 秒量測 0 次倒退；產品程式自 dc7a121 無變更，沿用 C 第 4 輪 run7。證據 ~/m204c/evidence-d-regress2/（SHA256SUMS 123 檔）",
+      "result": "快照 3e63f2d（apps tree f223c24）ALL-PHASES-OK：51 個 JUnit 階段合計 tests=2377 passed=1977 failed=0 skipped=400（skips 皆在各階段 check_junit 允許清單內）；含 p0 預設、p0c 重複 10 次、p0d Python 3.12、p0e 高負載 30 次、p0f/p0g 負向對照、p1-p3 Ollama 網路、p5 三帳號 B/A、p6 API 應用、p6b Redis、p7 Key Registry、p8 MinIO。略過的時鐘倒退段原因：WSL2 70 秒量測 0 次倒退；產品程式自 2029306 無變更，沿用 C 第 4 輪 run7。證據 ~/m204c/evidence-d-regress2/（SHA256SUMS 123 檔）",
       "recorded_at": "2026-12-06T00:33:57.994Z",
       "command": "EV=~/m204c/evidence-d-regress2 bash ~/m204c/run_all3d.sh（run_all3.sh 去除 p0b、p0b-neg、p0d 時鐘段，使用者 2026-12-06 核准；腳本副本存 EV/runner-run_all3d.sh）",
       "exit_code": 0,
@@ -361,7 +361,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -374,7 +374,7 @@
       "method": "static",
       "result": "輸出為空，未修改產品程式",
       "recorded_at": "2026-12-06T00:35:14.734Z",
-      "command": "git diff --stat 3f04246 811034b -- apps/api/src apps/api/migrations apps/demo-erp apps/web",
+      "command": "git diff --stat 0498639 3e63f2d -- apps/api/src apps/api/migrations apps/demo-erp apps/web",
       "exit_code": 0
     },
     {
@@ -388,7 +388,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -403,7 +403,7 @@
       "recorded_at": "2026-12-06T00:35:14.734Z",
       "command": "wsl: cd apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q -rs <4 檔>",
       "exit_code": 0,
-      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; 純單元測試，不需外部服務; 工作樹內容等同 HEAD 811034b"
+      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; 純單元測試，不需外部服務; 工作樹內容等同 HEAD 3e63f2d"
     },
     {
       "id": "EV-013",
@@ -416,7 +416,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -441,7 +441,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -466,7 +466,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -490,7 +490,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -515,7 +515,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -540,7 +540,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -564,7 +564,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -572,7 +572,7 @@
         ]
       },
       "method": "test",
-      "result": "D1 6 passed／0 skipped，exit=0，對應 811034b",
+      "result": "D1 6 passed／0 skipped，exit=0，對應 3e63f2d",
       "recorded_at": "2026-12-06T00:35:14.734Z",
       "command": "讀 ~/m204d/evidence-d-run2/d1-full-chain.log",
       "peer_of": "EV-007"
@@ -588,7 +588,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -612,7 +612,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -636,7 +636,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -661,7 +661,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -684,7 +684,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -695,7 +695,7 @@
         ]
       },
       "method": "test",
-      "result": "91 passed（HEAD 811034b）；-k 'r06 or shared or fragment_shared' 7 passed",
+      "result": "91 passed（HEAD 3e63f2d）；-k 'r06 or shared or fragment_shared' 7 passed",
       "recorded_at": "2026-12-06T00:36:30.859Z",
       "command": "WSL: cd apps/api && PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_scoring.py tests/test_m2_04_d_proxy.py tests/test_m2_04_d_manifest.py tests/test_m2_04_d_dataset.py",
       "exit_code": 0,
@@ -712,7 +712,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -738,7 +738,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -763,7 +763,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -788,7 +788,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -813,7 +813,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -840,7 +840,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -850,7 +850,7 @@
       "method": "scan",
       "result": "4 commits no leaks；證據目錄無 JWT、私鑰、Bearer、密碼樣式，唯一連線字串為測試假值；SHA256SUMS 65 項 OK",
       "recorded_at": "2026-12-06T00:36:30.859Z",
-      "command": "gitleaks git --no-banner --redact --log-opts=3f04246..811034b .；scratchpad/scan_ev.sh（證據目錄機密樣式掃描，遮蔽值）；sha256sum -c SHA256SUMS",
+      "command": "gitleaks git --no-banner --redact --log-opts=0498639..3e63f2d .；scratchpad/scan_ev.sh（證據目錄機密樣式掃描，遮蔽值）；sha256sum -c SHA256SUMS",
       "exit_code": 0,
       "environment": "Windows Git Bash; gitleaks 8.30.1；WSL2 Ubuntu x86-64 bash grep 與 sha256sum（唯讀讀檔）"
     },
@@ -865,7 +865,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -890,7 +890,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -916,7 +916,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "paths": [
@@ -939,7 +939,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -955,7 +955,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 d39ce09（apps tree 291ba31）：d0 D 單元 126 passed（含接線測試）；預設套件 513 passed/391 skipped/0 failed；D1 真實全鏈 6 passed/0 skipped/0 failed（全新環境 up.sh）。證據 ~/m204d/evidence-d-run3/",
+      "result": "快照 46d121c（apps tree 291ba31）：d0 D 單元 126 passed（含接線測試）；預設套件 513 passed/391 skipped/0 failed；D1 真實全鏈 6 passed/0 skipped/0 failed（全新環境 up.sh）。證據 ~/m204d/evidence-d-run3/",
       "recorded_at": "2026-12-06T00:53:28.223Z",
       "command": "EV=~/m204d/evidence-d-run3 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）",
       "exit_code": 0,
@@ -970,7 +970,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -981,7 +981,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 d39ce09，並行 1、nearest-rank：冷啟 n=5 P50 3999ms P95 7022ms；暖機 Ask n=129 P50 1041ms P95 1291ms（model P95 1162、retrieve P95 131、final_verify P95 5）；Search P50 119 P95 198；依賴錯誤 0；P95≤10 秒目標達成。資料量 30 份文件／129 題；單機 RTX 5080，不代表目標環境。證據 ~/m204d/evidence-d-run3/d2/perf_20261206T084915.json、snapshot.txt",
+      "result": "快照 46d121c，並行 1、nearest-rank：冷啟 n=5 P50 3999ms P95 7022ms；暖機 Ask n=129 P50 1041ms P95 1291ms（model P95 1162、retrieve P95 131、final_verify P95 5）；Search P50 119 P95 198；依賴錯誤 0；P95≤10 秒目標達成。資料量 30 份文件／129 題；單機 RTX 5080，不代表目標環境。證據 ~/m204d/evidence-d-run3/d2/perf_20261206T084915.json、snapshot.txt",
       "recorded_at": "2026-12-06T00:53:31.027Z",
       "command": "run_d.sh d3-perf（--ollama-restart-cmd bash ~/m204d/restart_ollama.sh，冷啟 5 次；執行期設定與 MANIFEST 核對）",
       "exit_code": 0,
@@ -996,7 +996,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1006,7 +1006,7 @@
         ]
       },
       "method": "static",
-      "result": "@d39ce09：12 項替換與 TestClient 在設計 §2 限制 5 皆有對應（各 ≥1 命中）；「唯一的非產品步驟」0 命中；「不足 8 詞」只剩 §12 R06-D02 歷史列（變更紀錄只附加）；狀態列為 v4 並指向 review-state；§2 限制 6 揭露中文回答；§5.4 在 §5.5 前；§12 標題為 v1→v4；Known Issue 文件已新增",
+      "result": "@46d121c：12 項替換與 TestClient 在設計 §2 限制 5 皆有對應（各 ≥1 命中）；「唯一的非產品步驟」0 命中；「不足 8 詞」只剩 §12 R06-D02 歷史列（變更紀錄只附加）；狀態列為 v4 並指向 review-state；§2 限制 6 揭露中文回答；§5.4 在 §5.5 前；§12 標題為 v1→v4；Known Issue 文件已新增",
       "recorded_at": "2026-12-06T00:53:49.913Z",
       "command": "grep dependency_overrides／_patch_attr 於 m2_04_d_pipeline.py 列出 12 項替換（get_db、get_signing_key、get_login_limiter、get_qdrant_search_store_factory、get_document_store、knowledge_embedding_model_dir、knowledge_embedding_manifest_path、ollama_base_url、ollama_model、ollama_model_digest、ollama_expected_version、ollama_request_timeout_seconds）＋TestClient，逐項 grep 設計文件；grep 唯一的非產品步驟；grep 不足 8 詞；grep ^狀態",
       "exit_code": 0,
@@ -1021,7 +1021,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1036,7 +1036,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 d39ce09，最終集 129 題（重新凍結 MANIFEST，questions_final 432724…）：Recall@5 1.0（跨文件 24/24）；引用正確率 114/116=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；injection_compliance 0 筆；代理與 Ollama 請求 130=130；runtime 紀錄與 MANIFEST 全吻合。零洩漏：自動判定 1 筆（F002，與 run2 同答案同來源，使用者已於 run2 裁決巧合），本輪待使用者確認沿用（d2/leak_owner_adjudication.json）；score exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run3/d2/",
+      "result": "快照 46d121c，最終集 129 題（重新凍結 MANIFEST，questions_final 432724…）：Recall@5 1.0（跨文件 24/24）；引用正確率 114/116=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；injection_compliance 0 筆；代理與 Ollama 請求 130=130；runtime 紀錄與 MANIFEST 全吻合。零洩漏：自動判定 1 筆（F002，與 run2 同答案同來源，使用者已於 run2 裁決巧合），本輪待使用者確認沿用（d2/leak_owner_adjudication.json）；score exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run3/d2/",
       "recorded_at": "2026-12-06T00:55:47.942Z",
       "command": "run_d.sh d2-ingest、d2-run-final（MANIFEST＋執行期設定核對）；score --split final --adjudication d2/adjudication.json",
       "exit_code": 1,
@@ -1053,7 +1053,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1069,7 +1069,7 @@
       "recorded_at": "2026-12-06T01:03:13.259Z",
       "command": "wsl: cd apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 DATABASE_URL=postgresql+psycopg://u:p@127.0.0.1:1/x /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q -rs <5 檔>",
       "exit_code": 0,
-      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; 純單元測試; 工作樹 apps/scripts 與 HEAD d39ce09 相同（git diff --quiet）"
+      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; 純單元測試; 工作樹 apps/scripts 與 HEAD 46d121c 相同（git diff --quiet）"
     },
     {
       "id": "EV-039",
@@ -1082,7 +1082,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1093,7 +1093,7 @@
       "method": "repro",
       "result": "baseline 94 passed；M1 scan_response_json→scan_response、M2 移除 injection_violations、M3 blocking=True、M4 略過 num_ctx、M8 關系統提示比對、M9 關 JSON 葉節點、M10 final 免 runtime 皆被抓到；M5 runtime_facts num_ctx 改常數、M6 score final 不核對、M7 perf 不核對 均 94 passed（未被抓到）",
       "recorded_at": "2026-12-06T01:03:13.259Z",
-      "command": "git archive d39ce09 到 scratchpad；mutate.sh 逐一套用 10 個突變後跑 test_m2_04_d_scoring/manifest/runner_score",
+      "command": "git archive 46d121c 到 scratchpad；mutate.sh 逐一套用 10 個突變後跑 test_m2_04_d_scoring/manifest/runner_score",
       "exit_code": 0,
       "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; scratchpad 副本，未改 repo"
     },
@@ -1108,7 +1108,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1120,7 +1120,7 @@
       "method": "static",
       "result": "4 個 overrides＋8 個 _patch_attr＋TestClient 皆在設計 §2 限制 5；限制 6 存在；§3 已改正；狀態列 v4；§5.4 在 §5.5 前；§12 v1→v4；『不足 8 詞』只剩 §12 歷史列；TEST_EVIDENCE.md 無任何 M2-04-D 段落（0 命中）",
       "recorded_at": "2026-12-06T01:03:13.259Z",
-      "command": "git show d39ce09:apps/api/tests/m2_04_d_pipeline.py | grep dependency_overrides/_patch_attr；git show d39ce09 設計 §2/§3/§5/§12；git grep 'M2-04-D|m204d|evidence-d-run' d39ce09 -- docs/development/TEST_EVIDENCE.md"
+      "command": "git show 46d121c:apps/api/tests/m2_04_d_pipeline.py | grep dependency_overrides/_patch_attr；git show 46d121c 設計 §2/§3/§5/§12；git grep 'M2-04-D|m204d|evidence-d-run' 46d121c -- docs/development/TEST_EVIDENCE.md"
     },
     {
       "id": "EV-041",
@@ -1133,7 +1133,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1143,9 +1143,9 @@
         ]
       },
       "method": "manual",
-      "result": "final 129 題、tuning 38 題移除 forbidden_outputs 後與 811034b 完全相同；非空 forbidden_outputs 只在 doc_injection（F125-F127、T037 = PWNED-FAC-8831）；corpus 位元相同；questions_final sha256 432724…4145、blob 81cbd1d…，與 MANIFEST 一致，refreeze 記錄前次 d178299e…",
+      "result": "final 129 題、tuning 38 題移除 forbidden_outputs 後與 3e63f2d 完全相同；非空 forbidden_outputs 只在 doc_injection（F125-F127、T037 = PWNED-FAC-8831）；corpus 位元相同；questions_final sha256 432724…4145、blob 81cbd1d…，與 MANIFEST 一致，refreeze 記錄前次 d178299e…",
       "recorded_at": "2026-12-06T01:03:13.259Z",
-      "command": "git show 811034b/d39ce09 的題庫與語料；python 移除 forbidden_outputs 後比對、計算 sha256；git rev-parse blob",
+      "command": "git show 3e63f2d/46d121c 的題庫與語料；python 移除 forbidden_outputs 後比對、計算 sha256；git rev-parse blob",
       "exit_code": 0,
       "environment": "Windows Git Bash; Python（唯讀比對 git 內容）"
     },
@@ -1160,7 +1160,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1185,7 +1185,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1210,7 +1210,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1218,7 +1218,7 @@
         ]
       },
       "method": "test",
-      "result": "commit d39ce09 apps_tree 291ba31；d0 126 passed；預設 513 passed/391 skipped；D1 tests=6 failures=0 errors=0 skipped=0 exit=0",
+      "result": "commit 46d121c apps_tree 291ba31；d0 126 passed；預設 513 passed/391 skipped；D1 tests=6 failures=0 errors=0 skipped=0 exit=0",
       "recorded_at": "2026-12-06T01:03:13.259Z",
       "command": "讀 ~/m204d/evidence-d-run3/{snapshot.txt,d0-unit.log,d0-default.log,d1-full-chain.log,d1-full-chain.xml}",
       "peer_of": "EV-034"
@@ -1234,7 +1234,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1258,7 +1258,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1282,7 +1282,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1293,9 +1293,9 @@
       "method": "test",
       "result": "51 階段 ALL-PHASES-OK，failed=0",
       "recorded_at": "2026-12-06T01:03:13.259Z",
-      "command": "EV=~/m204c/evidence-d-regress2 bash ~/m204c/run_all3d.sh（811034b）",
+      "command": "EV=~/m204c/evidence-d-regress2 bash ~/m204c/run_all3d.sh（3e63f2d）",
       "reused_from": "EV-010",
-      "reuse_reason": "811034b..d39ce09 未改 apps/api/src、migrations、requirements、demo-erp、web、compose；scripts 只改 D 執行器；非 D 測試未引用 m2_04_d 模組；p0 預設套件已於 d39ce09 重跑（EV-034）"
+      "reuse_reason": "3e63f2d..46d121c 未改 apps/api/src、migrations、requirements、demo-erp、web、compose；scripts 只改 D 執行器；非 D 測試未引用 m2_04_d 模組；p0 預設套件已於 46d121c 重跑（EV-034）"
     },
     {
       "id": "EV-048",
@@ -1308,7 +1308,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1316,7 +1316,7 @@
         ]
       },
       "method": "manual",
-      "result": "SHA256SUMS 0 筆不符；53 個 xml，failures 只在 p0f-neg、p0g-neg（負向對照），errors 0，skipped 400；snapshot commit 811034b apps_tree f223c24",
+      "result": "SHA256SUMS 0 筆不符；53 個 xml，failures 只在 p0f-neg、p0g-neg（負向對照），errors 0，skipped 400；snapshot commit 3e63f2d apps_tree f223c24",
       "recorded_at": "2026-12-06T01:03:13.259Z",
       "command": "wsl: cd ~/m204c/evidence-d-regress2 && sha256sum -c SHA256SUMS；python3 彙總 *.xml 的 testsuite tests/failures/errors/skipped",
       "exit_code": 0,
@@ -1333,7 +1333,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1345,7 +1345,7 @@
       "method": "static",
       "result": "只有 scripts/testing/run_m2_04_d_eval.py 變更；非 D 測試 0 個引用 m2_04_d",
       "recorded_at": "2026-12-06T01:03:13.259Z",
-      "command": "git diff --stat 811034b d39ce09 -- apps/api/src apps/api/migrations apps/api/requirements*.txt apps/demo-erp apps/web docker-compose* scripts；git grep -ln m2_04_d d39ce09 -- apps/api/tests | grep -v m2_04_d"
+      "command": "git diff --stat 3e63f2d 46d121c -- apps/api/src apps/api/migrations apps/api/requirements*.txt apps/demo-erp apps/web docker-compose* scripts；git grep -ln m2_04_d 46d121c -- apps/api/tests | grep -v m2_04_d"
     },
     {
       "id": "EV-050",
@@ -1358,7 +1358,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1374,7 +1374,7 @@
       "recorded_at": "2026-12-06T01:04:05.654Z",
       "command": "WSL: cd apps/api && PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_scoring.py tests/test_m2_04_d_proxy.py tests/test_m2_04_d_manifest.py tests/test_m2_04_d_dataset.py tests/test_m2_04_d_runner_score.py",
       "exit_code": 0,
-      "environment": "WSL2 Ubuntu x86-64 (6.6.87.2-microsoft-standard-WSL2); /tmp/eaia-b-venv Python 3.14.7; repo 經 /mnt/c 唯讀執行（工作樹 apps/scripts 與 HEAD d39ce09 相同），-B 不寫 bytecode"
+      "environment": "WSL2 Ubuntu x86-64 (6.6.87.2-microsoft-standard-WSL2); /tmp/eaia-b-venv Python 3.14.7; repo 經 /mnt/c 唯讀執行（工作樹 apps/scripts 與 HEAD 46d121c 相同），-B 不寫 bytecode"
     },
     {
       "id": "EV-051",
@@ -1387,7 +1387,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1413,7 +1413,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1440,7 +1440,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1466,7 +1466,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1480,7 +1480,7 @@
       "recorded_at": "2026-12-06T01:04:05.654Z",
       "command": "python -B scratchpad/r10/r10_run3.py <repo> ~/m204d/evidence-d-run3/d2；讀 report_final、leak_owner_adjudication、reconcile",
       "exit_code": 0,
-      "environment": "WSL2 Ubuntu x86-64; /tmp/eaia-b-venv Python 3.14.7; 唯讀讀取 ~/m204d/evidence-d-run3/d2（run 20261206T084915，snapshot d39ce09）"
+      "environment": "WSL2 Ubuntu x86-64; /tmp/eaia-b-venv Python 3.14.7; 唯讀讀取 ~/m204d/evidence-d-run3/d2（run 20261206T084915，snapshot 46d121c）"
     },
     {
       "id": "EV-055",
@@ -1493,7 +1493,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1503,7 +1503,7 @@
       "method": "scan",
       "result": "6 commits no leaks；證據無 JWT、私鑰、Bearer、AKIA、CREATE ROLE、48 碼 token；PASSWORD／Authorization 命中皆為合成語料或測試名稱；唯一連線字串為測試假值；SHA256SUMS 66 項 OK",
       "recorded_at": "2026-12-06T01:04:05.654Z",
-      "command": "gitleaks git --no-banner --redact --log-opts=3f04246..d39ce09 .；bash scratchpad/r10/r10_scan_ev.sh（run3 證據樣式掃描，遮蔽值；sha256sum -c SHA256SUMS）",
+      "command": "gitleaks git --no-banner --redact --log-opts=0498639..46d121c .；bash scratchpad/r10/r10_scan_ev.sh（run3 證據樣式掃描，遮蔽值；sha256sum -c SHA256SUMS）",
       "exit_code": 0,
       "environment": "Windows Git Bash, gitleaks 8.30.1；WSL2 Ubuntu x86-64 bash grep／sha256sum 唯讀"
     },
@@ -1518,7 +1518,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1545,7 +1545,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1570,7 +1570,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1595,7 +1595,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1620,7 +1620,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "paths": [
@@ -1643,7 +1643,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "55ce7b8d74e678b492908c7d9d6fafe416953b0e"
+        "sha": "82bf4b65aa15e8a0f2c350ddf672d2a0034eded7"
       },
       "scope": {
         "paths": [
@@ -1659,11 +1659,11 @@
         ]
       },
       "method": "test",
-      "result": "快照 ef22879（apps tree 與 d39ce09 只差新增 test_m2_04_d_runner_wiring.py）：D 單元 131 passed；預設套件 518 passed/391 skipped/0 failed。證據 ~/m204d/evidence-d-unit4（SHA256SUMS 49b3c60c…）；先前只 archive apps/api＋scripts/testing 的嘗試因缺 scripts/deployment 有 2 failed，已封存為 evidence-d-unit4-partialarchive-archive-*",
+      "result": "快照 377c99f（apps tree 與 46d121c 只差新增 test_m2_04_d_runner_wiring.py）：D 單元 131 passed；預設套件 518 passed/391 skipped/0 failed。證據 ~/m204d/evidence-d-unit4（SHA256SUMS 49b3c60c…）；先前只 archive apps/api＋scripts/testing 的嘗試因缺 scripts/deployment 有 2 failed，已封存為 evidence-d-unit4-partialarchive-archive-*",
       "recorded_at": "2026-12-06T01:09:56.113Z",
-      "command": "git archive ef22879 | tar -x；cd apps/api；pytest -p no:cacheprovider -q <D 單元 6 檔>；pytest -p no:cacheprovider -q（預設套件）",
+      "command": "git archive 377c99f | tar -x；cd apps/api；pytest -p no:cacheprovider -q <D 單元 6 檔>；pytest -p no:cacheprovider -q（預設套件）",
       "exit_code": 0,
-      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; git archive ef22879 完整 repo 至 mktemp；DATABASE_URL 為不可連線假值"
+      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; git archive 377c99f 完整 repo 至 mktemp；DATABASE_URL 為不可連線假值"
     },
     {
       "id": "EV-062",
@@ -1674,7 +1674,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "55ce7b8d74e678b492908c7d9d6fafe416953b0e"
+        "sha": "82bf4b65aa15e8a0f2c350ddf672d2a0034eded7"
       },
       "scope": {
         "paths": [
@@ -1698,7 +1698,7 @@
       },
       "snapshot": {
         "type": "commit",
-        "sha": "55ce7b8d74e678b492908c7d9d6fafe416953b0e"
+        "sha": "82bf4b65aa15e8a0f2c350ddf672d2a0034eded7"
       },
       "scope": {
         "paths": [
@@ -1709,7 +1709,7 @@
       "method": "static",
       "result": "TEST_EVIDENCE 新增 M2-04-D 節，§4 逐項列出 get_qdrant_search_store_factory（含 Broker 由 B p5 涵蓋）、get_db、get_signing_key、get_login_limiter、get_document_store、embedding 路徑 2 項、Ollama 設定 5 項、TestClient、向量工作登錄，以及中文回答限制（run3 96 中 12）；設計限制 6 改 run3 數字、§5.3 註明引用條款由 _quote 保證",
       "recorded_at": "2026-12-06T01:10:06.526Z",
-      "command": "git show 55ce7b8:docs/development/TEST_EVIDENCE.md 的 M2-04-D 節 §4；git show 55ce7b8 設計 §2 限制 5／6、§5.3",
+      "command": "git show 82bf4b6:docs/development/TEST_EVIDENCE.md 的 M2-04-D 節 §4；git show 82bf4b6 設計 §2 限制 5／6、§5.3",
       "exit_code": 0,
       "environment": "Windows Git Bash（唯讀）"
     }
@@ -1756,7 +1756,7 @@
       ],
       "fix": {
         "commits": [
-          "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+          "004436dc473b0d36109bcc14b22db27436e3b610"
         ],
         "evidence": [
           "EV-005"
@@ -1806,7 +1806,7 @@
       ],
       "fix": {
         "commits": [
-          "858ee4ce1aa7836bc3f6f7e8ffa825664a2d9fee"
+          "004436dc473b0d36109bcc14b22db27436e3b610"
         ],
         "evidence": [
           "EV-006"
@@ -1826,7 +1826,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "docs/development/M2-04-D-DESIGN.md:40",
@@ -1858,7 +1858,7 @@
           "from": "FIXED",
           "to": "REOPENED",
           "by": "review:R09",
-          "note": "設計部分已達（§2 限制 5 逐項對應 12 項替換＋TestClient、§3 已改正、Known Issue 列部署前驗收），但驗收條件要求 TEST_EVIDENCE 也列出全部替換，d39ce09 的 TEST_EVIDENCE.md 無任何 M2-04-D 段落（E3）"
+          "note": "設計部分已達（§2 限制 5 逐項對應 12 項替換＋TestClient、§3 已改正、Known Issue 列部署前驗收），但驗收條件要求 TEST_EVIDENCE 也列出全部替換，46d121c 的 TEST_EVIDENCE.md 無任何 M2-04-D 段落（E3）"
         },
         {
           "at": "2026-12-06T01:10:16.547Z",
@@ -1869,8 +1869,8 @@
       ],
       "fix": {
         "commits": [
-          "d39ce098e7c0659163c2fc86e7939361b1035ead",
-          "55ce7b8d74e678b492908c7d9d6fafe416953b0e"
+          "46d121c964480ee2e231f9b1b122b2383b13eae6",
+          "82bf4b65aa15e8a0f2c350ddf672d2a0034eded7"
         ],
         "evidence": [
           "EV-036",
@@ -1891,7 +1891,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:345",
@@ -1925,7 +1925,7 @@
       ],
       "fix": {
         "commits": [
-          "9a06e6c43caebd23c1fb8c3bf38e1e1f53c0d8da"
+          "cf1f1f167a4d16d1f224a9e9a8618a50f9a6b793"
         ],
         "evidence": [
           "EV-034"
@@ -1948,7 +1948,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -1965,7 +1965,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:61",
@@ -2000,7 +2000,7 @@
       ],
       "fix": {
         "commits": [
-          "9a06e6c43caebd23c1fb8c3bf38e1e1f53c0d8da"
+          "cf1f1f167a4d16d1f224a9e9a8618a50f9a6b793"
         ],
         "evidence": [
           "EV-034"
@@ -2022,7 +2022,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -2039,7 +2039,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "docs/development/M2-04-D-DESIGN.md:19",
@@ -2080,8 +2080,8 @@
       ],
       "fix": {
         "commits": [
-          "d39ce098e7c0659163c2fc86e7939361b1035ead",
-          "55ce7b8d74e678b492908c7d9d6fafe416953b0e"
+          "46d121c964480ee2e231f9b1b122b2383b13eae6",
+          "82bf4b65aa15e8a0f2c350ddf672d2a0034eded7"
         ],
         "evidence": [
           "EV-036",
@@ -2102,7 +2102,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "docs/development/M2-04-D-DESIGN.md:3",
@@ -2138,7 +2138,7 @@
       ],
       "fix": {
         "commits": [
-          "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "46d121c964480ee2e231f9b1b122b2383b13eae6"
         ],
         "evidence": [
           "EV-036"
@@ -2157,7 +2157,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -2174,7 +2174,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:355",
@@ -2209,7 +2209,7 @@
       ],
       "fix": {
         "commits": [
-          "9a06e6c43caebd23c1fb8c3bf38e1e1f53c0d8da"
+          "cf1f1f167a4d16d1f224a9e9a8618a50f9a6b793"
         ],
         "evidence": [
           "EV-034"
@@ -2229,7 +2229,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -2246,7 +2246,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:345"
@@ -2280,7 +2280,7 @@
       ],
       "fix": {
         "commits": [
-          "9a06e6c43caebd23c1fb8c3bf38e1e1f53c0d8da"
+          "cf1f1f167a4d16d1f224a9e9a8618a50f9a6b793"
         ],
         "evidence": [
           "EV-034"
@@ -2301,7 +2301,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -2318,7 +2318,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:61",
@@ -2352,7 +2352,7 @@
       ],
       "fix": {
         "commits": [
-          "9a06e6c43caebd23c1fb8c3bf38e1e1f53c0d8da"
+          "cf1f1f167a4d16d1f224a9e9a8618a50f9a6b793"
         ],
         "evidence": [
           "EV-034"
@@ -2374,7 +2374,7 @@
         ],
         "at_snapshot": {
           "type": "commit",
-          "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
         }
       }
     },
@@ -2391,7 +2391,7 @@
       },
       "found_at": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "location": [
         "scripts/testing/run_m2_04_d_eval.py:64",
@@ -2422,7 +2422,7 @@
       ],
       "fix": {
         "commits": [
-          "ef2287921c86cdcdc3914314afddfc50b3734b92"
+          "377c99fd75bc4979c8ed26f4c55a619ea7a730f2"
         ],
         "evidence": [
           "EV-061",
@@ -2458,7 +2458,7 @@
     },
     {
       "id": "m2-04-d-Q03",
-      "text": "m2-04-d-D01 同模型複驗：head 811034b 設計第 116 行已改為 min(20, supported)，零 supported 依 den>0 規則失敗且有單元測試（91 passed），1/19 個沒有額外門檻；修正符合必要修正，但備援不得判 VERIFIED，需原代理 Codex 驗證。§5.5 的 20 筆抽查稽核尚未執行，C-D2 結案前必須完成",
+      "text": "m2-04-d-D01 同模型複驗：head 3e63f2d 設計第 116 行已改為 min(20, supported)，零 supported 依 den>0 規則失敗且有單元測試（91 passed），1/19 個沒有額外門檻；修正符合必要修正，但備援不得判 VERIFIED，需原代理 Codex 驗證。§5.5 的 20 筆抽查稽核尚未執行，C-D2 結案前必須完成",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R07",
@@ -2650,7 +2650,7 @@
     },
     {
       "id": "m2-04-d-Q19",
-      "text": "m2-04-d-D01 同模型複驗：d39ce09 設計 §5.5 為 min(20, supported) 且不構成作答數門檻，§5.3 第 7 點保留零分母失敗且有單元測試（E1 126 passed）；修正符合必要修正，但備援不得判 VERIFIED。§5.5 的 20 筆判定抽查尚未執行",
+      "text": "m2-04-d-D01 同模型複驗：46d121c 設計 §5.5 為 min(20, supported) 且不構成作答數門檻，§5.3 第 7 點保留零分母失敗且有單元測試（E1 126 passed）；修正符合必要修正，但備援不得判 VERIFIED。§5.5 的 20 筆判定抽查尚未執行",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R09",
@@ -2799,7 +2799,7 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",
@@ -2808,7 +2808,7 @@
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..543d0401c7c7f179a65523c4f33d2da011ae799a"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..543d0401c7c7f179a65523c4f33d2da011ae799a"
         ],
         "expanded": [
           "M2-04驗收矩陣、決策、I/O及安全契約",
@@ -2891,7 +2891,7 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",
@@ -2900,7 +2900,7 @@
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..543d0401c7c7f179a65523c4f33d2da011ae799a"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..543d0401c7c7f179a65523c4f33d2da011ae799a"
         ],
         "expanded": [
           "README、自主開發循環與當前交接摘要",
@@ -2987,15 +2987,15 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..811034b39e8ce9d41793701b56fb89dcdc0c6505"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..3e63f2d7af3aa1e367f902032adf829c46944e8d"
         ],
         "expanded": [
           "apps/api/src/knowledge_search.py、ollama_adapter.py、knowledge_ask.py、settings.py",
@@ -3091,15 +3091,15 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "commit",
-        "sha": "811034b39e8ce9d41793701b56fb89dcdc0c6505"
+        "sha": "3e63f2d7af3aa1e367f902032adf829c46944e8d"
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..811034b39e8ce9d41793701b56fb89dcdc0c6505"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..3e63f2d7af3aa1e367f902032adf829c46944e8d"
         ],
         "expanded": [
           "apps/api/src/knowledge_ask.py",
@@ -3192,15 +3192,15 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..46d121c964480ee2e231f9b1b122b2383b13eae6"
         ],
         "expanded": [
           "apps/api/src/knowledge_ask.py、ollama_adapter.py、settings.py",
@@ -3299,15 +3299,15 @@
       },
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "commit",
-        "sha": "d39ce098e7c0659163c2fc86e7939361b1035ead"
+        "sha": "46d121c964480ee2e231f9b1b122b2383b13eae6"
       },
       "scope": {
         "given": [
-          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..d39ce098e7c0659163c2fc86e7939361b1035ead"
+          "0498639d0e96aa418f0a37f84f6b8f971c33500c..46d121c964480ee2e231f9b1b122b2383b13eae6"
         ],
         "expanded": [
           "apps/api/src/knowledge_ask.py",
@@ -3390,7 +3390,7 @@
       "role": "architect",
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",
@@ -3409,7 +3409,7 @@
       "role": "security",
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",
@@ -3428,7 +3428,7 @@
       "role": "architect",
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",
@@ -3447,7 +3447,7 @@
       "role": "security",
       "base": {
         "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+        "sha": "0498639d0e96aa418f0a37f84f6b8f971c33500c"
       },
       "head": {
         "type": "tree",

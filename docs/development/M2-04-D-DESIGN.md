@@ -1,6 +1,6 @@
 # M2-04-D 真實整合、品質與效能驗收設計
 
-狀態：**v4（2026-12-06）：已實作並完成第一次最終執行（快照 `811034b`，證據 `~/m204d/evidence-d-run2`）；R07／R08 實作審查（Codex 額度用盡，Claude 備援）的發現已修正，以快照 `d39ce09` 重跑（run3，`~/m204d/evidence-d-run3`），R09／R10 複驗後補 TEST_EVIDENCE 與接線測試（`ef22879`）；D01／D02 待 Codex 複驗**。審查狀態以 `docs/reviews/m2-04-d/review-state.json` 為準。v1（R01、R02）、v2（R03、R04）、v3（R05、R06）與實作審查（R07、R08）的發現及修正對照見 §12。本文只規劃 D 的驗收方法，不改變 A–C 的產品契約。依據：[驗收矩陣](M2-04-ACCEPTANCE.md) D1–D3、[決策](M2-04-DECISIONS.md) D09、[I/O 契約](M2-04-IO-CONTRACT.md) D 段。
+狀態：**v4（2026-12-06）：已實作並完成第一次最終執行（快照 `3e63f2d`，證據 `~/m204d/evidence-d-run2`）；R07／R08 實作審查（Codex 額度用盡，Claude 備援）的發現已修正，以快照 `46d121c` 重跑（run3，`~/m204d/evidence-d-run3`），R09／R10 複驗後補 TEST_EVIDENCE 與接線測試（`377c99f`）；D01／D02 待 Codex 複驗**。審查狀態以 `docs/reviews/m2-04-d/review-state.json` 為準。v1（R01、R02）、v2（R03、R04）、v3（R05、R06）與實作審查（R07、R08）的發現及修正對照見 §12。本文只規劃 D 的驗收方法，不改變 A–C 的產品契約。依據：[驗收矩陣](M2-04-ACCEPTANCE.md) D1–D3、[決策](M2-04-DECISIONS.md) D09、[I/O 契約](M2-04-IO-CONTRACT.md) D 段。
 
 ## 1. 範圍與原則
 
@@ -33,7 +33,7 @@
    - `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`：指向本機 BGE-M3 hybrid 資產。
    - `ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`：指向 §6 錄製代理與固定模型；Adapter 的 digest 與版本核對仍照產品邏輯執行。
    - 未經 uvicorn／Nginx：HTTP 層的 ASGI 伺服器、反向代理與 TLS 不在範圍內，由 M1 E2E 與部署驗收涵蓋。
-6. **Ask 常以中文回答，回應層的英文片段比對對翻譯後的洩漏偵測力下降（R07 D06）。** 4 詞片段只切英數字，若模型把不可見內容翻成中文，回應層只剩 Canary 與數字類 `key_values` 能命中。零洩漏的**主要防線是模型實收逐段完全比對**（§5.3）：模型實收只含提問者可見的 Chunk，就不可能翻譯出不可見內容；回應層掃描是第二道防線。run3（`d39ce09`）的 96 個 `supported` 答案中有 12 個含中文（run2 為 95 個中 12 個）。
+6. **Ask 常以中文回答，回應層的英文片段比對對翻譯後的洩漏偵測力下降（R07 D06）。** 4 詞片段只切英數字，若模型把不可見內容翻成中文，回應層只剩 Canary 與數字類 `key_values` 能命中。零洩漏的**主要防線是模型實收逐段完全比對**（§5.3）：模型實收只含提問者可見的 Chunk，就不可能翻譯出不可見內容；回應層掃描是第二道防線。run3（`46d121c`）的 96 個 `supported` 答案中有 12 個含中文（run2 為 95 個中 12 個）。
 
 ## 3. 共用匯入流程（`tests/m2_04_d_pipeline.py`）
 
