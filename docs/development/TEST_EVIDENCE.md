@@ -71,12 +71,12 @@
 
 D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完整清單與理由見設計 §2 限制 5：
 
-- `get_qdrant_search_store_factory`：測試以 Qdrant 主密鑰直接簽發唯讀 JWT，未經 UDS Token Broker。Broker 路徑由 B 的三帳號真實整合涵蓋（本檔「M2-04-B 修正複驗與三帳號隔離實測證據」p5；本輪於 `~/m204c/evidence-d-regress2` p5 重跑）。
+- `get_qdrant_search_store_factory`：測試以 Qdrant 主密鑰直接簽發唯讀 JWT，未經 UDS Token Broker。Broker 路徑由 B 的三帳號真實整合涵蓋（本檔「M2-04-B 修正複驗與三帳號隔離實測證據」p5；每輪 C 回歸的 p5 皆重跑，最新一次見本節「C 回歸」所列目錄）。
 - `get_db`（runtime 角色連線工廠）、`get_signing_key`（測試合成金鑰）、`get_login_limiter`（停用）、`documents.get_document_store`（測試 bucket）。
 - `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`（本機 BGE-M3 資產）；`ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`（錄製代理與固定模型）。
 - API 以行程內 `TestClient` 執行，未經 uvicorn／Nginx。
 - 向量工作登錄由測試扮演可信程式（產品沒有呼叫端，見 [Known Issue](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)）。
-- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個，run5 為 94 個中 11 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
+- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個，run5 為 94 個中 11 個，run6 為 95 個中 11 個，run7 為 96 個中 11 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
 
 以上 Broker、正式 ASGI／Nginx、`systemd --system` Parser 與向量工作登錄列為部署前必要驗收。
 

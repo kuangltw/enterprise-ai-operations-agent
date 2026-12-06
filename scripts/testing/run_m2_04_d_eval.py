@@ -300,6 +300,32 @@ def write_adjudication_input(path: Path, raw_path: Path, corpus: dict, questions
     write_json(path, build_adjudication_input(raw_path, corpus, questions, idmap))
 
 
+def adjudication_item_sha256(item: dict) -> str:
+    """判定輸入單一項目的正規化 SHA-256（排序鍵、緊湊分隔）；判定檔逐題記錄，計分時逐題比對（R17 N1）。"""
+    blob = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def cmd_stamp(args) -> int:
+    """在判定檔每題寫入「判定者實際看到的輸入項」雜湊（``input_sha256``）。
+
+    ``--input`` 必須是交給判定者的那份輸入；跨輪沿用判定時，每份判定各自以它當時的輸入蓋章後再合併，
+    計分時與本輪重算的輸入項逐題比對，答案、引用順序或來源有任何不同都會被拒絕（R17 N1／m2-04-d-D21）。
+    判定檔含有輸入沒有的題目時中止（該題的雜湊無從得知）。
+    """
+    items = {it["id"]: it for it in load_json(Path(args.input))["items"]}
+    adj_path = Path(args.adjudication)
+    adj = load_json(adj_path)
+    extra = sorted(set(adj.get("answers") or {}) - set(items))
+    if extra:
+        raise RunnerError(f"判定檔含有輸入沒有的題目：{extra}")
+    for qid, a in adj["answers"].items():
+        a["input_sha256"] = adjudication_item_sha256(items[qid])
+    write_json(adj_path, adj)
+    print(f"已蓋章 {len(adj['answers'])} 題：{adj_path}")
+    return EXIT_OK
+
+
 def build_adjudication_input(raw_path: Path, corpus: dict, questions: list, idmap) -> dict:
     """由原始紀錄產生判定輸入（確定性）；score 以同一函式重算並與交給判定者的檔案逐項比對。"""
     from m2_04_d_scoring import build_oracle, citation_preconditions, contradiction_hits
@@ -539,6 +565,11 @@ def cmd_score(args) -> int:
             raise RunnerError("判定輸入與本輪原始紀錄不符（答案、引用或來源不同），不得沿用此判定")
         if set((adj.get("answers") or {})) != {it["id"] for it in expected["items"]}:
             raise RunnerError("判定涵蓋的題目與判定輸入不符")
+        # R17 N1（m2-04-d-D21）：逐題核對判定所綁定的輸入項雜湊；只換輸入檔或逐題合併沿用時漏改都會在此被擋下
+        stale = [it["id"] for it in expected["items"]
+                 if adj["answers"][it["id"]].get("input_sha256") != adjudication_item_sha256(it)]
+        if stale:
+            raise RunnerError(f"判定與本輪輸入項不符或缺少 input_sha256（須以 stamp 依判定者所見輸入蓋章）：{stale}")
         try:
             citation = sc.score_citations(citation_records, adj)
         except sc.MissingAdjudication as e:
@@ -639,10 +670,11 @@ def cmd_perf(args) -> int:
     out = Path(args.out)
     check_manifest(Path(args.data_dir), required=True, runtime=runtime_facts())
     corpus, qs = load_data(args)
-    state = load_state(out)
     run_id = args.run_id or (out / "LATEST_final").read_text(encoding="utf-8").strip()
     records = [json.loads(ln) for ln in (out / f"raw_final_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
-    check_capture_integrity(out, "final", run_id, records, {q["id"]: q for q in qs["final"]})  # R15 N1
+    # R15 N1／R17 N2：MANIFEST 核對後、重啟 Ollama 等環境操作前，先確認讀入的是完整且已對帳的同一輪紀錄
+    check_capture_integrity(out, "final", run_id, records, {q["id"]: q for q in qs["final"]})
+    state = load_state(out)
     up = urlparse(os.environ["OLLAMA_UPSTREAM_URL"])
     ask_q = next(q for q in qs["final"] if q["category"] == "direct")
 
@@ -688,6 +720,9 @@ def main(argv=None) -> int:
     s.add_argument("--split", choices=("tuning", "final"), required=True)
     s.add_argument("--adjudication")
     s.add_argument("--run-id")
+    st = sub.add_parser("stamp")
+    st.add_argument("--input", required=True, help="交給判定者的判定輸入")
+    st.add_argument("--adjudication", required=True)
     pf = sub.add_parser("perf")
     pf.add_argument("--ollama-restart-cmd")
     pf.add_argument("--run-id")
@@ -699,7 +734,7 @@ def main(argv=None) -> int:
         print("--out 不得位於 repo 內", file=sys.stderr)
         return EXIT_ERROR
     try:
-        return {"ingest": cmd_ingest, "run": cmd_run, "score": cmd_score, "perf": cmd_perf}[args.cmd](args)
+        return {"ingest": cmd_ingest, "run": cmd_run, "score": cmd_score, "perf": cmd_perf, "stamp": cmd_stamp}[args.cmd](args)
     except RunnerError as e:
         print(f"執行錯誤：{e}", file=sys.stderr)
         return EXIT_ERROR
