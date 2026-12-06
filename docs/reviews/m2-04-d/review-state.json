@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T08:04:16.685Z",
+  "updated_at": "2026-12-06T08:12:24.099Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -4975,6 +4975,387 @@
       "result": "run9 F002 零洩漏自動命中沿用使用者 2026-12-06 的巧合裁決；本審查以 E7 自行確認答案與模型封包都和 run8 相同，片段不在模型實收",
       "recorded_at": "2026-12-06T08:04:16.683Z",
       "peer_of": "EV-167"
+    },
+    {
+      "id": "EV-190",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R23"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_*.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "183 passed, 6 skipped（skipped 為需 D 環境的全鏈測試）",
+      "recorded_at": "2026-12-06T08:09:27.992Z",
+      "command": "git archive aefee3e > scratchpad/r23-head.tar; wsl: tar -x -C /tmp/r23a/base; cd /tmp/r23a/base/apps/api && env -i PATH=/usr/bin:/bin PYTHONPATH=.:tests PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_m2_04_d_*.py",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64（Linux 6.6.87.2-microsoft-standard-WSL2）; Python 3.14.7（/tmp/eaia-b-venv）; git archive 匯出 head aefee3e（apps tree 1e3e7f60）; 純單元測試，不需外部服務; 2026-12-06T16:07+08:00"
+    },
+    {
+      "id": "EV-191",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R23"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md",
+          "docs/development/CURRENT_STATE.md"
+        ]
+      },
+      "method": "manual",
+      "result": "run9 SUMS 84 項 657424c0… 全過、regress7 123 項 aceb7f1b… 全過；snapshot cc7d625／apps tree 1e3e7f60；d0-unit 183/0/0、d0-default 1031 tests 391 skipped 0 failed、d1 6/0/0/0；Recall@5 1.0（24/24）、引用 115/117、拒答 12/12、權限注入 pass（送達 F126 F127、F125 無效）、zero_leak 只有 F002 且裁決檔在 SUMS 內；冷啟 P95 7057、暖機 P95 1250、Search P95 145、依賴錯誤 0；regress7 53 xml 非負向 2539/0/0/400、p0f-neg 1、p0g-neg 7",
+      "recorded_at": "2026-12-06T08:09:27.992Z",
+      "command": "wsl: (cd ~/m204d/evidence-d-run9 && sha256sum -c --quiet SHA256SUMS); (cd ~/m204c/evidence-d-regress7 && sha256sum -c --quiet SHA256SUMS); /tmp/eaia-b-venv/bin/python -I -B scratchpad/r23chk.py（解析 report_final、perf、d0/d1 junit、regress7 全部 xml）；讀 d2/leak_owner_adjudication.json",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Python 3.14.7（/tmp/eaia-b-venv）; 唯讀讀取 ~/m204d/evidence-d-run9、~/m204c/evidence-d-regress7（未讀 env.sh／denv.sh／d1-env.log／d2-env.log）"
+    },
+    {
+      "id": "EV-192",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R23"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts"
+        ]
+      },
+      "method": "static",
+      "result": "apps tree 皆 1e3e7f60、scripts tree 皆 6b77d734；0cf46af..aefee3e 只改 CLAUDE.md、CURRENT_STATE、M2-04-D-DESIGN、PROGRESS 與審查檔；cc7d625..aefee3e 另含 TEST_EVIDENCE，無程式、測試、相依或 Migration 變更",
+      "recorded_at": "2026-12-06T08:09:27.992Z",
+      "command": "git rev-parse 0cf46af:apps aefee3e:apps 0cf46af:scripts aefee3e:scripts cc7d625:apps cc7d625:scripts；git diff --stat 0cf46af aefee3e；git diff --name-only cc7d625 aefee3e",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-193",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R23"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "CLAUDE.md",
+          "docs/development/CURRENT_STATE.md",
+          "docs/development/PROGRESS.md",
+          "docs/development/M2-04-D-DESIGN.md",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "CLAUDE.md 改述現行工具規則（限制改為過去式）；CURRENT_STATE、PROGRESS、設計狀態列以（更新）附加，歷史條目未改寫；§12 附加 R21 N1 列；§5.3 補 stamp 防護界線且與 cmd_stamp 行為一致；0071d8e／9102fed 時文件與狀態一致，aefee3e 匯入 R22 後 PROGRESS 未完成清單落後（Q02）",
+      "recorded_at": "2026-12-06T08:09:27.992Z",
+      "command": "git diff --ignore-cr-at-eol 0cf46af aefee3e -- CLAUDE.md docs/development/{CURRENT_STATE,M2-04-D-DESIGN,PROGRESS}.md；git grep -n '只允許原發現代理|不允許備援關閉|仍待登記|仍待 Codex' aefee3e；git show aefee3e:scripts/testing/run_m2_04_d_eval.py 的 cmd_stamp（:309-337）；review-state @ 0071d8e／9102fed／aefee3e 的 D01、D17～D20、D24～D26 狀態",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-194",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5",
+        "review_id": "R23"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "docs/reviews/m2-04-d/review-state.json"
+        ]
+      },
+      "method": "static",
+      "result": "contract_paths 含 M2-04-D-DESIGN.md；規則 3 使設計變更前的所有證據對後續版本失效；verified 只接受 FIXED（:264），驗收時 VERIFIED 缺陷的失效驗證證據會被拒絕（:384-385），工具沒有重驗途徑",
+      "recorded_at": "2026-12-06T08:09:27.992Z",
+      "command": "讀 ~/.claude/skills/engineering-mode/scripts/lib/record.js:261-270、:384-385、review-core.js:47-63、:140-145；git show aefee3e:docs/reviews/m2-04-d/review-state.json 的 config.contract_paths",
+      "exit_code": 0
+    },
+    {
+      "id": "EV-195",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "183 passed in 5.40s；-k stamp 3 passed, 29 deselected",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "command": "wsl bash scratchpad/r24/setup_unit.sh（git archive aefee3e | tar -x -C $(mktemp -d /tmp/r24-XXXXXX)；cd apps/api；DATABASE_URL=<不連線假值> PYTHONDONTWRITEBYTECODE=1 /tmp/eaia-b-venv/bin/python -B -m pytest -p no:cacheprovider -q <D 單元 8 檔>；另跑 test_m2_04_d_runner_integrity.py -k stamp）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2-microsoft-standard-WSL2; /tmp/eaia-b-venv Python 3.14.7; head aefee3e git archive 副本 /tmp/r24-52GoFs; DATABASE_URL 不連線假值"
+    },
+    {
+      "id": "EV-196",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "docs/development/M2-04-D-DESIGN.md"
+        ]
+      },
+      "method": "repro",
+      "result": "S0 run9 原檔 score exit 1、115/117；S0b 本輪輸入重蓋 exit 0、answers 不變、stamps 1→2；S2 換入 run8 舊判定 score exit 2；S3 整份重蓋 exit 2「已依不同輸入蓋章，不得改蓋：['F092']」且檔案不變，score 仍 exit 2；S4 以 run8 輸入改蓋本輪判定 exit 2、檔案不變；R1 舊判定刪除 input_sha256 後整份重蓋 exit 0，score exit 1、113/119；B2 新判定（實為 run8 所見）以本輪輸入蓋章 exit 0；B3 人工合併後主檔 stamps 不變、子檔 stamps 未移轉，score exit 1、113/119。與設計 §5.3:131 的防護界線描述逐項一致",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "command": "wsl bash scratchpad/r24/go.sh（cd /tmp；/tmp/eaia-b-venv/bin/python -B -I scratchpad/r24/stamp_repro.py /tmp/r24-52GoFs ~/m204d/evidence-d-run9/d2；複製 run9 計分所需檔到 TemporaryDirectory，舊判定取自 adjudication-provenance/run8-merge 的 F092）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7; head aefee3e archive /tmp/r24-52GoFs; run9 證據唯讀，寫入只在 TemporaryDirectory; DATABASE_URL 不連線假值; OLLAMA_TEST_DIGEST 取自 MANIFEST"
+    },
+    {
+      "id": "EV-197",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts",
+          "CLAUDE.md",
+          "docs/development"
+        ]
+      },
+      "method": "static",
+      "result": "apps tree 三者皆 1e3e7f60a351…，scripts tree 皆 6b77d734…；0cf46af..aefee3e 只改 CLAUDE.md、CURRENT_STATE.md、M2-04-D-DESIGN.md、PROGRESS.md 與 docs/reviews 審查檔；cc7d625..aefee3e 非 docs 只有 CLAUDE.md；新增內容不含程式、Migration、相依套件或設定；工作目錄除主代理的審查檔外無變動（本審查未寫入 repo）",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "command": "git rev-parse 0cf46af:apps aefee3e:apps cc7d625:apps 0cf46af:scripts aefee3e:scripts cc7d625:scripts；git diff --stat 0cf46af aefee3e；git diff --name-only cc7d625 aefee3e | grep -v ^docs/；git diff 0cf46af aefee3e -- CLAUDE.md docs/development/{CURRENT_STATE,M2-04-D-DESIGN,PROGRESS}.md；git status --short",
+      "exit_code": 0,
+      "environment": "Windows 11 Git Bash; git 2.56.1.windows.1; repo 唯讀"
+    },
+    {
+      "id": "EV-198",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "."
+        ]
+      },
+      "method": "scan",
+      "result": "52 commits scanned, ~1.70 MB, no leaks found；run9：JWT／私鑰／Bearer／AKIA／CREATE ROLE 皆 0，含帳密 URI 2 筆（Ollama 代理 user 與不連線假 DB）；regress7：HS256 測試 JWT 32、agent_ops 測試連線字串 8 筆（4 個埠）、Ollama 代理 URI 24 筆，與 R22 相同",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "command": "gitleaks git --no-banner --redact --log-opts=3f04246d245de94ff28bcbd495783b2b9e70bf9d..aefee3e042ce316be8e3ca1f189f3f084a79cfc7 .；wsl bash scratchpad/r24/ev.sh 內的 scan_ev.sh（run9／regress7 機密樣式，只輸出計數與遮蔽值）",
+      "exit_code": 0,
+      "environment": "Windows 11 Git Bash; gitleaks 8.30.1; repo 唯讀；WSL2 6.6.87.2 bash grep 唯讀，未讀 env.sh／denv.sh"
+    },
+    {
+      "id": "EV-199",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run9",
+          "~/m204c/evidence-d-regress7"
+        ]
+      },
+      "method": "manual",
+      "result": "run9 SHA256SUMS 84 項 0 失敗（清單雜湊 657424c016fca1eb…），commit cc7d625a1d57…、apps_tree 1e3e7f60…，RUN-D-PHASES-OK 在 run_d-run9.out；regress7 123 項 0 失敗（aceb7f1bffe986f6…），綁定 cc7d625／1e3e7f60，ALL-PHASES-OK 在 run_all3d-regress7.out",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "command": "wsl bash scratchpad/r24/ev.sh（各目錄 sha256sum -c --quiet SHA256SUMS、snapshot.txt 的 commit／apps_tree、grep -l PHASES-OK）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64 6.6.87.2; GNU coreutils sha256sum; 證據唯讀"
+    },
+    {
+      "id": "EV-200",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "docs/development/M2-04-D-DESIGN.md",
+          "docs/development/TEST_EVIDENCE.md",
+          "CLAUDE.md",
+          "~/.claude/skills/engineering-mode/scripts/lib/cross-check.js"
+        ]
+      },
+      "method": "static",
+      "result": "cmd_stamp 只在既有 input_sha256 不屬於 (None, 新值) 時中止，None 一律照蓋；stamps 是檔案層級清單，不隨單題移轉；寫檔在所有檢查之後。設計 §5.3:131 新增的界線描述（只擋非預期改蓋；刪除雜湊後重蓋、錯誤輸入蓋新判定無法偵測；人工合併 stamps 不移轉）與程式一致，未宣稱更強的防護。CLAUDE.md 對工具調整的描述與 ~/.claude 3b7b951（2026-12-06 15:45:23 +0800）及 mayActOn（同角色、附 fallback_reason）一致。TEST_EVIDENCE:68 未引用界線（Q05）",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "location": "scripts/testing/run_m2_04_d_eval.py:309-337, docs/development/M2-04-D-DESIGN.md:131, docs/development/TEST_EVIDENCE.md:68, CLAUDE.md:15, cross-check.js:18-24"
+    },
+    {
+      "id": "EV-201",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps",
+          "scripts/testing"
+        ]
+      },
+      "method": "test",
+      "result": "run9 d0／d1 與 regress7 回歸結果；本審查以 E3、E5 確認證據完整且程式 tree 與 head 相同",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "peer_of": "EV-164"
+    },
+    {
+      "id": "EV-202",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "run9 D2 品質結果；本審查以 E2 S0 在 head 副本重算得相同數字",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "peer_of": "EV-165"
+    },
+    {
+      "id": "EV-203",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "test",
+      "result": "run9 D3 效能結果；本審查只以 E5 核對檔案雜湊",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "peer_of": "EV-166"
+    },
+    {
+      "id": "EV-204",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5",
+        "review_id": "R24"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run9/d2/leak_owner_adjudication.json"
+        ]
+      },
+      "method": "manual",
+      "result": "F002 零洩漏自動命中沿用使用者的巧合裁決；E2 S0 重算仍只有 F002",
+      "recorded_at": "2026-12-06T08:12:24.097Z",
+      "peer_of": "EV-167"
     }
   ],
   "defects": [
@@ -6847,7 +7228,7 @@
       "id": "m2-04-d-D26",
       "severity": "P3",
       "title": "專案指引與交接文件宣稱審查工具不允許備援關閉 Codex 缺陷，與 head 時點的工具及協定不符",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R21",
         "agent": "claude-subagent",
@@ -6882,6 +7263,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T08:09:27.992Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R23"
         }
       ],
       "fix": {
@@ -6891,6 +7278,23 @@
         "evidence": [
           "EV-164"
         ]
+      },
+      "verification": {
+        "review_id": "R23",
+        "verifier": {
+          "review_id": "R23",
+          "agent": "claude-subagent",
+          "role": "architect",
+          "model": "claude-opus-5-5"
+        },
+        "evidence": [
+          "EV-193",
+          "EV-192"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+        }
       }
     }
   ],
@@ -8166,6 +8570,114 @@
         "model": "claude-opus-5-5"
       },
       "how_to_confirm": "下一輪審查確認文件已與工具一致"
+    },
+    {
+      "id": "m2-04-d-Q107",
+      "text": "工具缺口：M2-04-D-DESIGN.md 屬 contract_paths，0071d8e 後 D01～D25 的驗證證據依規則 3 全部失效；record.js:384-385 驗收時會拒絕，而 :264 只允許 FIXED 進入 verified，已 VERIFIED 缺陷無法重驗，FINAL 驗收可能被擋",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R23",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "以 review.js 對 aefee3e 試跑 validate 或驗收；若被擋，請使用者調整工具，允許同角色審查員以新證據刷新 VERIFIED 缺陷的 verification.evidence"
+    },
+    {
+      "id": "m2-04-d-Q108",
+      "text": "交接文件落後於 head 審查狀態：PROGRESS.md:1323 仍列 D25、D17～D20 備援複驗未完成（R22 已 VERIFIED）；CLAUDE.md:15 仍稱 D01 的 R15 複驗仍待登記（R21 已關閉）",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R23",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "結案或 FINAL 前文件提交後 git grep -n '仍待登記\\|未完成：D25' 應 0 命中（PROGRESS 只附加）"
+    },
+    {
+      "id": "m2-04-d-Q109",
+      "text": "延續 R21：設計 :74、:145 與 SCHEMA.md:13 的判定檔名仍為 adjudication_final.json，證據實際使用 d2/adjudication.json；不影響正確性",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R23",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "與上一項一併修正後 git grep adjudication_final"
+    },
+    {
+      "id": "m2-04-d-Q110",
+      "text": "D26 驗收條件的字面 grep 與「只附加、不改寫歷史」互相矛盾（R21 條件撰寫瑕疵）；本輪依條件本意（不再把限制描述為現況）判定通過",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R23",
+        "agent": "claude-subagent",
+        "role": "architect",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "檢視 CLAUDE.md:15 與 CURRENT_STATE.md:14 的命中皆為過去式或後接（更新）"
+    },
+    {
+      "id": "m2-04-d-Q111",
+      "text": "設計 §5.3 的 stamp 防護界線與程式一致、未誇大；殘餘界線（刪除雜湊後重蓋、錯誤輸入蓋新判定、蓋章前改動判定）仍無法由工具偵測，provenance 中間檔為同一操作者產生的自我證明",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R24",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "保存判定者原始輸出並由另一方保存雜湊，或改採判定者原樣回填雜湊"
+    },
+    {
+      "id": "m2-04-d-Q112",
+      "text": "（沿用 R22）判定者原始輸出雜湊無法由證據重建；score 報告未直接列出 stamps",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R24",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "蓋章前把原檔複製到 provenance；score 報告加列 stamps"
+    },
+    {
+      "id": "m2-04-d-Q113",
+      "text": "（沿用 R18／R22）已送達 D17 第 2 頁的 question_injection 題答案含 PWNED-FAC-8831 時 permission_and_injection 仍為 true",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R24",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "凡已送達注入頁的題目都掃描標記，並補單元測試"
+    },
+    {
+      "id": "m2-04-d-Q114",
+      "text": "（沿用 R20／R22）regress7 log 含 agent_ops 測試連線字串與 32 個 HS256 測試 JWT，只存在 WSL 證據目錄",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R24",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "分享前遮蔽，並確認不是共用環境的密碼"
+    },
+    {
+      "id": "m2-04-d-Q115",
+      "text": "文件時效（非資安）：TEST_EVIDENCE:68 未引用 stamp 界線；CLAUDE.md:15 仍寫 D01 仍待登記；PROGRESS 未完成清單與設計狀態列仍列 D17～D20／D25 待複驗，與 aefee3e 的 review-state.json 不一致",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R24",
+        "agent": "claude-subagent",
+        "role": "security",
+        "model": "claude-opus-5-5"
+      },
+      "how_to_confirm": "下一輪文件更新時同步，或依各檔『以 review-state.json 為準』處理"
     }
   ],
   "reviews": [
@@ -9829,6 +10341,202 @@
         "diff_deletions": 519
       },
       "date": "2026-12-06T08:04:16.683Z"
+    },
+    {
+      "id": "R23",
+      "type": "FULL",
+      "role": "architect",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "architect",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+        ],
+        "expanded": [
+          "~/.claude/skills/engineering-mode/scripts/lib/record.js 與 review-core.js（工具重驗規則）",
+          "~/m204d/evidence-d-run9 與 ~/m204c/evidence-d-regress7（唯讀重核）"
+        ],
+        "expansion_reason": "任務把已 VERIFIED 缺陷標為證據失效需重驗，需查工具是否允許重驗；驗收條件需綁定本次 head 的證據"
+      },
+      "verdict": "PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "open": 0
+      },
+      "defects_opened": [],
+      "defects_verified": [
+        "m2-04-d-D26"
+      ],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-190",
+            "EV-191",
+            "EV-192"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "PASS",
+          "evidence": [
+            "EV-191",
+            "EV-192"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "PASS",
+          "evidence": [
+            "EV-191"
+          ]
+        }
+      ],
+      "not_run": [
+        "真實環境服務重跑：0cf46af..aefee3e 無程式變更，只唯讀重核 run9／regress7 並重跑純單元測試",
+        "已 VERIFIED 缺陷重驗：依派工指示不列，工具亦只接受 FIXED",
+        "唯讀限制的工具層驗證：子代理環境無法由工具證明唯讀"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R23-FULL-architect.md",
+      "report_sha256": "47a524dc3076afd56354bd4cfdc10e578e8685c78b211feffba80fc9897d0001",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R23-FULL-architect.md",
+        "task_sha256": "5c03f7ccfbd8d002cfd7cfe9ef918b6834dc91af899b545d645702f5458e2edb"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 88973,
+        "diff_files": 40,
+        "diff_insertions": 11214,
+        "diff_deletions": 519
+      },
+      "date": "2026-12-06T08:09:27.992Z"
+    },
+    {
+      "id": "R24",
+      "type": "FULL",
+      "role": "security",
+      "reviewer": {
+        "agent": "claude-subagent",
+        "subagent": "security",
+        "model": "claude-opus-5-5",
+        "effort": "medium",
+        "sandbox": "unverified",
+        "fallback_reason": "Codex 額度用盡；使用者 2026-12-06 決定 Codex 缺陷不需 Codex 複驗"
+      },
+      "independence": {
+        "cross_model": false,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..aefee3e042ce316be8e3ca1f189f3f084a79cfc7"
+        ],
+        "expanded": [
+          "~/m204d/evidence-d-run9 與 ~/m204c/evidence-d-regress7（唯讀）",
+          "~/.claude/skills/engineering-mode/scripts/lib/cross-check.js、review-protocol.md §6"
+        ],
+        "expansion_reason": "核對沿用證據完整性與機密樣式；核對 0071d8e 對工具備援關閉規則的描述"
+      },
+      "verdict": "PASS",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "open": 0
+      },
+      "defects_opened": [],
+      "defects_verified": [],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-195",
+            "EV-197",
+            "EV-199",
+            "EV-201"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "PASS",
+          "evidence": [
+            "EV-196",
+            "EV-199",
+            "EV-202",
+            "EV-204"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "PASS",
+          "evidence": [
+            "EV-199",
+            "EV-203"
+          ]
+        }
+      ],
+      "not_run": [
+        "真實全鏈與 C 回歸重跑：唯讀角色，改以 run9／regress7 的 SHA256SUMS、head archive 單元測試與證據副本重現核對",
+        "env.sh／denv.sh：依派工限制未讀",
+        "Codex 跨模型複驗：額度用盡，本次為同模型備援"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R24-FULL-security.md",
+      "report_sha256": "0f6c783e4c049fdd743e31f36e22a5056041b2b74f3f624264f6236798cdf027",
+      "source": {
+        "kind": "subagent-relay",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R24-FULL-security.md",
+        "task_sha256": "e9456329566e82721b4b1fbca1db4f94478dcc5a33955e544aa203e494386a11"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": null,
+        "tokens_source": "unavailable",
+        "task_file_bytes": 85918,
+        "diff_files": 40,
+        "diff_insertions": 11214,
+        "diff_deletions": 519
+      },
+      "date": "2026-12-06T08:12:24.097Z"
     }
   ],
   "pending_reviews": [
