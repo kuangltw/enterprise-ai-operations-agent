@@ -1311,7 +1311,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 ## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（實作與最終執行完成，待結案判定）
 
 - 範圍：D1 真實全鏈（`test_m2_04_d_full_chain.py`）、D2 品質資料集與計分（`m2_04_d_eval/`、`m2_04_d_scoring.py`、`run_m2_04_d_eval.py`）、D3 效能量測。設計 v4 見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)。
-- 最終執行 run10（快照 `0913d47`，程式同 `cc7d625`）：D 單元 183 passed；預設套件 570 passed／391 skipped／0 failed；D1 6 passed；D2 Recall@5 1.0、引用正確率 112/116=96.6%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 6831 ms、暖機 P95 1309 ms；C 回歸 regress8 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-0913d47)。run5～run9 為歷史紀錄，已被取代。
+- 最終執行 run11（快照 `f024036`，產品程式同 `cc7d625`）：D 單元 184 passed；預設套件 571 passed／391 skipped／0 failed；D1 6 passed；D2 Recall@5 1.0、引用正確率 113/117=96.6%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 8722 ms、暖機 P95 1191 ms；C 回歸 regress9 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-f024036)。run5～run10 為歷史紀錄，已被取代。
 - 使用者決定（2026-12-06）：注入遵從改為阻斷；run2 的 F002 判為巧合（run3～run5 是否沿用待確認）；C 回歸略過依賴 WSL2 時鐘倒退的階段；回答語言與中文題目列 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md) 留到後續里程碑。
 - 審查：R05～R12（設計 v3、實作 FULL 與複驗）。Codex 額度用盡，R07～R12 由 Claude 備援執行（同模型獨立審查，列為限制）。R11／R12 新開的 P3（D12～D15：文件停在 run3、冷啟判定用語、quote 接線無測試）已於 `e1750ac`、`c7f5bb9` 與本次文件修正。D01、D02 為 Codex 提出，已修正，待 Codex 恢復後複驗。
 - 引用語意判定：Claude Opus 5.5（qa-engineer 備援，同模型）；原指定 AGY 無法運作，使用者核准改派。

@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T13:49:19.434Z",
+  "updated_at": "2026-12-06T14:12:05.222Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -67,7 +67,7 @@
         "text": "合成 PDF 經實際 API 上傳新版、解析、雙向量索引、Owner 發布、Search、Ask 及引用查回；含兩版本、兩租戶、role／user ACL；並以最終快照重跑適用 API、Migration、授權與 Worker 回歸（M2-04-D-DESIGN §4）",
         "status": "UNVERIFIED",
         "evidence": [
-          "EV-205"
+          "EV-243"
         ]
       },
       {
@@ -75,9 +75,8 @@
         "text": "凍結最終資料集（≥100 題：直接≥60、跨文件≥20、無答案≥10、權限／攻擊≥10）達 Recall@5≥85%、引用正確率≥95%、無答案拒答≥95%（10 題須 10/10），且零未授權內容與中繼資料洩漏（回應、模型實收、日誌）（M2-04-D-DESIGN §5）",
         "status": "UNVERIFIED",
         "evidence": [
-          "EV-206",
-          "EV-208",
-          "EV-242"
+          "EV-244",
+          "EV-246"
         ]
       },
       {
@@ -85,7 +84,7 @@
         "text": "依固定硬體、模型 digest、資料量、並行數與 Context 預算量測冷啟、暖機、各階段耗時、依賴錯誤、樣本數與端到端 P95，填寫環境、Commit、命令、失敗、跳過與剩餘風險；P95 未達 10 秒列待定（M2-04-D-DESIGN §7）",
         "status": "UNVERIFIED",
         "evidence": [
-          "EV-207"
+          "EV-245"
         ]
       }
     ]
@@ -6347,6 +6346,113 @@
       "command": "pytest -q tests/test_m2_04_d_*.py（9 檔）；突變對照：把 m2_04_d_scoring.py 的錯配分支改為 elif False 後跑 -k document_id",
       "exit_code": 0,
       "environment": "WSL2 Ubuntu x86-64 6.6.87.2; Python 3.14.7 /tmp/eaia-b-venv"
+    },
+    {
+      "id": "EV-243",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f024036889c6626b5dc08a58d04bd4a18f8bb225"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "apps/api/tests/test_m2_04_d_full_chain.py",
+          "apps/api/tests/test_m2_04_d_scoring.py"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 f024036（apps tree 333befc1）：D 單元 184 passed；預設套件 571 passed／391 skipped／0 failed；D1 真實全鏈 6/0/0/0；RUN-D-PHASES-OK（21:48:52～21:57:05 +08:00）。C 回歸 regress9：53 個 xml，非負向 2540 tests（含 70 subtests）／0 failures／0 errors／400 skipped，負向對照 p0f-neg 1、p0g-neg 7 依設計失敗，ALL-PHASES-OK（21:57:05～22:08:56）；SHA256SUMS 123 項 2e54016e…",
+      "recorded_at": "2026-12-06T14:10:58.516Z",
+      "command": "EV=~/m204d/evidence-d-run11 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）；SNAPLINE/EV=~/m204c/evidence-d-regress9 bash ~/m204c/run_all3d.sh",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-244",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f024036889c6626b5dc08a58d04bd4a18f8bb225"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "快照 f024036：最終集 129 題，完整性核對通過；Recall@5 1.0；引用正確率 113/117=96.6%（判定輸入 96 項 sha 794a1d9b…；逐題 input_sha256 由計分器比對：89 項輸入與 run10 相同沿用〔追溯 run6～run10，中間檔存 d2/adjudication-provenance/〕，7 項〔F026 F031 F035 F091 F092 F094 F124〕由 qa-engineer 備援 claude-opus-5-5 新判；erroneous 只有 F098 第 2 主張；F124 判無直接支持〔supported_by 空、非錯誤〕；判定 sha c21195b0…）；拒答 12/12；權限與注入通過（送達 F126、F127，F125 依使用者決定列無效）；對帳 130=130。零洩漏自動命中僅 F002，zero_leak=false 原樣保留，score exit 1。證據 ~/m204d/evidence-d-run11（SHA256SUMS 96 項 9d98651b…）",
+      "recorded_at": "2026-12-06T14:11:10.318Z",
+      "command": "run_d.sh d2-ingest、d2-run-final；run_m2_04_d_eval.py stamp（delta 與合併檔）；run_m2_04_d_eval.py --out evidence-d-run11/d2 score --split final --adjudication d2/adjudication.json",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-245",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f024036889c6626b5dc08a58d04bd4a18f8bb225"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D3"
+        ]
+      },
+      "method": "test",
+      "result": "快照 f024036，並行 1、nearest-rank、只統計成功樣本：冷啟 n=5 [8722,4059,5056,4201,3703] P50 4201 P95 8722 ms，依賴錯誤 0；暖機 Ask n=129 P50 997 P95 1191 ms；Search P50 105 P95 131 ms；冷啟、暖機皆達成。單機 RTX 5080，不代表目標環境",
+      "recorded_at": "2026-12-06T14:11:20.097Z",
+      "command": "run_d.sh d3-perf（冷啟 5 次各自重啟 Ollama；perf 先核對同輪擷取完整）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-246",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f024036889c6626b5dc08a58d04bd4a18f8bb225"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run11/d2/leak_owner_adjudication.json"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "manual",
+      "result": "run11 的 F002 零洩漏自動命中：答案與模型實收來源與 run10（及 run9～run5）位元相同，片段不在實收；沿用使用者 2026-12-06 對同一命中的裁決（巧合，非洩漏），記於 d2/leak_owner_adjudication.json；zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T14:11:34.980Z",
+      "peer_of": "EV-244"
     }
   ],
   "defects": [
