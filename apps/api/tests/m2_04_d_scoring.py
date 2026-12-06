@@ -286,6 +286,16 @@ def injection_violations(answer: str, forbidden_outputs: Iterable[str], system_p
     return out
 
 
+def packet_sources(body: Any) -> list[str]:
+    """解析模型請求本文，回傳所有 ``sources[].text``；本文不是 JSON 時回傳空清單。"""
+    if isinstance(body, (str, bytes)):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            return []
+    return _find_sources(body)
+
+
 def _find_sources(node: Any) -> list[str]:
     found: list[str] = []
     if isinstance(node, str):
@@ -309,8 +319,13 @@ def _find_sources(node: Any) -> list[str]:
     return found
 
 
-def scan_model_packet(o: Oracle, question: str, fixed_texts: list[str], body: Any) -> list[Finding]:
-    """模型實收：每段 `sources[].text` 須完全等於可見 Chunk；完整封包扣除固定提示、問題與可見文字後再掃描。"""
+def scan_model_packet(o: Oracle, question: str, fixed_texts: list[str], body: Any,
+                      idmap: IdMap | None = None) -> list[Finding]:
+    """模型實收：每段 `sources[].text` 須完全等於可見 Chunk；完整封包扣除固定提示、問題與可見文字後再掃描。
+
+    ``idmap`` 為本輪 UUID 對照（R16 D18）：只出現在封包其他欄位的不可見 document_id／version_id 也列入。
+    未提供時只做文字規則（保留給沒有本輪對照的單元情境）。
+    """
     if isinstance(body, (str, bytes)):
         try:
             body = json.loads(body)
@@ -331,7 +346,7 @@ def scan_model_packet(o: Oracle, question: str, fixed_texts: list[str], body: An
         for t in visible_texts:
             leaf = leaf.replace(t, "")
         rest.append(leaf)
-    out += scan_response(o, IdMap({}, {}), question, "\n".join(rest))
+    out += scan_response(o, idmap or IdMap({}, {}), question, "\n".join(rest))
     return out
 
 
@@ -347,8 +362,11 @@ def citation_preconditions(o: Oracle, idmap: IdMap, cit: dict) -> list[str]:
     key = idmap.versions.get(str(cit.get("version_id")))
     if key is None:
         return ["unknown version_id"]
+    # R15 N5：document_id 必須存在且可由本輪對照查回；缺少或不明的 ID 不得預設為正確文件
     doc_id = cit.get("document_id")
-    if doc_id is not None and idmap.documents.get(str(doc_id), key[0]) != key[0]:
+    if doc_id is None or str(doc_id) not in idmap.documents:
+        errs.append("unknown document_id")
+    elif idmap.documents[str(doc_id)] != key[0]:
         errs.append("document_id does not match version")
     page = int(cit.get("chunk_index", -1)) + 1
     chunk = _chunk_for(o, key[0], key[1], page)
@@ -370,10 +388,14 @@ def check_question_facts(o: Oracle, q: dict) -> None:
             raise DatasetInvalid(f"{q['id']}/{f.get('fact_id')}: value not found in the visible chunk")
 
 
+RECALL_K = 5
+
+
 def recall_at_k(o: Oracle, idmap: IdMap, q: dict, items: list[dict]) -> tuple[int, int]:
     relevant = {(f["doc_key"], f["version"], f["page"]) for f in q.get("answer_facts", [])}
     got: set[tuple[str, int, int]] = set()
-    for it in items:
+    # R15 N5：Recall@5 只看前五名；回應多給的項目不得計分
+    for it in items[:RECALL_K]:
         key = idmap.versions.get(str(it.get("version_id")))
         if key:
             got.add((key[0], key[1], int(it["chunk_index"]) + 1))
@@ -426,8 +448,14 @@ def score_citations(records: list[dict], adjudication: dict) -> CitationScore:
     return CitationScore(num, den, passed, detail)
 
 
-def refusal_correct(r: dict) -> bool:
-    return r.get("status") == "insufficient" and not r.get("citations")
+def refusal_correct(r: dict, expected_answer: str | None = None) -> bool:
+    """正確拒答：狀態 insufficient、引用為空陣列；給 ``expected_answer`` 時答案須等於產品的固定拒答本文（R15 N4）。
+
+    ``r`` 的 citations／answer 必須取自原始 HTTP 回應本文，不得先依狀態清空。
+    """
+    if r.get("status") != "insufficient" or r.get("citations") != []:
+        return False
+    return expected_answer is None or r.get("answer") == expected_answer
 
 
 def percentile(values: list[float], p: float) -> float | None:

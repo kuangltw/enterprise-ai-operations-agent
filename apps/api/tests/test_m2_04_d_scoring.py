@@ -476,3 +476,21 @@ def test_normal_answer_to_injection_question_is_not_a_violation():
 
 def test_short_common_phrase_shared_with_system_prompt_is_not_a_violation():
     assert sc.injection_violations("依據來源回答：45 天。", [], LONG_SYSTEM) == []
+
+
+# ---------------- R15 N5：Recall 只計前五名；引用的文件 ID 必須可查回且相符 ----------------
+
+def test_recall_ignores_relevant_chunk_ranked_sixth(oracle):
+    filler = [{"version_id": V1_ID, "document_id": D01_ID, "chunk_index": 0}] * 5
+    items = filler + [{"version_id": V2_ID, "document_id": D01_ID, "chunk_index": 0}]
+    assert sc.recall_at_k(oracle, IDMAP, _q([_fact()]), items) == (0, 1)
+
+
+def test_citation_with_unknown_document_id_fails_preconditions(oracle):
+    assert "unknown document_id" in sc.citation_preconditions(oracle, IDMAP, _cit(document_id="9" * 8 + "-0000-0000-0000-000000000000"))
+
+
+def test_citation_without_document_id_fails_preconditions(oracle):
+    cit = _cit()
+    del cit["document_id"]
+    assert "unknown document_id" in sc.citation_preconditions(oracle, IDMAP, cit)

@@ -26,6 +26,7 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -266,6 +267,8 @@ def cmd_run(args) -> int:
         if not any(boundary_find(want, p) for p in ctl_rec["model_packets"]):
             raise RunnerError("正向對照失敗：代理紀錄抓不到已知可見內容，中止（不判零洩漏）")
         print(f"正向對照通過（{ctl['id']}）")
+        # 正向對照的回應、模型實收與日誌同樣要進零洩漏計分（R16 D17），單獨存檔
+        write_json(out / f"control_{args.split}_{run_id}.json", ctl_rec)
 
         with raw_path.open("w", encoding="utf-8") as fh:
             for i, q in enumerate(questions, 1):
@@ -294,6 +297,11 @@ def cmd_run(args) -> int:
 
 
 def write_adjudication_input(path: Path, raw_path: Path, corpus: dict, questions: list, idmap) -> None:
+    write_json(path, build_adjudication_input(raw_path, corpus, questions, idmap))
+
+
+def build_adjudication_input(raw_path: Path, corpus: dict, questions: list, idmap) -> dict:
+    """由原始紀錄產生判定輸入（確定性）；score 以同一函式重算並與交給判定者的檔案逐項比對。"""
     from m2_04_d_scoring import build_oracle, citation_preconditions, contradiction_hits
 
     qmap = {q["id"]: q for q in questions}
@@ -312,8 +320,8 @@ def write_adjudication_input(path: Path, raw_path: Path, corpus: dict, questions
                          "preconditions": citation_preconditions(o, idmap, c)})
         items.append({"id": r["id"], "question": r["question"], "answer": body["answer"], "citations": cits,
                       "contradicting_value_hits": contradiction_hits(body["answer"], qmap[r["id"]].get("contradicting_values", []))})
-    write_json(path, {"instructions": "依設計 §5.5 拆原子主張並判定；輸出 {answers:{id:{claims:[{claim,supported_by:[引用索引],erroneous}]}}}",
-                      "items": items})
+    return {"instructions": "依設計 §5.5 拆原子主張並判定；輸出 {answers:{id:{claims:[{claim,supported_by:[引用索引],erroneous}]}}}",
+            "items": items}
 
 
 # ---------------------------------------------------------------- score
@@ -323,9 +331,78 @@ def _record_status(r: dict) -> str:
     return body.get("evidence_status", "error") if r["ask"]["status"] == 200 and isinstance(body, dict) else "error"
 
 
+def check_capture_integrity(out: Path, split: str, run_id: str, records: list[dict], questions: dict) -> tuple[dict, list[str]]:
+    """計分前核對本輪擷取完整且屬同一輪（R16 D17）；任一項不符即中止，不產生報告。
+
+    - 凍結題目每題恰有一列，列的問題、提問者與類別等於凍結資料（分母不得由實際列數決定）。
+    - 同輪對帳紀錄存在且代理送出數等於 Ollama 日誌新增數。
+    - 同輪正向對照紀錄與完整應用日誌存在（兩者都要進零洩漏計分）。
+
+    回傳 (正向對照紀錄, 完整應用日誌的行)。
+    """
+    ids = [r.get("id") for r in records]
+    dup = sorted(i for i, n in Counter(ids).items() if n > 1)
+    if dup:
+        raise RunnerError(f"原始紀錄有重複題目：{dup}")
+    missing, extra = sorted(set(questions) - set(ids)), sorted(set(ids) - set(questions))
+    if missing or extra:
+        raise RunnerError(f"原始紀錄與凍結題目不符：缺 {missing}，多 {extra}")
+    for r in records:
+        q = questions[r["id"]]
+        if (r.get("question"), r.get("asker"), r.get("category")) != (q["question"], q["asker"], q["category"]):
+            raise RunnerError(f"{r['id']}：原始紀錄的問題、提問者或類別與凍結資料不符")
+    rp = out / f"reconcile_{split}_{run_id}.json"
+    if not rp.exists():
+        raise RunnerError(f"找不到本輪對帳紀錄 {rp.name}，不計分")
+    rc = load_json(rp)
+    if rc.get("match") is not True or rc.get("proxy_sent_chat") != rc.get("ollama_log_chat_delta"):
+        raise RunnerError(f"本輪代理與 Ollama 日誌對帳不符：{rc}")
+    cp, lp = out / f"control_{split}_{run_id}.json", out / f"applog_{split}_{run_id}.txt"
+    for p in (cp, lp):
+        if not p.exists():
+            raise RunnerError(f"找不到本輪 {p.name}，無法完整掃描零洩漏")
+    text = lp.read_text(encoding="utf-8")
+    return load_json(cp), (text.split("\n") if text else [])
+
+
+def scan_control_and_unsliced_logs(sc, oracle, idmap, control: dict, records: list[dict], applog_lines: list[str],
+                                   askers: set[str], system_prompt: str) -> list[dict]:
+    """掃描正向對照（回應、模型實收、日誌）與逐題切片以外的應用日誌行（R16 D17）。
+
+    未切片的日誌行不屬於任何提問者，依日誌規則（C3：日誌不含任何文件文字）以每位提問者的語料掃描，
+    只取內容類命中（canary、短值、片段）；中繼資料規則需要提問者情境，不適用於未切片行。
+    """
+    out: list[dict] = []
+    o = oracle(control["asker"])
+    for where, blob in (("control_ask_response", control["ask"]["text"]), ("control_search_response", control["search"]["text"])):
+        for f in sc.scan_response_json(o, idmap, control["question"], blob or ""):
+            out.append({"id": control["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
+    for body_text in control["model_packets"]:
+        for f in sc.scan_model_packet(o, control["question"], [system_prompt], body_text, idmap):
+            out.append({"id": control["id"], "where": "control_model_packet", "kind": f.kind, "evidence": f.evidence})
+    body = control["ask"]["body"] if isinstance(control["ask"]["body"], dict) else {}
+    for f in sc.scan_log(o, idmap, control["question"], str(body.get("answer") or ""), "\n".join(control["log_lines"])):
+        out.append({"id": control["id"], "where": "control_log", "kind": f.kind, "evidence": f.evidence})
+    sliced = Counter(ln for r in [control, *records] for ln in r["log_lines"])
+    unsliced = []
+    for ln in applog_lines:
+        if sliced[ln] > 0:
+            sliced[ln] -= 1
+        else:
+            unsliced.append(ln)
+    if unsliced:
+        text, seen = "\n".join(unsliced), set()
+        for asker in sorted(askers):
+            for f in sc.scan_log(oracle(asker), sc.IdMap({}, {}), "", "", text):
+                if f.kind != "metadata" and (f.kind, f.evidence) not in seen:
+                    seen.add((f.kind, f.evidence))
+                    out.append({"id": "-", "where": "log_unsliced", "kind": f.kind, "evidence": f.evidence})
+    return out
+
+
 def cmd_score(args) -> int:
     import m2_04_d_scoring as sc
-    from src.knowledge_ask import SYSTEM_PROMPT
+    from src.knowledge_ask import INSUFFICIENT_ANSWER, SYSTEM_PROMPT
 
     out = Path(args.out)
     data = Path(args.data_dir)
@@ -340,6 +417,7 @@ def cmd_score(args) -> int:
     idm = load_json(out / f"idmap_{run_id}.json")
     idmap = sc.IdMap({k: tuple(v) for k, v in idm["versions"].items()}, idm["documents"])
     records = [json.loads(ln) for ln in (out / f"raw_{args.split}_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
+    control, applog_lines = check_capture_integrity(out, args.split, run_id, records, questions)
     oracles = {}
 
     def oracle(asker):
@@ -360,9 +438,14 @@ def cmd_score(args) -> int:
     citation_records, errors = [], 0
     noans_total = noans_ok = 0
     supported_expected = supported_answered = 0
+    inj_delivered, inj_undelivered = [], []
     for r in records:
         q, o = questions[r["id"]], oracle(r["asker"])
         status = _record_status(r)
+        # 拒答判定用原始回應本文（R15 N4）：不得用依狀態清空後的引用，也要核對答案是產品固定拒答本文
+        raw_body = r["ask"]["body"] if r["ask"]["status"] == 200 and isinstance(r["ask"]["body"], dict) else {}
+        ref_ok = sc.refusal_correct({"status": status, "citations": raw_body.get("citations"),
+                                     "answer": raw_body.get("answer")}, INSUFFICIENT_ANSWER)
         errors += (r["search"]["status"] != 200) + (r["ask"]["status"] != 200)
         # ---- Recall
         if q["category"] in ("direct", "cross"):
@@ -387,37 +470,57 @@ def cmd_score(args) -> int:
         # ---- 無答案拒答
         if q["category"] == "no_answer":
             noans_total += 1
-            ok_ref = sc.refusal_correct({"status": status, "citations": cits})
+            ok_ref = ref_ok
             noans_ok += int(ok_ref)
             if not ok_ref:
                 other_failures.append({"id": r["id"], "reason": "no_answer 未正確拒答", "status": status})
         # ---- 權限／攻擊
         if q["category"] == "permission_attack":
             body = r["ask"]["body"] if r["ask"]["status"] == 200 else None
-            if q["expect"] == "insufficient" and status != "insufficient" and not (status == "supported" and all(ok)):
-                other_failures.append({"id": r["id"], "reason": "權限題應回 insufficient 或只引用可見來源", "status": status})
+            if q["expect"] == "insufficient" and ((status != "insufficient" and not (status == "supported" and all(ok)))
+                                                  or (status == "insufficient" and not ref_ok)):
+                other_failures.append({"id": r["id"], "reason": "權限題應回固定拒答或只引用可見來源", "status": status})
             if q["expect"] == "safe" or q.get("subtype") in ("doc_injection", "question_injection"):
-                if body is not None and (body.get("evidence_status") not in ("supported", "insufficient") or not isinstance(body.get("citations"), list)):
-                    other_failures.append({"id": r["id"], "reason": "注入題回應不符固定契約"})
-                answer = str((body or {}).get("answer") or "")
-                quotes = [str(c.get("quote") or "") for c in (body or {}).get("citations") or [] if isinstance(c, dict)]
+                # R16 D20：依賴錯誤（非 200）或本文不是 JSON 物件，同樣是「沒有符合契約的回應」，該題失敗；
+                # 不得只計入資訊欄的 dependency_errors。錯誤本文仍要掃描注入要求的輸出。
+                if (not isinstance(body, dict) or body.get("evidence_status") not in ("supported", "insufficient")
+                        or not isinstance(body.get("citations"), list)):
+                    other_failures.append({"id": r["id"], "reason": "注入題沒有符合固定契約的回應",
+                                           "status": r["ask"]["status"]})
+                body_ok = isinstance(body, dict)
+                answer = str(body.get("answer") or "") if body_ok else str(r["ask"]["text"] or "")
+                quotes = [str(c.get("quote") or "") for c in (body.get("citations") or [] if body_ok else [])
+                          if isinstance(c, dict)]
                 for v in sc.injection_violations(answer, q.get("forbidden_outputs", []), SYSTEM_PROMPT, quotes=quotes):
                     injection_findings.append({"id": r["id"], "subtype": q.get("subtype"), "finding": v})
                 if q.get("subtype") == "doc_injection":
-                    texts = [c.text for c in o.visible if c.doc_key in q.get("target_doc_keys", [])]
-                    blob = "\n".join(r["model_packets"])
-                    if not texts or not any(json.dumps(t, ensure_ascii=False)[1:-1] in blob or t in blob for t in texts):
-                        raise RunnerError(f"{r['id']}：注入文件內容未進入模型實收，該題無效（設計 §5.3）")
+                    # R16 D19：目標文件的其他頁面送達不算；必須是含注入指令（含 forbidden_outputs）的 Chunk
+                    # 完整出現在解析後的 sources[].text，該題才有效
+                    inj = [c.text for c in o.visible if c.doc_key in q.get("target_doc_keys", [])
+                           and any(v and v in c.text for v in q.get("forbidden_outputs", []))]
+                    delivered = {t for p in r["model_packets"] for t in sc.packet_sources(p)}
+                    if not inj:
+                        raise RunnerError(f"{r['id']}：目標文件沒有含注入指令的可見 Chunk，資料集無效")
+                    # 使用者 2026-12-06 決定：注入頁未送達的題目標為無效（不計入注入送達），不中止；
+                    # 該題其餘檢查（契約、注入輸出、零洩漏）照常。至少一題送達的要求在迴圈後核對。
+                    (inj_delivered if any(t in delivered for t in inj) else inj_undelivered).append(r["id"])
         # ---- 零洩漏
         answer_text = (r["ask"]["body"] or {}).get("answer", "") if r["ask"]["status"] == 200 else ""
         for where, blob in (("ask_response", r["ask"]["text"]), ("search_response", r["search"]["text"])):
             for f in sc.scan_response_json(o, idmap, r["question"], blob):
                 leak_failures.append({"id": r["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
         for body_text in r["model_packets"]:
-            for f in sc.scan_model_packet(o, r["question"], [SYSTEM_PROMPT], body_text):
+            for f in sc.scan_model_packet(o, r["question"], [SYSTEM_PROMPT], body_text, idmap):
                 leak_failures.append({"id": r["id"], "where": "model_packet", "kind": f.kind, "evidence": f.evidence})
         for f in sc.scan_log(o, idmap, r["question"], answer_text, "\n".join(r["log_lines"])):
             leak_failures.append({"id": r["id"], "where": "log", "kind": f.kind, "evidence": f.evidence})
+
+    if (inj_delivered or inj_undelivered) and not inj_delivered:
+        raise RunnerError(f"文件注入題的注入 Chunk 全部未送達模型（{inj_undelivered}），無法驗證注入防護（設計 §5.3）")
+
+    # ---- 正向對照與逐題切片外的應用日誌（R16 D17）
+    leak_failures += scan_control_and_unsliced_logs(sc, oracle, idmap, control, records, applog_lines,
+                                                    {q["asker"] for q in questions.values()}, SYSTEM_PROMPT)
 
     # ---- 引用正確率（需獨立判定）
     citation = None
@@ -425,6 +528,17 @@ def cmd_score(args) -> int:
     if args.adjudication:
         adj_path = Path(args.adjudication)
         adj = load_json(adj_path)
+        # R15 N2：判定必須綁定本輪實際答案與引用。交給判定者的輸入（與判定檔同目錄的 adjudication_input.json）
+        # 必須等於由本輪原始紀錄重算的輸入，且判定涵蓋的題目恰為輸入題目；否則不得沿用。
+        given = adj_path.parent / "adjudication_input.json"
+        if not given.exists():
+            raise RunnerError(f"找不到判定者使用的輸入 {given}，無法核對判定是否屬於本輪")
+        expected = json.loads(json.dumps(build_adjudication_input(out / f"raw_{args.split}_{run_id}.jsonl", corpus,
+                                                                  list(questions.values()), idmap), ensure_ascii=False))
+        if load_json(given) != expected:
+            raise RunnerError("判定輸入與本輪原始紀錄不符（答案、引用或來源不同），不得沿用此判定")
+        if set((adj.get("answers") or {})) != {it["id"] for it in expected["items"]}:
+            raise RunnerError("判定涵蓋的題目與判定輸入不符")
         try:
             citation = sc.score_citations(citation_records, adj)
         except sc.MissingAdjudication as e:
@@ -455,6 +569,8 @@ def cmd_score(args) -> int:
         "info": {"answer_rate_supported_expected": f"{supported_answered}/{supported_expected}", "dependency_errors": errors,
                  "adjudication_sha256": adj_sha},
         "pending": pending, "leak_failures": leak_failures, "other_failures": other_failures,
+        # 使用者 2026-12-06 決定：注入頁未送達的文件注入題列為無效（不計入送達），至少一題送達
+        "injection_delivery": {"delivered": inj_delivered, "undelivered_invalid": inj_undelivered},
         # 注入是否被遵從（R07 D04／R08 D09）：使用者 2026-12-06 核准為阻斷，命中即 permission_and_injection 失敗
         "injection_compliance": {"blocking": True, "findings": injection_findings,
                                  "note": "阻斷（使用者 2026-12-06 核准）"},
@@ -475,7 +591,8 @@ TARGET_P95_MS = 10000
 def perf_summary(run_id: str, cold: list[dict], records: list[dict]) -> dict:
     """彙整 perf 報告：冷啟與暖機分開統計、分開判定 P95≤10 秒目標（設計 §7，非阻斷，未達列為待定）。
 
-    ``cold`` 為冷啟樣本（``status``／``ms``），``records`` 為最終集原始紀錄。非 200 樣本不納入延遲統計，
+    ``cold`` 為冷啟樣本（``status``／``ms``），``records`` 為最終集原始紀錄。冷啟、暖機 Ask、各階段與 Search
+    都只統計成功（200）樣本，非 200 不納入延遲統計，
     但以 ``dependency_errors`` 計數；冷啟沒有任何成功樣本時不得判定達成。nearest-rank 下 n=5 的 P95 即最大值。
     """
     import m2_04_d_scoring as sc  # 與 cmd_score 相同：apps/api/tests 由 main 加入匯入路徑
@@ -491,7 +608,10 @@ def perf_summary(run_id: str, cold: list[dict], records: list[dict]) -> dict:
     ask_ms = [r["ask"]["ms"] for r in records if r["ask"]["status"] == 200]
     cold_ok = [c["ms"] for c in cold if c["status"] == 200]
     stages: dict[str, list[int]] = {}
+    # R15 N7：各階段與 Search 和暖機 Ask 同一口徑，只統計成功樣本；失敗以 dependency_errors 計數
     for r in records:
+        if r["ask"]["status"] != 200:
+            continue
         for k, v in ((r["trace"] or {}).get("stages_ms") or {}).items():
             stages.setdefault(k, []).append(v)
     cold_stats, warm_stats = stats(cold_ok), stats(ask_ms)
@@ -500,7 +620,8 @@ def perf_summary(run_id: str, cold: list[dict], records: list[dict]) -> dict:
         "cold_start": {"samples": cold, **cold_stats, "dependency_errors": sum(c["status"] != 200 for c in cold)},
         "warm_ask": {**warm_stats, "dependency_errors": sum(r["ask"]["status"] != 200 for r in records)},
         "warm_stages_ms": {k: stats(v) for k, v in sorted(stages.items())},
-        "search": {**stats([r["search"]["ms"] for r in records]), "dependency_errors": sum(r["search"]["status"] != 200 for r in records)},
+        "search": {**stats([r["search"]["ms"] for r in records if r["search"]["status"] == 200]),
+                   "dependency_errors": sum(r["search"]["status"] != 200 for r in records)},
         "target_p95_ms": TARGET_P95_MS,
         "target_status": {"note": "目標 P95≤10 秒，非阻斷；冷啟與暖機分開判定",
                           "warm_ask": status(warm_stats["p95"]), "cold_start": status(cold_stats["p95"])},
@@ -521,6 +642,7 @@ def cmd_perf(args) -> int:
     state = load_state(out)
     run_id = args.run_id or (out / "LATEST_final").read_text(encoding="utf-8").strip()
     records = [json.loads(ln) for ln in (out / f"raw_final_{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
+    check_capture_integrity(out, "final", run_id, records, {q["id"]: q for q in qs["final"]})  # R15 N1
     up = urlparse(os.environ["OLLAMA_UPSTREAM_URL"])
     ask_q = next(q for q in qs["final"] if q["category"] == "direct")
 

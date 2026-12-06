@@ -84,6 +84,12 @@ def _score(tmp_path: Path, answers: dict[str, str], quotes: dict[str, str] | Non
     quotes = quotes or {}
     raws = [_record(Q_DOC, answers["X1"], quotes.get("X1")), _record(Q_ASK, answers["X2"], quotes.get("X2"))]
     (out / "raw_tuning_R.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in raws), encoding="utf-8")
+    # 計分前的擷取完整性核對（R16 D17）需要同輪對帳、正向對照與完整應用日誌
+    (out / "reconcile_tuning_R.json").write_text(json.dumps({"proxy_sent_chat": 3, "ollama_log_chat_delta": 3, "match": True}),
+                                                 encoding="utf-8")
+    (out / "control_tuning_R.json").write_text(json.dumps(_record(Q_ASK, "Lost property is kept for 45 days.")),
+                                               encoding="utf-8")
+    (out / "applog_tuning_R.txt").write_text("", encoding="utf-8")
     runner.main(["--out", str(out), "--data-dir", str(data), "score", "--split", "tuning"])
     return json.loads((out / "report_tuning_R.json").read_text(encoding="utf-8"))
 

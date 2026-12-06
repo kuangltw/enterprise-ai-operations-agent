@@ -54,3 +54,14 @@ def test_warm_non_200_samples_are_excluded_from_latency_but_counted_as_errors():
     assert rep["warm_ask"]["n"] == 2
     assert rep["warm_ask"]["dependency_errors"] == 1
     assert rep["warm_ask"]["p50"] == 9000
+
+
+
+def test_stage_and_search_latencies_exclude_failed_samples_and_count_errors():
+    # R15 N7：各階段與 Search 與暖機 Ask 使用同一口徑：只統計成功樣本，失敗另計依賴錯誤
+    ok = {"ask": {"ms": 900, "status": 200}, "search": {"ms": 100, "status": 200}, "trace": {"stages_ms": {"model": 800}}}
+    bad = {"ask": {"ms": 5, "status": 503}, "search": {"ms": 3, "status": 503}, "trace": {"stages_ms": {"model": 1}}}
+    rep = runner.perf_summary("R", _cold((3000, 200)), [ok, bad])
+    assert rep["warm_stages_ms"]["model"]["n"] == 1
+    assert rep["search"]["n"] == 1
+    assert rep["search"]["dependency_errors"] == 1
