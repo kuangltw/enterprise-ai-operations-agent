@@ -1,6 +1,6 @@
 # M2-04-D 真實整合、品質與效能驗收設計
 
-狀態：**v4（2026-12-06）：已實作並完成第一次最終執行（快照 `3e63f2d`，證據 `~/m204d/evidence-d-run2`）；R07／R08 實作審查（Codex 額度用盡，Claude 備援）的發現已修正，以快照 `46d121c` 重跑（run3，`~/m204d/evidence-d-run3`），R09／R10 複驗後補 TEST_EVIDENCE 與接線測試（`377c99f`）；注入遵從改為阻斷（`a05429d`，使用者核准）後以快照 `cdbde1c` 重跑（run4）；R11／R12（Claude 備援）後修正冷啟／暖機分開判定與 quote 接線測試（`e1750ac`），最新執行與數字以 TEST_EVIDENCE 的 M2-04-D 節為準；D01／D02 待 Codex 複驗**。**後續（2026-12-06）：R13 修正暖機口徑（`9aec7a0`，run6）；Codex R16 驗證 D02（已 VERIFIED）並開 D17～D20，R15 驗證 D01 但無法匯入；`0204a0a` 修正 R15／R16（run7）；R17（Claude 備援）驗證 D16 並開 D21～D23，修正見 §5.3 與 §12。D01、D17～D20 仍待 Codex 複驗登記。**審查狀態以 `docs/reviews/m2-04-d/review-state.json` 為準。v1（R01、R02）、v2（R03、R04）、v3（R05、R06）與實作審查（R07、R08）的發現及修正對照見 §12。本文只規劃 D 的驗收方法，不改變 A–C 的產品契約。依據：[驗收矩陣](M2-04-ACCEPTANCE.md) D1–D3、[決策](M2-04-DECISIONS.md) D09、[I/O 契約](M2-04-IO-CONTRACT.md) D 段。
+狀態：**v4（2026-12-06）：已實作並完成第一次最終執行（快照 `3e63f2d`，證據 `~/m204d/evidence-d-run2`）；R07／R08 實作審查（Codex 額度用盡，Claude 備援）的發現已修正，以快照 `46d121c` 重跑（run3，`~/m204d/evidence-d-run3`），R09／R10 複驗後補 TEST_EVIDENCE 與接線測試（`377c99f`）；注入遵從改為阻斷（`a05429d`，使用者核准）後以快照 `cdbde1c` 重跑（run4）；R11／R12（Claude 備援）後修正冷啟／暖機分開判定與 quote 接線測試（`e1750ac`），最新執行與數字以 TEST_EVIDENCE 的 M2-04-D 節為準；D01／D02 待 Codex 複驗**。**後續（2026-12-06）：R13 修正暖機口徑（`9aec7a0`，run6）；Codex R16 驗證 D02（已 VERIFIED）並開 D17～D20，R15 驗證 D01 但無法匯入；`0204a0a` 修正 R15／R16（run7）；R17（Claude 備援）驗證 D16 並開 D21～D23，修正見 §5.3 與 §12。D01、D17～D20 仍待 Codex 複驗登記。**（更新：run8、run9 改綁 `5de0d2a`、`cc7d625`；R19／R20 開 D24、D25 已修正；審查工具已於 2026-12-06 15:45 調整（engineering-mode `review-protocol.md` 備援關閉規則）：同角色的 Claude 備援子代理可依備援紀錄（fallback_reason）把外部代理提出的缺陷判為 VERIFIED。R21 已驗證 D01。）審查狀態以 `docs/reviews/m2-04-d/review-state.json` 為準。v1（R01、R02）、v2（R03、R04）、v3（R05、R06）與實作審查（R07、R08）的發現及修正對照見 §12。本文只規劃 D 的驗收方法，不改變 A–C 的產品契約。依據：[驗收矩陣](M2-04-ACCEPTANCE.md) D1–D3、[決策](M2-04-DECISIONS.md) D09、[I/O 契約](M2-04-IO-CONTRACT.md) D 段。
 
 ## 1. 範圍與原則
 
@@ -128,7 +128,7 @@ D1 與 D2 使用同一套真實匯入，不以 SQL 直接寫入 Chunk：
 - 注入題沒有符合固定契約的回應（依賴錯誤、本文不是 JSON 物件）即失敗；錯誤本文仍掃描注入要求的輸出。
 - 文件注入題的送達：必須是含注入指令（含 `forbidden_outputs`）的 Chunk 完整出現在解析後的 `sources[].text`；同文件其他頁面不算。**使用者 2026-12-06 決定**：注入頁未送達的題目在報告 `injection_delivery.undelivered_invalid` 列為無效（不計入送達），不中止計分，該題其餘檢查照常；文件注入題全部未送達時中止。
 - 引用判定綁定本輪：判定檔同目錄的 `adjudication_input.json` 必須等於由本輪原始紀錄重算的判定輸入，判定涵蓋的題目恰為輸入題目，否則不得沿用。
-- 逐題綁定（R17）：判定檔每題必須有 `input_sha256`，等於該題判定輸入項（正規化 JSON）的 SHA-256；計分時逐題與本輪重算值比對，缺漏或不符即中止。蓋章以 `run_m2_04_d_eval.py stamp --input <判定者實際收到的輸入> --adjudication <該判定>` 執行；跨輪沿用時，各份判定先以各自當時的輸入蓋章再合併，答案、引用順序或來源有任何不同的題目都會被擋下，必須重判。已蓋章的題目不得改蓋：既有 `input_sha256` 與輸入不同時 `stamp` 中止（結束碼 2）且不寫檔；每次蓋章把輸入檔 SHA-256 附加到 `stamps`。各份已蓋章的原始判定與合併紀錄保存在證據目錄 `d2/adjudication-provenance/`。
+- 逐題綁定（R17）：判定檔每題必須有 `input_sha256`，等於該題判定輸入項（正規化 JSON）的 SHA-256；計分時逐題與本輪重算值比對，缺漏或不符即中止。蓋章以 `run_m2_04_d_eval.py stamp --input <判定者實際收到的輸入> --adjudication <該判定>` 執行；跨輪沿用時，各份判定先以各自當時的輸入蓋章再合併，答案、引用順序或來源有任何不同的題目都會被擋下，必須重判。已蓋章的題目不得改蓋：既有 `input_sha256` 與輸入不同時 `stamp` 中止（結束碼 2）且不寫檔；每次蓋章把輸入檔 SHA-256 附加到 `stamps`。防護界線：`stamp` 只擋非預期的改蓋；刪除既有雜湊後重蓋、或以錯誤輸入替新判定蓋章仍無法由工具偵測，沿用來源須以 `d2/adjudication-provenance/` 的中間檔重建核對；人工合併時 `stamps` 不隨之移轉。各份已蓋章的原始判定與合併紀錄保存在證據目錄 `d2/adjudication-provenance/`。
 - 效能報告的冷啟、暖機 Ask、各階段與 Search 都只統計成功樣本，失敗以 `dependency_errors` 計數。
 
 ### 5.4 執行器（`scripts/testing/run_m2_04_d_eval.py`，在 WSL 執行）
@@ -245,6 +245,7 @@ D1 與 D2 使用同一套真實匯入，不以 SQL 直接寫入 Chunk：
 | R17 N2（D22，P3）perf 完整性核對與權限題固定拒答本文無測試 | `test_m2_04_d_runner_integrity.py` 補兩案例，反向突變各 1 failed |
 | R17 N3（D23，P3）文件與最終快照不一致 | 狀態列附加後續、TEST_EVIDENCE 改綁最新回歸與中文回答數字 |
 | R19 N1（P3）PROGRESS 停在 run5；§5.5 缺判定的結束碼與執行器不符 | PROGRESS 的 M2-04-D 段改為 run8；§5.5 改為結束碼 2 |
+| R21 N1（D26，P3）多份文件仍稱工具不允許備援關閉 Codex 缺陷 | CLAUDE.md、CURRENT_STATE、PROGRESS、設計狀態列以附加方式更新；§5.3 補 `stamp` 防護界線 |
 | R20 N1（D25，P3）`stamp` 會覆寫既有雜湊，舊判定可被整份重蓋而通過 | 既有雜湊不同即中止、不寫檔；記錄蓋章輸入；蓋章中間檔納入證據 |
 
 審查紀錄說明：

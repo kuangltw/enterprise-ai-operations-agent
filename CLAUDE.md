@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `AGENTS.md` 的語言、安全、交易、風險評分、Bug 調查界線、註解品質與完成回報規則，Claude Code 一體適用。
 - **分工（使用者於 2026-12-05 決定）：Claude Code 負責主導、實作、測試、探索與文件；Codex 只負責高階審查。** `architect`／`security-reviewer` 一律透過 Herdr Core（`hc`）交由 Codex `gpt-6.1-sol / high` 在唯讀環境執行，不得以 Claude 子代理代替並宣稱已完成高階審查。
-- **額度不足時的備援：** 依全域規則 `~/.ai-rules/COMMON.md`「委派代理額度不足時的備援」，Codex 額度不足時直接改派 Claude 唯讀備援子代理（`architect`／`security-auditor`／`reviewer`），不需詢問、不等重置；結論標「同模型獨立審查（備援）」；備援審查通過即算 PASS，Codex 提出的缺陷也可由備援複驗關閉，不等 Codex 恢復（使用者 2026-12-06 決定）。注意：審查狀態工具（engineering-mode `review.js`）目前仍只允許原發現代理把缺陷改為 VERIFIED，備援複驗結果只能寫在報告的疑慮中；工具調整需使用者另行處理。M2-04-D 的 Codex 缺陷 D02 已由 Codex 複驗（R16）；D01 的 Codex 複驗（R15）因審查工具的 rollout 核對不認得 Codex 以 `exec` 讀技能檔而無法匯入，仍待登記。
+- **額度不足時的備援：** 依全域規則 `~/.ai-rules/COMMON.md`「委派代理額度不足時的備援」，Codex 額度不足時直接改派 Claude 唯讀備援子代理（`architect`／`security-auditor`／`reviewer`），不需詢問、不等重置；結論標「同模型獨立審查（備援）」；備援審查通過即算 PASS，Codex 提出的缺陷也可由備援複驗關閉，不等 Codex 恢復（使用者 2026-12-06 決定）。（更新）審查工具已於 2026-12-06 15:45 調整（engineering-mode `review-protocol.md` 備援關閉規則）：同角色的 Claude 備援子代理可依備援紀錄（fallback_reason）把外部代理提出的缺陷判為 VERIFIED。此前工具只允許原發現代理把缺陷改為 VERIFIED。M2-04-D 的 Codex 缺陷 D02 已由 Codex 複驗（R16）；D01 的 Codex 複驗（R15）因審查工具的 rollout 核對不認得 Codex 以 `exec` 讀技能檔而無法匯入，仍待登記。
 - Claude Code 角色定義在 `.claude/agents/`，與 `AGENTS.md` 分流表的對照如下：
 
 | 角色 | Claude 模型 | 對應 AGENTS.md 層級 | 權限 |
