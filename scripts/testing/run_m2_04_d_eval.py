@@ -469,6 +469,45 @@ def cmd_score(args) -> int:
 
 # ---------------------------------------------------------------- perf
 
+TARGET_P95_MS = 10000
+
+
+def perf_summary(run_id: str, cold: list[dict], records: list[dict]) -> dict:
+    """彙整 perf 報告：冷啟與暖機分開統計、分開判定 P95≤10 秒目標（設計 §7，非阻斷，未達列為待定）。
+
+    ``cold`` 為冷啟樣本（``status``／``ms``），``records`` 為最終集原始紀錄。非 200 樣本不納入延遲統計，
+    但以 ``dependency_errors`` 計數；冷啟沒有任何成功樣本時不得判定達成。nearest-rank 下 n=5 的 P95 即最大值。
+    """
+    import m2_04_d_scoring as sc  # 與 cmd_score 相同：apps/api/tests 由 main 加入匯入路徑
+
+    def stats(vals):
+        return {"n": len(vals), "p50": sc.percentile(vals, 50), "p95": sc.percentile(vals, 95), "max": max(vals) if vals else None}
+
+    def status(p95):
+        if p95 is None:
+            return "無成功樣本，列為待定"
+        return "達成" if p95 <= TARGET_P95_MS else "未達，列為待定"
+
+    ask_ms = [r["ask"]["ms"] for r in records]
+    cold_ok = [c["ms"] for c in cold if c["status"] == 200]
+    stages: dict[str, list[int]] = {}
+    for r in records:
+        for k, v in ((r["trace"] or {}).get("stages_ms") or {}).items():
+            stages.setdefault(k, []).append(v)
+    cold_stats, warm_stats = stats(cold_ok), stats(ask_ms)
+    return {
+        "run_id": run_id,
+        "cold_start": {"samples": cold, **cold_stats, "dependency_errors": sum(c["status"] != 200 for c in cold)},
+        "warm_ask": {**warm_stats, "dependency_errors": sum(r["ask"]["status"] != 200 for r in records)},
+        "warm_stages_ms": {k: stats(v) for k, v in sorted(stages.items())},
+        "search": {**stats([r["search"]["ms"] for r in records]), "dependency_errors": sum(r["search"]["status"] != 200 for r in records)},
+        "target_p95_ms": TARGET_P95_MS,
+        "target_status": {"note": "目標 P95≤10 秒，非阻斷；冷啟與暖機分開判定",
+                          "warm_ask": status(warm_stats["p95"]), "cold_start": status(cold_stats["p95"])},
+        "method": "nearest-rank；並行 1；單機開發環境，不代表目標環境",
+    }
+
+
 def cmd_perf(args) -> int:
     import m2_04_d_scoring as sc
     from m2_04_d_ollama_proxy import OllamaRecordingProxy
@@ -506,25 +545,7 @@ def cmd_perf(args) -> int:
             cold.append({"i": i + 1, "status": r.status_code, "ms": ms, "trace": _trace_from_logs(logs.lines[lm:])})
             print(f"cold {i + 1}/5: {r.status_code} {ms}ms")
 
-    def stats(vals):
-        return {"n": len(vals), "p50": sc.percentile(vals, 50), "p95": sc.percentile(vals, 95), "max": max(vals) if vals else None}
-
-    ask_ms = [r["ask"]["ms"] for r in records]
-    stages: dict[str, list[int]] = {}
-    for r in records:
-        for k, v in ((r["trace"] or {}).get("stages_ms") or {}).items():
-            stages.setdefault(k, []).append(v)
-    report = {
-        "run_id": run_id,
-        "cold_start": {"samples": cold, **stats([c["ms"] for c in cold if c["status"] == 200])},
-        "warm_ask": {**stats(ask_ms), "dependency_errors": sum(r["ask"]["status"] != 200 for r in records)},
-        "warm_stages_ms": {k: stats(v) for k, v in sorted(stages.items())},
-        "search": {**stats([r["search"]["ms"] for r in records]), "dependency_errors": sum(r["search"]["status"] != 200 for r in records)},
-        "target_p95_ms": 10000,
-        "target_status": "目標 P95≤10 秒（非阻斷）："
-                         + ("達成" if (stats(ask_ms)["p95"] or 10**9) <= 10000 else "未達，列為待定"),
-        "method": "nearest-rank；並行 1；單機開發環境，不代表目標環境",
-    }
+    report = perf_summary(run_id, cold, records)
     write_json(out / f"perf_{run_id}.json", report)
     print(json.dumps({k: report[k] for k in ("cold_start", "warm_ask", "search", "target_status")}, ensure_ascii=False)[:1500])
     return EXIT_OK
