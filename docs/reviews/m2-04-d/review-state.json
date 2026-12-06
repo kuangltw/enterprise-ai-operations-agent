@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T01:52:45.182Z",
+  "updated_at": "2026-12-06T02:20:48.511Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -71,7 +71,9 @@
           "EV-010",
           "EV-034",
           "EV-061",
-          "EV-064"
+          "EV-064",
+          "EV-087",
+          "EV-090"
         ]
       },
       {
@@ -81,7 +83,8 @@
         "evidence": [
           "EV-008",
           "EV-037",
-          "EV-065"
+          "EV-065",
+          "EV-088"
         ]
       },
       {
@@ -91,7 +94,8 @@
         "evidence": [
           "EV-009",
           "EV-035",
-          "EV-066"
+          "EV-066",
+          "EV-089"
         ]
       }
     ]
@@ -2306,6 +2310,116 @@
       "result": "不足 8 詞只在 §12 歷史列 :206；§5.4 :121 在 §5.5 :128 前；§12 標題 v1→v4；狀態列指向 review-state",
       "recorded_at": "2026-12-06T01:52:45.180Z",
       "command": "git show HEAD:docs/development/M2-04-D-DESIGN.md | grep -n -E '不足 8 詞|^### 5\\.|^## 12|^狀態'"
+    },
+    {
+      "id": "EV-087",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "c7f5bb984a79f9eb1704fa3a6f928557d52421e4"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 c7f5bb9（apps tree ac76f039）RUN-D-PHASES-OK：D 單元 146 passed；預設套件 533 passed／391 skipped／0 failed；D1 真實全鏈 tests=6 failures=0 errors=0 skipped=0。證據 ~/m204d/evidence-d-run5（SHA256SUMS 80a4314f…，68 檔）",
+      "recorded_at": "2026-12-06T02:06:04.091Z",
+      "command": "EV=~/m204d/evidence-d-run5 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-088",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "c7f5bb984a79f9eb1704fa3a6f928557d52421e4"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/MANIFEST.json",
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "快照 c7f5bb9：最終集 129 題；Recall@5 1.0；引用正確率 110/114=96.5%（判定 Claude Opus 5.5 qa-engineer 備援，同模型；輸入 94 項 sha 7a3f657a…；erroneous 僅 F124，F098 一項範圍擴大不列支持）；拒答 12/12；權限與注入通過（阻斷規則，0 筆）；對帳 130=130；runtime 與 MANIFEST 吻合。零洩漏自動判定 F002 一筆（答案與 run2～run4 相同、模型實收來源與 run4 相同且不含片段），待使用者確認沿用巧合裁決；score exit 1、zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T02:06:08.583Z",
+      "command": "run_d.sh d2-ingest、d2-run-final；score --split final --adjudication d2/adjudication.json",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-089",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "c7f5bb984a79f9eb1704fa3a6f928557d52421e4"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D3"
+        ]
+      },
+      "method": "test",
+      "result": "快照 c7f5bb9，並行 1、nearest-rank：冷啟 n=5 P50 3905ms P95/最大 8220ms（第 1 次，model 階段 5050ms），依賴錯誤 0；暖機 Ask n=129 P50 952ms P95 1158ms（model P95 1036）；Search P50 103 P95 132；target_status 冷啟／暖機分開判定皆達成。單機 RTX 5080，不代表目標環境",
+      "recorded_at": "2026-12-06T02:06:13.231Z",
+      "command": "run_d.sh d3-perf（冷啟 5 次各自重啟 Ollama）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-090",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "c7f5bb984a79f9eb1704fa3a6f928557d52421e4"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/src",
+          "apps/api/tests",
+          "apps/api/migrations"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 c7f5bb9（apps tree ac76f039）ALL-PHASES-OK：51 個 JUnit 階段合計 tests=2432 passed=2032 failed=0 skipped=400（skips 皆在允許清單內）；負向對照 p0f-neg（1 失敗）、p0g-neg（7 失敗）依設計必須失敗且已失敗；含 p1-p3 Ollama 網路與 DNS、p5 三帳號 B/A、p6 API、p6b Redis、p7 Key Registry、p8 MinIO。證據 ~/m204c/evidence-d-regress3（SHA256SUMS 7dff51d8…，123 檔），2026-12-06 10:06～10:20",
+      "recorded_at": "2026-12-06T02:20:48.511Z",
+      "command": "SNAPLINE=… EV=~/m204c/evidence-d-regress3 bash ~/m204c/run_all3d.sh（run_all3.sh 去除 p0b、p0b-neg、p0d 時鐘段，使用者 2026-12-06 核准；腳本副本存 EV/runner-run_all3d.sh）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
     }
   ],
   "defects": [

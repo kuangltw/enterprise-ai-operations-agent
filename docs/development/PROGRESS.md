@@ -1307,3 +1307,13 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
   - D（品質、效能、完整全鏈）。
   - 部署前必要驗收（含 `OLLAMA_HOST`、`OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。
 - 未推送、未合併、未標記里程碑完成。依使用者 2026-12-06 規則，M2-04 A～D 全部 PASS 並經使用者核准結案後，才由 Claude Code 建立正式 PR。
+
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（實作與最終執行完成，待結案判定）
+
+- 範圍：D1 真實全鏈（`test_m2_04_d_full_chain.py`）、D2 品質資料集與計分（`m2_04_d_eval/`、`m2_04_d_scoring.py`、`run_m2_04_d_eval.py`）、D3 效能量測。設計 v4 見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)。
+- 最終執行 run5（快照 `c7f5bb9`）：D 單元 146 passed；預設套件 533 passed／391 skipped／0 failed；D1 6 passed；D2 Recall@5 1.0、引用正確率 110/114=96.5%、拒答 1.0、權限與注入通過、對帳 130=130；D3 冷啟 P95 8220 ms、暖機 P95 1158 ms。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-c7f5bb9)。
+- 使用者決定（2026-12-06）：注入遵從改為阻斷；run2 的 F002 判為巧合（run3～run5 是否沿用待確認）；C 回歸略過依賴 WSL2 時鐘倒退的階段；回答語言與中文題目列 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md) 留到後續里程碑。
+- 審查：R05～R12（設計 v3、實作 FULL 與複驗）。Codex 額度用盡，R07～R12 由 Claude 備援執行（同模型獨立審查，列為限制）。R11／R12 新開的 P3（D12～D15：文件停在 run3、冷啟判定用語、quote 接線無測試）已於 `e1750ac`、`c7f5bb9` 與本次文件修正。D01、D02 為 Codex 提出，已修正，待 Codex 恢復後複驗。
+- 引用語意判定：Claude Opus 5.5（qa-engineer 備援，同模型）；原指定 AGY 無法運作，使用者核准改派。
+- 本段期間曾改寫分支 commit 訊息（只改訊息，tree 不變），新舊雜湊對照見 TEST_EVIDENCE。
+- 未完成：F002 裁決確認、D01／D02 的 Codex 複驗、最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
