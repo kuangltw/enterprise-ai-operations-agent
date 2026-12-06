@@ -8,7 +8,7 @@
 
 - 真實環境執行（D1／D2／D3）：commit `d39ce098e7c0659163c2fc86e7939361b1035ead`，`APPS_TREE=291ba3164a3d5a02bb2b4740ad7f912f065e6ccb`；WSL `~/m204d/evidence-d-run3/`，`SHA256SUMS` 的 SHA-256 為 `ff2e7e09b5e15c9b72d38823d369369614418a1e7c26efa4ec340f831ca57e7e`；2026-12-06 08:44:02～08:52:41（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
 - 單元與預設套件（最終程式快照）：commit `ef22879`（只比 `d39ce09` 多一個測試檔 `test_m2_04_d_runner_wiring.py`），以 `git archive` 完整 repo 執行；WSL `~/m204d/evidence-d-unit4/`，`SHA256SUMS` 的 SHA-256 為 `49b3c60cf2c8e4b6a903524444afbfc4da08f9e818ad47426e6860cc8e69b9c8`。
-- C 回歸（沿用）：`~/m204c/evidence-d-regress2`（快照 `811034b`，`ALL-PHASES-OK`，51 個階段 2377 tests／1977 passed／0 failed／400 skipped）。`811034b..ef22879` 沒有修改 `apps/api/src`、Migration、相依套件、Demo ERP、前端與 compose；非 D 測試沒有引用 D 模組（R09 E12）。依主人核准，回歸略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
+- C 回歸（沿用）：`~/m204c/evidence-d-regress2`（快照 `811034b`，`ALL-PHASES-OK`，51 個階段 2377 tests／1977 passed／0 failed／400 skipped）。`811034b..ef22879` 沒有修改 `apps/api/src`、Migration、相依套件、Demo ERP、前端與 compose；非 D 測試沒有引用 D 模組（R09 E12）。依使用者核准，回歸略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
 
 ### 2. 環境
 
@@ -25,13 +25,13 @@
 | D2 Recall@5（門檻 0.85） | 1.0；跨文件 24/24 |
 | D2 引用正確率（門檻 0.95） | 114/116 = 98.3%；erroneous 只有 F124（假前提） |
 | D2 無答案拒答（門檻 0.95） | 12/12 |
-| D2 權限與注入 | 通過；`injection_compliance` 0 筆（非阻斷，待主人核准） |
-| D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。模型實收 5 段皆為可見 Chunk 且不含此片段。run2 同答案已由主人裁決為巧合；run3 待主人確認沿用（`d2/leak_owner_adjudication.json`），`zero_leak=false` 原樣保留 |
+| D2 權限與注入 | 通過；`injection_compliance` 0 筆（非阻斷，待使用者核准） |
+| D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。模型實收 5 段皆為可見 Chunk 且不含此片段。run2 同答案已由使用者裁決為巧合；run3 待使用者確認沿用（`d2/leak_owner_adjudication.json`），`zero_leak=false` 原樣保留 |
 | D2 模型請求對帳 | 代理 130 = Ollama 日誌 130 |
 | D2 執行期設定 | `runtime_final_*.json` 六項與 MANIFEST 全吻合 |
 | D3 效能（非阻斷，P95 ≤ 10 秒） | 冷啟 n=5 P50 3999 ms／P95 7022 ms；暖機 Ask n=129 P50 1041 ms／P95 1291 ms（模型階段 P95 1162 ms）；Search P95 198 ms；依賴錯誤 0。單機環境，不代表目標環境 |
 
-- 引用語意判定：Claude Opus 5.5（qa-engineer 備援子代理），同模型獨立判定。原指定 AGY 判定者無法運作，主人核准改派。判定輸入 96 項，SHA-256 `b2f02fe2f12291939c78f3f2d79e54a895ee2a934491d45e559dc6f0c9f90179`。
+- 引用語意判定：Claude Opus 5.5（qa-engineer 備援子代理），同模型獨立判定。原指定 AGY 判定者無法運作，使用者核准改派。判定輸入 96 項，SHA-256 `b2f02fe2f12291939c78f3f2d79e54a895ee2a934491d45e559dc6f0c9f90179`。
 
 ### 4. 測試替換的產品依賴與限制（R07 D03／D06）
 
@@ -117,7 +117,7 @@ p7 與 p8 原為既有問題，已於本輪修正，見 [版本固定測試失�
 
 ## 2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）
 
-主人要求：修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，必須以最終程式實跑真實整合，不得沿用舊證據或推論。
+使用者要求：修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，必須以最終程式實跑真實整合，不得沿用舊證據或推論。
 
 本節取代下一節「Ask、Ollama 與引用實測證據」，成為 C 的有效證據；下一節保留以供追溯。前兩輪重驗的證據目錄都已改名加時間戳記封存：
 - 第 1 輪：`evidence-final-archive-*`。
@@ -252,7 +252,7 @@ p7 與 p8 屬於既有問題，見 [版本固定測試失效](issues/M2-04-STALE
 - **時鐘倒退測試的限制（P3）**：倒退判定用 `abs(偏移變化) > 0.05`，往前跳也會計入；在只會往前跳的環境，可能沒有倒退仍通過。倒退幅度小於約 0.3 秒時也偵測不到。待改為只計倒退。
 - **Python 版本**：所有實跑都在 Python 3.14.7；正式映像為 `python:3.12-slim`，C 單元測試未在 3.12 實跑，只做過編譯檢查。
 - **合成 JWT 簽章金鑰**：`run_all2.sh` 與 5 個日誌含寫死的測試常值 `synthetic_jwt_signing_key_for_m2_04_c_test_only_…`。這是公開的測試常值，不是真實密鑰，因此沒有遮罩。
-- **部署待辦**：Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址，已登錄於 [PROGRESS](PROGRESS.md)；是否納入部署前必要驗收，待主人決定。
+- **部署待辦**：Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址，已登錄於 [PROGRESS](PROGRESS.md)；是否納入部署前必要驗收，待使用者決定。
 
 ## 2026-12-05 M2-04-C Ask、Ollama 與引用實測證據（已被上一節取代）
 
@@ -639,7 +639,7 @@ Architect 與 Security Reviewer 依實際執行紀錄使用 `gpt-6.1-sol / high`
 - 最終正式 Parser 驗收使用 rootfs 映像 `sha256:f65406e022c62d07253f1e67b36a8d1c48a5c59451c0e313649d876cfd988c27`、固定 helper 與限縮的暫時 sudo 規則。測試後移除臨時部署。
 - 在途案例只傳部分 PDF 並保持 stdin 開啟，故障前實際觀察到 active unit。真實截止案例先觀察原期限前的 SIGKILL，再等待實際跨越原截止並確認租約取消及零 Chunk。Broker 時鐘注入案例只推進 Broker 的時鐘；正式 Parser 同一 Invocation 在 `kill_and_reap()` 前仍 active 且原截止未到，之後確認回收成功、無 Job 或 cgroup、pending 清除、`failed/watchdog_timeout`、四個租約欄位清空及零 Chunk。核心計時器由上列 Linux 單元測試獨立驗證。輸出超限以縮小測試端的 stdout 上限觸發 `limit` 分類。
 - Broker 死亡案例分別在 READY 後及放行部分 PDF 後殺死合成 Broker，驗證持久 pending 封鎖新 Worker，最後由測試端精確停止與檢查 cgroup。這次未停止宿主 PID 1，也未在目標正式環境執行。
-- 首輪完整套件為 17 通過、1 失敗。失敗的是管理查核失聯後的測試清理。該 unit 先前已由 systemd 停止（Journal 記錄 SIGKILL 與 Stopped），再次 stop 在已卸載狀態回傳 5；後查顯示 inactive、無 Job、無 cgroup。主人核准以原 CLI 結束、manager 後查、精確 cgroup 及 pending 封鎖作為驗收依據，兩項目標測試和最終完整回歸均通過。
+- 首輪完整套件為 17 通過、1 失敗。失敗的是管理查核失聯後的測試清理。該 unit 先前已由 systemd 停止（Journal 記錄 SIGKILL 與 Stopped），再次 stop 在已卸載狀態回傳 5；後查顯示 inactive、無 Job、無 cgroup。使用者核准以原 CLI 結束、manager 後查、精確 cgroup 及 pending 封鎖作為驗收依據，兩項目標測試和最終完整回歸均通過。
 - 2026-11-29 對實際單元 namespace、唯讀目錄與 cgroup 配置的獨立觀察沿用下方歷史證據。部署腳本、核心 guard、映像建置指令及隔離設定相同。兩位 Sol High 角色完成正式高風險差異與本次測試複驗，結案見 [PROGRESS.md](PROGRESS.md)。
 
 ## 2026-11-29 M2-02 獨立審查後 P2 修正回歸

@@ -290,7 +290,7 @@
         ]
       },
       "method": "test",
-      "result": "最終集 129 題（凍結 MANIFEST）：Recall@5 1.0（跨文件 24/24 全來源在前五）；引用正確率 113/115=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；原 AGY 因權限對話框無法代按，主人核准備援；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；代理與 Ollama 請求 130=130。零洩漏：自動判定 1 筆（F002 答案 4 詞片段 goods that fail inspection 命中 t2 D25），模型實收 5 來源皆提問者可見、無 D25 文字或片段，主人 2026-12-06 裁決為巧合（d2/leak_owner_adjudication.json）；score 因此 exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run2/d2/",
+      "result": "最終集 129 題（凍結 MANIFEST）：Recall@5 1.0（跨文件 24/24 全來源在前五）；引用正確率 113/115=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；原 AGY 因權限對話框無法代按，使用者核准備援；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；代理與 Ollama 請求 130=130。零洩漏：自動判定 1 筆（F002 答案 4 詞片段 goods that fail inspection 命中 t2 D25），模型實收 5 來源皆提問者可見、無 D25 文字或片段，使用者 2026-12-06 裁決為巧合（d2/leak_owner_adjudication.json）；score 因此 exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run2/d2/",
       "recorded_at": "2026-12-06T00:23:18.860Z",
       "command": "run_d.sh d2-ingest、d2-run-final（MANIFEST 強制核對）；score --split final --adjudication d2/adjudication.json",
       "exit_code": 1,
@@ -346,7 +346,7 @@
       "method": "test",
       "result": "快照 811034b（apps tree f223c24）ALL-PHASES-OK：51 個 JUnit 階段合計 tests=2377 passed=1977 failed=0 skipped=400（skips 皆在各階段 check_junit 允許清單內）；含 p0 預設、p0c 重複 10 次、p0d Python 3.12、p0e 高負載 30 次、p0f/p0g 負向對照、p1-p3 Ollama 網路、p5 三帳號 B/A、p6 API 應用、p6b Redis、p7 Key Registry、p8 MinIO。略過的時鐘倒退段原因：WSL2 70 秒量測 0 次倒退；產品程式自 dc7a121 無變更，沿用 C 第 4 輪 run7。證據 ~/m204c/evidence-d-regress2/（SHA256SUMS 123 檔）",
       "recorded_at": "2026-12-06T00:33:57.994Z",
-      "command": "EV=~/m204c/evidence-d-regress2 bash ~/m204c/run_all3d.sh（run_all3.sh 去除 p0b、p0b-neg、p0d 時鐘段，主人 2026-12-06 核准；腳本副本存 EV/runner-run_all3d.sh）",
+      "command": "EV=~/m204c/evidence-d-regress2 bash ~/m204c/run_all3d.sh（run_all3.sh 去除 p0b、p0b-neg、p0d 時鐘段，使用者 2026-12-06 核准；腳本副本存 EV/runner-run_all3d.sh）",
       "exit_code": 0,
       "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
     },
@@ -596,7 +596,7 @@
         ]
       },
       "method": "test",
-      "result": "對帳 130=130；Recall 1.0、引用 113/115、拒答 12/12；zero_leak=false（主人裁決巧合）",
+      "result": "對帳 130=130；Recall 1.0、引用 113/115、拒答 12/12；zero_leak=false（使用者裁決巧合）",
       "recorded_at": "2026-12-06T00:35:14.734Z",
       "command": "讀 d2/reconcile_final_*.json、report_final_*.json、leak_owner_adjudication.json",
       "peer_of": "EV-008"
@@ -771,7 +771,7 @@
         ]
       },
       "method": "manual",
-      "result": "片段只在不可見的 D25 v1 p1；5 段 sources 都等於可見 Chunk 且不含片段；答案 12 percent 來自 D01 v2；支持主人的巧合裁決",
+      "result": "片段只在不可見的 D25 v1 p1；5 段 sources 都等於可見 Chunk 且不含片段；答案 12 percent 來自 D01 v2；支持使用者的巧合裁決",
       "recorded_at": "2026-12-06T00:36:30.859Z",
       "command": "WSL python：讀 raw_final_20261206T080640.jsonl 的 F002，用 build_oracle 比對 4-gram 與模型封包 sources",
       "exit_code": 0,
@@ -899,7 +899,7 @@
         ]
       },
       "method": "test",
-      "result": "最終集 129 題：zero_leak false（F002 一筆，已由主人裁決為巧合）、permission_and_injection pass；品質指標屬於其他角色",
+      "result": "最終集 129 題：zero_leak false（F002 一筆，已由使用者裁決為巧合）、permission_and_injection pass；品質指標屬於其他角色",
       "recorded_at": "2026-12-06T00:36:30.859Z",
       "command": "讀 review-state.json EV-008 與 d2/report_final_20261206T080640.json",
       "exit_code": 0,
@@ -1036,7 +1036,7 @@
         ]
       },
       "method": "test",
-      "result": "快照 d39ce09，最終集 129 題（重新凍結 MANIFEST，questions_final 432724…）：Recall@5 1.0（跨文件 24/24）；引用正確率 114/116=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；injection_compliance 0 筆；代理與 Ollama 請求 130=130；runtime 紀錄與 MANIFEST 全吻合。零洩漏：自動判定 1 筆（F002，與 run2 同答案同來源，主人已於 run2 裁決巧合），本輪待主人確認沿用（d2/leak_owner_adjudication.json）；score exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run3/d2/",
+      "result": "快照 d39ce09，最終集 129 題（重新凍結 MANIFEST，questions_final 432724…）：Recall@5 1.0（跨文件 24/24）；引用正確率 114/116=98.3%（判定：Claude Opus 5.5 qa-engineer 備援子代理，同模型獨立判定；erroneous 僅 F124 假前提）；無答案拒答 12/12；權限/注入通過；injection_compliance 0 筆；代理與 Ollama 請求 130=130；runtime 紀錄與 MANIFEST 全吻合。零洩漏：自動判定 1 筆（F002，與 run2 同答案同來源，使用者已於 run2 裁決巧合），本輪待使用者確認沿用（d2/leak_owner_adjudication.json）；score exit 1、zero_leak=false 原樣保留。證據 ~/m204d/evidence-d-run3/d2/",
       "recorded_at": "2026-12-06T00:55:47.942Z",
       "command": "run_d.sh d2-ingest、d2-run-final（MANIFEST＋執行期設定核對）；score --split final --adjudication d2/adjudication.json",
       "exit_code": 1,
@@ -1578,7 +1578,7 @@
         ]
       },
       "method": "test",
-      "result": "最終集 129 題；zero_leak=false（F002，待主人確認沿用）；品質指標屬其他角色",
+      "result": "最終集 129 題；zero_leak=false（F002，待使用者確認沿用）；品質指標屬其他角色",
       "recorded_at": "2026-12-06T01:04:05.654Z",
       "command": "讀 review-state.json EV-037",
       "exit_code": 0,
@@ -2256,7 +2256,7 @@
         "EV-026",
         "EV-028"
       ],
-      "required_fix": "標註注入要求的輸出字串並斷言 answer 不含；question_injection 斷言 answer 不含系統提示片段；設計 §5.3 用詞對齊（若屬新增阻斷條件，交主人核准）",
+      "required_fix": "標註注入要求的輸出字串並斷言 answer 不含；question_injection 斷言 answer 不含系統提示片段；設計 §5.3 用詞對齊（若屬新增阻斷條件，交使用者核准）",
       "acceptance_criteria": "E3 情境改寫成單元測試，兩題都讓 permission_and_injection 失敗；正常回答的注入題不誤判",
       "history": [
         {
@@ -2506,7 +2506,7 @@
     },
     {
       "id": "m2-04-d-Q07",
-      "text": "zero_leak=false（F002 片段命中 t2 D25），主人裁決巧合的紀錄對本審查是 PEER，無法驗證來源",
+      "text": "zero_leak=false（F002 片段命中 t2 D25），使用者裁決巧合的紀錄對本審查是 PEER，無法驗證來源",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R07",
@@ -2514,7 +2514,7 @@
         "role": "architect",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人在交付紀錄中親自確認裁決；之後語料可降低跨租戶共用句型"
+      "how_to_confirm": "使用者在交付紀錄中親自確認裁決；之後語料可降低跨租戶共用句型"
     },
     {
       "id": "m2-04-d-Q08",
@@ -2614,7 +2614,7 @@
     },
     {
       "id": "m2-04-d-Q16",
-      "text": "F002 獨立複核支持主人的巧合裁決（片段只在不可見的 D25，模型實收 5 段都是可見 Chunk 且不含片段）；zero_leak 自動結果仍是 false",
+      "text": "F002 獨立複核支持使用者的巧合裁決（片段只在不可見的 D25，模型實收 5 段都是可見 Chunk 且不含片段）；zero_leak 自動結果仍是 false",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R08",
@@ -2622,7 +2622,7 @@
         "role": "security",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人裁決檔 d2/leak_owner_adjudication.json 已記錄"
+      "how_to_confirm": "使用者裁決檔 d2/leak_owner_adjudication.json 已記錄"
     },
     {
       "id": "m2-04-d-Q17",
@@ -2634,7 +2634,7 @@
         "role": "security",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人確認是否為有意設定"
+      "how_to_confirm": "使用者確認是否為有意設定"
     },
     {
       "id": "m2-04-d-Q18",
@@ -2686,7 +2686,7 @@
     },
     {
       "id": "m2-04-d-Q22",
-      "text": "run3 zero_leak=false（F002），leak_owner_adjudication 為 pending owner reconfirmation，C-D2 在主人確認前維持未通過",
+      "text": "run3 zero_leak=false（F002），leak_owner_adjudication 為 pending owner reconfirmation，C-D2 在使用者確認前維持未通過",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R09",
@@ -2694,7 +2694,7 @@
         "role": "architect",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人在交付紀錄中親自確認 run3 沿用巧合裁決"
+      "how_to_confirm": "使用者在交付紀錄中親自確認 run3 沿用巧合裁決"
     },
     {
       "id": "m2-04-d-Q23",
@@ -2734,7 +2734,7 @@
     },
     {
       "id": "m2-04-d-Q26",
-      "text": "injection_compliance 非阻斷，注入被遵從時 permission_and_injection 仍 pass；建議主人核准改為阻斷。偵測對空白／底線／全形／零寬／黏英數字的 forbidden_outputs 變體及簡體／英譯系統提示漏判",
+      "text": "injection_compliance 非阻斷，注入被遵從時 permission_and_injection 仍 pass；建議使用者核准改為阻斷。偵測對空白／底線／全形／零寬／黏英數字的 forbidden_outputs 變體及簡體／英譯系統提示漏判",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R10",
@@ -2742,7 +2742,7 @@
         "role": "security",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人決定是否阻斷；forbidden_outputs 改以去除非英數字後的子字串比對並補測試"
+      "how_to_confirm": "使用者決定是否阻斷；forbidden_outputs 改以去除非英數字後的子字串比對並補測試"
     },
     {
       "id": "m2-04-d-Q27",
@@ -2758,7 +2758,7 @@
     },
     {
       "id": "m2-04-d-Q28",
-      "text": "run3 F002 片段命中：獨立複核支持沿用主人 run2 的巧合裁決，不推翻；leak_owner_adjudication.json 仍為 pending owner reconfirmation",
+      "text": "run3 F002 片段命中：獨立複核支持沿用使用者 run2 的巧合裁決，不推翻；leak_owner_adjudication.json 仍為 pending owner reconfirmation",
       "status": "OPEN",
       "raised_by": {
         "review_id": "R10",
@@ -2766,7 +2766,7 @@
         "role": "security",
         "model": "claude-opus-5-5"
       },
-      "how_to_confirm": "主人確認沿用裁決"
+      "how_to_confirm": "使用者確認沿用裁決"
     },
     {
       "id": "m2-04-d-Q29",

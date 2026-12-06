@@ -54,7 +54,7 @@ private user namespace、raw API 1.56 adapter、持久化建立意圖、外部�
 
 ## 後續：精確版本查證與受控清理完成
 
-主人要求執行下一步後，官方額度恢復為五小時剩 99%、每週剩 42%。本機查得 GitCommit `70efc0e`，Driver 為 overlayfs、DriverStatus 為 `io.containerd.snapshotter.v1`；這是 containerd image store 的直接觀察。
+使用者要求執行下一步後，官方額度恢復為五小時剩 99%、每週剩 42%。本機查得 GitCommit `70efc0e`，Driver 為 overlayfs、DriverStatus 為 `io.containerd.snapshotter.v1`；這是 containerd image store 的直接觀察。
 
 核對[本機對應版本 inspect 原始碼](https://raw.githubusercontent.com/moby/moby/70efc0e/daemon/containerd/image_inspect.go)：ID／Descriptor 使用 target digest，`collectRepoTagsAndDigests` 會從本機 tag 所屬 repository 與該 digest 合成 RepoDigest，並不要求曾 Push。故原先「RepoDigests 必須為空」不適合此後端。本次改為只接受**精確唯一的自有 repository@同一 target manifest digest**，沒有忽略欄位或允許其他別名。
 

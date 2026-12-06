@@ -25,13 +25,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `architect`、`security-reviewer` | —（由 Codex 經 `hc` 執行） | 高階（sol high） | 唯讀 |
 
 - 同時最多兩個子代理；同一檔案同時只有一位寫入者。簡單的工作由主代理直接處理，不另派子代理。
-- **里程碑完成時的 PR（主人 2026-12-06 決定）**：
+- **里程碑完成時的 PR（使用者 2026-12-06 決定）**：
   - 未完成的里程碑不開 PR，草稿也不開。
-  - 觸發條件：M2-04 的 A～D 全部驗收 PASS，且主人核准結案。
-  - 由 Claude Code 主動推送功能分支，建立指向 `main` 的正式 PR，並向主人報告。
+  - 觸發條件：M2-04 的 A～D 全部驗收 PASS，且使用者核准結案。
+  - 由 Claude Code 主動推送功能分支，建立指向 `main` 的正式 PR，並向使用者報告。
   - PR 描述包含：範圍、驗收結論與證據位置、審查（含備援標示）、Known Issue 與部署前待辦。
-  - 合併仍由主人親自執行。
-  - 若推送被 Hook（`~/.claude/hooks/guard-git-deploy.js`）擋下，回報主人以 `! git push -u origin <分支>` 執行，推送完成後由 Claude Code 建立 PR。
+  - 合併仍由使用者親自執行。
+  - 若推送被 Hook（`~/.claude/hooks/guard-git-deploy.js`）擋下，回報使用者以 `! git push -u origin <分支>` 執行，推送完成後由 Claude Code 建立 PR。
 - 開始或恢復工作時依序讀取：`docs/development/CURRENT_STATE.md`（當前交接摘要）→ `docs/development/PROGRESS.md` → 任務相關的 `M2-04-*.md` 計畫／契約文件。
 
 ## 常用指令

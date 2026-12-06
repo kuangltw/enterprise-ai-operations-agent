@@ -8,7 +8,7 @@
 
 優先方案由 Linux systemd system manager 直接管理實際 Parser 的程序群。systemd 承擔程序群、啟動與停止工作及資源上限。應用程式保留授權重驗、一次性 PDF 放行，以及跨 Worker 重啟的清理對帳。先前提案的通用 Supervisor、完整持久 intent 狀態機、額外 SQL 表與跨時鐘 IPC 可從此方案移除。仍須有可在重啟後阻擋未結案工作的機制。現有 `0015` 可能重領逾期工作，`0016` 的精確租約取消只管資料庫狀態，兩者均無法單獨證明舊程序已回收。[領用規則](../../apps/api/migrations/versions/0015_index_auth_consume.sql#L494)／[取消規則](../../apps/api/migrations/versions/0016_index_cancel_lease.sql#L339)
 
-2026-11-29 主人確認採用此部署範圍。Worker／Broker 與 system manager 共用 Linux 開機與單調時鐘域，PostgreSQL、MinIO、Redis 仍由 Compose 提供，服務端點只對指定 Linux Worker 可達。Broker、Writer、MinIO 權限仍依原契約配置，Parser 不持有其憑證。
+2026-11-29 使用者確認採用此部署範圍。Worker／Broker 與 system manager 共用 Linux 開機與單調時鐘域，PostgreSQL、MinIO、Redis 仍由 Compose 提供，服務端點只對指定 Linux Worker 可達。Broker、Writer、MinIO 權限仍依原契約配置，Parser 不持有其憑證。
 
 ### 正式整合的必要條件
 

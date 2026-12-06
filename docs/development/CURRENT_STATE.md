@@ -1,6 +1,6 @@
 # 當前交接摘要
 
-更新於 2026-12-06。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
+更新於 2026-12-06。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 使用者已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
 - Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - float32 讀回溢位的 Operation 對帳稽核缺口列為 [P3 非阻斷追蹤](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。目前仍封閉失敗。
@@ -8,13 +8,13 @@
 
 ## M2-04 接續開發
 
-- **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `dc7a121`），待主人決定交付。**
+- **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `dc7a121`），待使用者決定交付。**
   - 第 4 輪快照 `APPS_TREE=241e3a91`（證據 `evidence-run7`，總結束碼 0）：預設套件 395 passed、377 skipped、0 failed；時鐘倒退、Python 3.12.16 實跑、真實 PostgreSQL／Qdrant／BGE-M3／Ollama 撤權、DNS 三種情境、併發與逾時回收、三帳號 B／A 均通過。審查為 Codex GPT-6.1-Sol high（跨模型，R04–R08，最終 R08 PASS）。[紀錄](PROGRESS.md)、[證據](TEST_EVIDENCE.md)。
-  - 主人 2026-12-06 已決定（不再待決）：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md) 已修正（真實 p7／p8 通過）；`OLLAMA_HOST` 私網綁定已納入部署前必要驗收；Codex 跨模型驗收已完成；P3 四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）；本輪發現的 JWT `iat` 401 已修正（`dc7a121`，見 [WSL2 時鐘文件](issues/M2-04-WSL2-CLOCK-REGRESSION.md)）。
+  - 使用者 2026-12-06 已決定（不再待決）：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md) 已修正（真實 p7／p8 通過）；`OLLAMA_HOST` 私網綁定已納入部署前必要驗收；Codex 跨模型驗收已完成；P3 四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）；本輪發現的 JWT `iat` 401 已修正（`dc7a121`，見 [WSL2 時鐘文件](issues/M2-04-WSL2-CLOCK-REGRESSION.md)）。
   - 未完成：D（品質、效能、完整全鏈）；部署前必要驗收（含 `OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。
-  - 分支 `dev/m2-04` 已推送到 `origin`。2026-12-06 開過草稿 PR #3，因 M2-04 未完成已關閉。依 CLAUDE.md，等 M2-04 全部完成並經主人核准結案後，由 Claude Code 建立正式 PR 並回報。[紀錄](PROGRESS.md#2026-12-06-m2-04-c-真實環境完整重驗與修正待主人決定交付)、[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-c-真實環境完整重驗第-3-輪綁定程式快照)。
+  - 分支 `dev/m2-04` 已推送到 `origin`。2026-12-06 開過草稿 PR #3，因 M2-04 未完成已關閉。依 CLAUDE.md，等 M2-04 全部完成並經使用者核准結案後，由 Claude Code 建立正式 PR 並回報。[紀錄](PROGRESS.md#2026-12-06-m2-04-c-真實環境完整重驗與修正待使用者決定交付)、[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-c-真實環境完整重驗第-3-輪綁定程式快照)。
 - 以下是 2026-12-05 首次開發時的紀錄，數字已被上述重驗取代：**M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
-  - 主人 2026-12-05 確認：部署前必要驗收納入兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
+  - 使用者 2026-12-05 確認：部署前必要驗收納入兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
   - 未完成：未參與修正的 Codex 獨立驗收（本輪 Codex 額度已達停止線）；D 的品質、效能與完整全鏈尚未執行。
 
 - **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
@@ -30,7 +30,7 @@
 
 ## M2-02 歷史交接
 
-- 2026-11-29：主人核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
+- 2026-11-29：使用者核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
 - 正式 systemd 路徑已有實際 PostgreSQL／MinIO 隔離寫回、READY 後撤權零 PDF、剩餘期不足拒絕、Broker 死亡及管理查核遺失的證據。Linux 另驗證核心強殺與實際 namespace、唯讀目錄及 cgroup 設定。各證據的精確範圍見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
 - 2026-11-28：MinIO 閘門與父程序死亡防護已提交 `0dd4120`；Worker 隔離組態及逾時 Session 所有權修復已提交 `6fd7e74`。
 
