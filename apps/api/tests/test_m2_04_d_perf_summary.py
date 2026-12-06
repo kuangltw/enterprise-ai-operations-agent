@@ -46,3 +46,11 @@ def test_both_within_target_are_reported_met():
     rep = runner.perf_summary("R", _cold((3000, 200), (4000, 200)), [_rec(900), _rec(1200)])
     assert rep["target_status"]["warm_ask"].startswith("達成")
     assert rep["target_status"]["cold_start"].startswith("達成")
+
+
+def test_warm_non_200_samples_are_excluded_from_latency_but_counted_as_errors():
+    # R13 N1／m2-04-d-D16：快速失敗（例如 503）不得拉低暖機 P95，與冷啟同規則
+    rep = runner.perf_summary("R", _cold((3000, 200)), [_rec(9000), _rec(9500), _rec(5, 503)])
+    assert rep["warm_ask"]["n"] == 2
+    assert rep["warm_ask"]["dependency_errors"] == 1
+    assert rep["warm_ask"]["p50"] == 9000

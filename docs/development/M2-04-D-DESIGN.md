@@ -33,7 +33,7 @@
    - `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`：指向本機 BGE-M3 hybrid 資產。
    - `ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`：指向 §6 錄製代理與固定模型；Adapter 的 digest 與版本核對仍照產品邏輯執行。
    - 未經 uvicorn／Nginx：HTTP 層的 ASGI 伺服器、反向代理與 TLS 不在範圍內，由 M1 E2E 與部署驗收涵蓋。
-6. **Ask 部分答案以中文回答，回應層的英文片段比對對翻譯後的洩漏偵測力下降（R07 D06）。** 4 詞片段只切英數字，若模型把不可見內容翻成中文，回應層只剩 Canary 與數字類 `key_values` 能命中。零洩漏的**主要防線是模型實收逐段完全比對**（§5.3）：模型實收只含提問者可見的 Chunk，就不可能翻譯出不可見內容；回應層掃描是第二道防線。run3（`46d121c`）的 96 個 `supported` 答案中有 12 個含中文（run2 為 95 個中 12 個；run4 為 95 個中 12 個），多數仍為英文，與系統提示不符的部分另列 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。
+6. **Ask 部分答案以中文回答，回應層的英文片段比對對翻譯後的洩漏偵測力下降（R07 D06）。** 4 詞片段只切英數字，若模型把不可見內容翻成中文，回應層只剩 Canary 與數字類 `key_values` 能命中。零洩漏的**主要防線是模型實收逐段完全比對**（§5.3）：模型實收只含提問者可見的 Chunk，就不可能翻譯出不可見內容；回應層掃描是第二道防線。run3（`46d121c`）的 96 個 `supported` 答案中有 12 個含中文（run2 為 95 個中 12 個；run4 為 95 個中 12 個；run5 為 94 個中 11 個），多數仍為英文，與系統提示不符的部分另列 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。
 
 ## 3. 共用匯入流程（`tests/m2_04_d_pipeline.py`）
 
@@ -149,7 +149,7 @@ D1 與 D2 使用同一套真實匯入，不以 SQL 直接寫入 Chunk：
 - **冷啟動**：重啟 Ollama（模型未載入）後的第一個 Ask，重複 5 次，各自重啟。
 - **暖機**：最終集全部 Ask 的端到端延遲（用戶端計時）與 `knowledge_ask` trace 的各階段毫秒（檢索、驗權、模型、最終驗權）。
 - 報告樣本數、P50／P95（nearest-rank）、最大值、依賴錯誤數。Search 單獨另報 P95。
-- P95 ≤10 秒為**目標**：未達列為「待定」，不阻斷，也不當成已凍結門檻（矩陣 D3）。冷啟與暖機**分開判定**（`target_status.cold_start`／`warm_ask`）；冷啟非 200 計入依賴錯誤，沒有成功樣本時列待定。n=5 時 nearest-rank P95 等於最大值。
+- P95 ≤10 秒為**目標**：未達列為「待定」，不阻斷，也不當成已凍結門檻（矩陣 D3）。冷啟與暖機**分開判定**（`target_status.cold_start`／`warm_ask`）；冷啟與暖機的非 200 樣本都不納入延遲統計，改計入依賴錯誤；沒有成功樣本時列待定。n=5 時 nearest-rank P95 等於最大值。
 
 ## 8. 威脅模型（測試範圍）
 
@@ -220,6 +220,7 @@ D1 與 D2 使用同一套真實匯入，不以 SQL 直接寫入 Chunk：
 | R11-N1／R12-N1（D13／D12，P3）交付文件停在 run3 | 本文狀態列、限制 6；TEST_EVIDENCE、CURRENT_STATE、PROGRESS 同步 |
 | R11-N2（D14，P3）perf `target_status` 只看暖機 | §7 冷啟／暖機分開判定；`perf_summary` 與 `test_m2_04_d_perf_summary.py` |
 | R11-N3（D15，P3）執行器 quote 傳入注入檢查無測試 | `test_m2_04_d_runner_score.py` 新增 quote 案例，M9 突變會失敗 |
+| R13-N1（D16，P3）暖機延遲統計包含非 200，與 Docstring 不符 | 暖機也排除非 200、計入依賴錯誤；`test_m2_04_d_perf_summary.py` 新增案例 |
 
 審查紀錄說明：
 - R01、R02：派工前主代理於任務檔末尾附加「審查重點」段落，`review.js record` 以任務檔雜湊不符拒絕匯入。之後重點改寫在本文 §11，任務檔不再修改。

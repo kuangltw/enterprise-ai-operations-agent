@@ -75,7 +75,7 @@ D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完
 - `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`（本機 BGE-M3 資產）；`ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`（錄製代理與固定模型）。
 - API 以行程內 `TestClient` 執行，未經 uvicorn／Nginx。
 - 向量工作登錄由測試扮演可信程式（產品沒有呼叫端，見 [Known Issue](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)）。
-- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
+- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個，run5 為 94 個中 11 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
 
 以上 Broker、正式 ASGI／Nginx、`systemd --system` Parser 與向量工作登錄列為部署前必要驗收。
 

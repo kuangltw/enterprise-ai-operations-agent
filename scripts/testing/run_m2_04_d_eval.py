@@ -488,7 +488,7 @@ def perf_summary(run_id: str, cold: list[dict], records: list[dict]) -> dict:
             return "無成功樣本，列為待定"
         return "達成" if p95 <= TARGET_P95_MS else "未達，列為待定"
 
-    ask_ms = [r["ask"]["ms"] for r in records]
+    ask_ms = [r["ask"]["ms"] for r in records if r["ask"]["status"] == 200]
     cold_ok = [c["ms"] for c in cold if c["status"] == 200]
     stages: dict[str, list[int]] = {}
     for r in records:
