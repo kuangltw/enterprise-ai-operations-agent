@@ -4,7 +4,7 @@
 
 使用者核准將分支中 commit 訊息的對話稱呼改為中性用語（`git filter-branch --msg-filter`，只改訊息）。範圍是 `0baabae` 起的 22 筆 commit；每筆的 tree、作者與時間皆不變（逐筆核對 0 筆不符），程式內容零差異。
 
-- 本檔與審查紀錄中的引用已改為新雜湊。WSL 證據目錄（`~/m204c/evidence-*`、`~/m204d/evidence-*`）的 `snapshot.txt` 是原始證據，保留舊雜湊未改；請以下表與 tree 雜湊對應。
+- 本檔與其他開發文件中的引用已改為新雜湊。`docs/reviews/m2-04-d/` 的審查稽核紀錄（`review-log.jsonl` 雜湊鏈、`review-state.json`、R05～R10 報告）受審查工具的雜湊綁定，不得事後修改，保留原始內容與舊雜湊，請以下表對應。WSL 證據目錄（`~/m204c/evidence-*`、`~/m204d/evidence-*`）的 `snapshot.txt` 是原始證據，保留舊雜湊未改；請以下表與 tree 雜湊對應。
 - 改寫前的分支保留於本機 `backup/dev-m2-04-before-msg-rewrite`。
 
 | 原始 commit | 改寫後 commit | tree（不變） | 主旨 |
