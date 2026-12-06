@@ -1,3 +1,4 @@
+<!-- em-review R09 subagent-relay：以下為審查員原文，不得修改 -->
 技能：agent-skills:documentation-and-adrs
 
 同模型獨立審查（非跨模型）。R09 的備援審查員（Claude Opus 5.5），原本指定的 Codex 正在額度冷卻。

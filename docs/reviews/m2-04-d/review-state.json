@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T01:10:21.771Z",
+  "updated_at": "2026-12-06T01:40:32.705Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -70,7 +70,8 @@
           "EV-007",
           "EV-010",
           "EV-034",
-          "EV-061"
+          "EV-061",
+          "EV-064"
         ]
       },
       {
@@ -79,7 +80,8 @@
         "status": "UNVERIFIED",
         "evidence": [
           "EV-008",
-          "EV-037"
+          "EV-037",
+          "EV-065"
         ]
       },
       {
@@ -88,7 +90,8 @@
         "status": "UNVERIFIED",
         "evidence": [
           "EV-009",
-          "EV-035"
+          "EV-035",
+          "EV-066"
         ]
       }
     ]
@@ -1712,6 +1715,91 @@
       "command": "git show 55ce7b8:docs/development/TEST_EVIDENCE.md 的 M2-04-D 節 §4；git show 55ce7b8 設計 §2 限制 5／6、§5.3",
       "exit_code": 0,
       "environment": "Windows Git Bash（唯讀）"
+    },
+    {
+      "id": "EV-064",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "42413af7ce71fd9a7c580f1471c17ab83d122716"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/test_m2_04_d_full_chain.py",
+          "apps/api/tests/m2_04_d_pipeline.py",
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_runner_wiring.py"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cdbde1c（原 3b48e7b，訊息改寫，tree 3baa06b4 相同）：D 單元 141 passed；預設套件 528 passed/391 skipped/0 failed；D1 真實全鏈 6 passed/0 skipped/0 failed。證據 ~/m204d/evidence-d-run4（SHA256SUMS 1bc01130…）",
+      "recorded_at": "2026-12-06T01:40:16.366Z",
+      "command": "EV=~/m204d/evidence-d-run4 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-065",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "42413af7ce71fd9a7c580f1471c17ab83d122716"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/MANIFEST.json",
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cdbde1c：最終集 129 題；Recall@5 1.0（跨文件 24/24）；引用正確率 112/114=98.2%（判定 Claude Opus 5.5 qa-engineer 備援，同模型；erroneous 僅 F124）；拒答 12/12；權限與注入通過（注入遵從阻斷，0 筆）；對帳 130=130；runtime 與 MANIFEST 全吻合。零洩漏自動判定 F002 一筆（答案與 run2/run3 相同、模型實收全為可見且不含片段），待使用者確認沿用巧合裁決；score exit 1、zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T01:40:29.132Z",
+      "command": "run_d.sh d2-ingest、d2-run-final；score --split final --adjudication d2/adjudication.json",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-066",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "42413af7ce71fd9a7c580f1471c17ab83d122716"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D3"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cdbde1c，並行 1、nearest-rank：暖機 Ask n=129 P50 996ms P95 1203ms（model P95 1074）；Search P50 111 P95 152；依賴錯誤 0。冷啟 n=5 P50 4645ms P95/最大 10193ms（第 1 次，model 階段 6254ms），超過 10 秒目標，依設計 §7 列為待定、非阻斷；執行器 target_status 只以暖機 P95 判定為達成。單機 RTX 5080，不代表目標環境",
+      "recorded_at": "2026-12-06T01:40:32.705Z",
+      "command": "run_d.sh d3-perf（冷啟 5 次各自重啟 Ollama）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
     }
   ],
   "defects": [
