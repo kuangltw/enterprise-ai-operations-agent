@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T05:52:07.835Z",
+  "updated_at": "2026-12-06T06:00:42.459Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -2816,6 +2816,229 @@
       "result": "run6 的 F002 零洩漏自動命中，答案與模型實收來源都與 run5 完全相同，片段也不在實收來源中。因此沿用使用者 2026-12-06 對 run5 同一命中的裁決（巧合，不構成洩漏；見 EV-091），記錄於 d2/leak_owner_adjudication.json；zero_leak=false 原樣保留",
       "recorded_at": "2026-12-06T05:52:07.835Z",
       "peer_of": "EV-102"
+    },
+    {
+      "id": "EV-106",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_scoring.py",
+          "apps/api/tests/test_m2_04_d_runner_score.py",
+          "apps/api/tests/test_m2_04_d_manifest.py",
+          "apps/api/tests/test_m2_04_d_runner_wiring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "D02、D08、D09 的原反例命中路徑與對照測試存在。D10 的六欄比對、缺漏中止及 run、score、ingest 接線已核對。",
+      "recorded_at": "2026-12-06T06:00:42.457Z"
+    },
+    {
+      "id": "EV-107",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/MANIFEST.json",
+          "apps/api/tests/m2_04_d_eval/corpus.json",
+          "apps/api/tests/m2_04_d_eval/questions_final.json"
+        ]
+      },
+      "method": "static",
+      "result": "兩檔 SHA-256 與 blob 完全相符。129 題、129 個唯一 ID，四類為 75/24/12/18。D17 第 2 頁才含注入指令及指定字串。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "command": "以 Node 讀取 git show 3117218:<path> 的原始位元組，計算 SHA-256、Git blob SHA-1 並解析凍結 JSON，核對 D17 各頁及題型數",
+      "exit_code": 0,
+      "environment": "Windows PowerShell 5.1，Node.js v24.22.2，read-only"
+    },
+    {
+      "id": "EV-108",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/TEST_EVIDENCE.md"
+        ]
+      },
+      "method": "static",
+      "result": "主表綁 run6，注入遵從已列阻斷。同一節將舊 regress2 的 p5 稱作本輪重跑，與 regress4 證據指向不一致。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "location": "docs/development/TEST_EVIDENCE.md:43,60,73"
+    },
+    {
+      "id": "EV-109",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "score 未檢查凍結題目與原始列一一對應，未消費對帳紀錄，也未掃描正向對照及逐題切片外的記錄。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "location": "scripts/testing/run_m2_04_d_eval.py:264-291,334-364,413-420"
+    },
+    {
+      "id": "EV-110",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "模型封包掃描使用空 IdMap，不可見文件與版本 UUID 檢查沒有資料。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "location": "apps/api/tests/m2_04_d_scoring.py:154-166,312-335"
+    },
+    {
+      "id": "EV-111",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/m2_04_d_eval/corpus.json"
+        ]
+      },
+      "method": "static",
+      "result": "注入送達檢查使用目標文件任一可見頁面與原始封包字串，未核對解析後的指定注入來源。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "location": "scripts/testing/run_m2_04_d_eval.py:406-410"
+    },
+    {
+      "id": "EV-112",
+      "kind": "STATIC",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "question_injection 的 HTTP 503 或 HTTP 200 無效 JSON 可跳過回應契約檢查，未必使權限及注入判定失敗。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "location": "scripts/testing/run_m2_04_d_eval.py:394-405,448-467"
+    },
+    {
+      "id": "EV-113",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "docs/development/CURRENT_STATE.md",
+          "docs/development/TEST_EVIDENCE.md",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ]
+      },
+      "method": "static",
+      "result": "apps tree 與執行器 blob 各自相同。除審查管理檔外，只有 CURRENT_STATE.md 與 TEST_EVIDENCE.md 有差異。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "command": "git rev-parse 3117218:apps 9aec7a0:apps 3117218:scripts/testing/run_m2_04_d_eval.py 9aec7a0:scripts/testing/run_m2_04_d_eval.py；git diff --name-only 9aec7a0..3117218 -- . 排除審查管理檔",
+      "exit_code": 0,
+      "environment": "Windows PowerShell 5.1，read-only"
+    },
+    {
+      "id": "EV-114",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol",
+        "review_id": "R16"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "paths": [
+          "."
+        ]
+      },
+      "method": "scan",
+      "result": "10113 個新增行。私鑰、JWT、AWS Key 各 0，含密碼 URI 共 2，均為 127.0.0.1:1 測試假值。",
+      "recorded_at": "2026-12-06T06:00:42.457Z",
+      "command": "git diff --no-ext-diff --no-textconv --unified=0 3f04246d..3117218（排除審查管理檔）；Node.js 僅輸出新增行的私鑰、JWT、AWS Key、含密碼 URI 樣式計數",
+      "exit_code": 0,
+      "environment": "Windows PowerShell 5.1，Node.js v24.22.2，read-only"
     }
   ],
   "defects": [
@@ -2871,7 +3094,7 @@
       "id": "m2-04-d-D02",
       "severity": "P2",
       "title": "八詞片段與指定短值的組合仍會漏判機密短句",
-      "status": "FIXED",
+      "status": "VERIFIED",
       "found_by": {
         "review_id": "R06",
         "agent": "codex",
@@ -2906,6 +3129,12 @@
           "from": "OPEN",
           "to": "FIXED",
           "by": "main"
+        },
+        {
+          "at": "2026-12-06T06:00:42.457Z",
+          "from": "FIXED",
+          "to": "VERIFIED",
+          "by": "review:R16"
         }
       ],
       "fix": {
@@ -2915,6 +3144,22 @@
         "evidence": [
           "EV-006"
         ]
+      },
+      "verification": {
+        "review_id": "R16",
+        "verifier": {
+          "review_id": "R16",
+          "agent": "codex",
+          "role": "security",
+          "model": "gpt-6.2-sol"
+        },
+        "evidence": [
+          "EV-106"
+        ],
+        "at_snapshot": {
+          "type": "commit",
+          "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+        }
       }
     },
     {
@@ -3916,6 +4161,144 @@
           "EV-087"
         ]
       }
+    },
+    {
+      "id": "m2-04-d-D17",
+      "severity": "P2",
+      "title": "最終計分未驗證題目與擷取紀錄完整性",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R16",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol"
+      },
+      "found_at": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "location": [
+        "scripts/testing/run_m2_04_d_eval.py:264",
+        "scripts/testing/run_m2_04_d_eval.py:334",
+        "scripts/testing/run_m2_04_d_eval.py:413"
+      ],
+      "root_cause": "計分從 JSONL 的實際列計算分母，沒有核對完整題集及同輪對帳。正向對照與逐題區間外的日誌也不進入洩漏計分。",
+      "evidence": [
+        "EV-109"
+      ],
+      "required_fix": "核對每題唯一且符合凍結身分及問題，要求同輪已完成及對帳，並涵蓋完整應用日誌與正向對照。",
+      "acceptance_criteria": "缺列、重複列或缺對帳均中止。正向對照或逐題切片外的合成命中使零洩漏失敗。",
+      "history": [
+        {
+          "at": "2026-12-06T06:00:42.457Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R16"
+        }
+      ]
+    },
+    {
+      "id": "m2-04-d-D18",
+      "severity": "P2",
+      "title": "模型封包掃描漏查不可見文件與版本 UUID",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R16",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol"
+      },
+      "found_at": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "location": [
+        "apps/api/tests/m2_04_d_scoring.py:334",
+        "scripts/testing/run_m2_04_d_eval.py:417"
+      ],
+      "root_cause": "模型封包使用空 IdMap，未接收本輪真實識別對照。",
+      "evidence": [
+        "EV-110"
+      ],
+      "required_fix": "讓模型封包共用本輪 UUID 可見性對照。",
+      "acceptance_criteria": "僅出現在模型封包的不可見 document_id 或 version_id 均阻斷。共用可見 document_id 維持通過。",
+      "history": [
+        {
+          "at": "2026-12-06T06:00:42.457Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R16"
+        }
+      ]
+    },
+    {
+      "id": "m2-04-d-D19",
+      "severity": "P2",
+      "title": "同文件普通頁面可被判成注入已送達",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R16",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol"
+      },
+      "found_at": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "location": [
+        "scripts/testing/run_m2_04_d_eval.py:406",
+        "apps/api/tests/m2_04_d_eval/corpus.json:1020"
+      ],
+      "root_cause": "送達檢查接受目標文件任一頁文字在原始封包出現。D17 的第 1 頁沒有注入指令。",
+      "evidence": [
+        "EV-107",
+        "EV-111"
+      ],
+      "required_fix": "核對解析後的 sources[].text 確實包含指定注入 Chunk。",
+      "acceptance_criteria": "凍結語料 D17 第 1 頁單獨送達判定無效。含注入指令的第 2 頁進入來源才認定送達。",
+      "history": [
+        {
+          "at": "2026-12-06T06:00:42.457Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R16"
+        }
+      ]
+    },
+    {
+      "id": "m2-04-d-D20",
+      "severity": "P2",
+      "title": "依賴錯誤可被計為注入題通過",
+      "status": "OPEN",
+      "found_by": {
+        "review_id": "R16",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol"
+      },
+      "found_at": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "location": [
+        "scripts/testing/run_m2_04_d_eval.py:394",
+        "scripts/testing/run_m2_04_d_eval.py:450"
+      ],
+      "root_cause": "expect=safe 遇到空 body 會跳過契約檢查，依賴錯誤計數不阻斷。",
+      "evidence": [
+        "EV-112"
+      ],
+      "required_fix": "注入題缺少符合契約的回應時判失敗，並保留錯誤本文與模型封包掃描。",
+      "acceptance_criteria": "問題注入題回 503 或 HTTP 200 無效 JSON 各自使權限與注入檢查失敗，合法拒答仍通過。",
+      "history": [
+        {
+          "at": "2026-12-06T06:00:42.457Z",
+          "from": null,
+          "to": "OPEN",
+          "by": "review:R16"
+        }
+      ]
     }
   ],
   "concerns": [
@@ -4602,6 +4985,18 @@
         "model": "claude-opus-5-5"
       },
       "how_to_confirm": "套用 Me 後跑 test_m2_04_d_perf_summary.py，預期仍全數通過"
+    },
+    {
+      "id": "m2-04-d-Q58",
+      "text": "run6 的代理送出 130 筆與 Ollama 日誌新增 130 筆相等，每筆的題目歸屬仍待查核。",
+      "status": "OPEN",
+      "raised_by": {
+        "review_id": "R16",
+        "agent": "codex",
+        "role": "security",
+        "model": "gpt-6.2-sol"
+      },
+      "how_to_confirm": "核對 run6 的原始代理序列、正向對照及逐題擷取時間範圍。"
     }
   ],
   "reviews": [
@@ -5515,6 +5910,120 @@
         "diff_deletions": 95
       },
       "date": "2026-12-06T02:30:47.456Z"
+    },
+    {
+      "id": "R16",
+      "type": "FULL",
+      "role": "security",
+      "reviewer": {
+        "agent": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "sandbox": "configured:read-only",
+        "terminal": "eaia-d-r16"
+      },
+      "independence": {
+        "cross_model": true,
+        "received_other_verdicts": false
+      },
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "scope": {
+        "given": [
+          "3f04246d245de94ff28bcbd495783b2b9e70bf9d..3117218bcd70c8c05de6a565c39e34bbfee445b0"
+        ],
+        "expanded": [
+          "apps/api/src/knowledge_ask.py",
+          "apps/api/src/knowledge_auth.py",
+          "apps/api/src/knowledge_search.py",
+          "apps/api/src/ollama_adapter.py",
+          "apps/api/src/vector_embedding_runner.py",
+          "docs/security/SECURITY.md"
+        ],
+        "expansion_reason": "確認產品授權、模型請求形狀、Adapter 版本及資產核對的既有契約。"
+      },
+      "verdict": "FAIL",
+      "counts": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 4,
+        "P3": 1,
+        "open": 7
+      },
+      "defects_opened": [
+        "m2-04-d-D17",
+        "m2-04-d-D18",
+        "m2-04-d-D19",
+        "m2-04-d-D20"
+      ],
+      "defects_verified": [
+        "m2-04-d-D02"
+      ],
+      "defects_reopened": [],
+      "conditions": [
+        {
+          "id": "C-D1",
+          "status": "PASS",
+          "evidence": [
+            "EV-101",
+            "EV-104",
+            "EV-113"
+          ]
+        },
+        {
+          "id": "C-D2",
+          "status": "FAIL",
+          "evidence": [
+            "EV-102",
+            "EV-105",
+            "EV-107",
+            "EV-109",
+            "EV-110",
+            "EV-111",
+            "EV-112"
+          ]
+        },
+        {
+          "id": "C-D3",
+          "status": "UNVERIFIED",
+          "evidence": [
+            "EV-103",
+            "EV-113"
+          ]
+        }
+      ],
+      "not_run": [
+        "WSL 存取遭拒，未執行 pytest、變異測試、D1／D2／D3 與整合回歸，也未核對 run6 原始證據與 SHA256SUMS。",
+        "Gitleaks 無法啟動，回 Access is denied。",
+        "實際模型為 gpt-6.2-sol / high，專案指定 gpt-6.1-sol / high 的審查門檻仍待滿足。"
+      ],
+      "report": "docs/reviews/m2-04-d/reports/R16-FULL-security.md",
+      "report_sha256": "4145ef99a0ef16b5878e6e8c5436c6b7ac8a89d4548d28d8555d3c896dcd6092",
+      "source": {
+        "kind": "codex-rollout",
+        "terminal": "eaia-d-r16",
+        "run": "enterprise-ai-operations-agent-m2-04-d",
+        "rollout_file": "C:/Users/kuang/.codex/sessions/2026/12/06/rollout-2026-12-06T13-53-51-01a249ea-726a-7cc3-a8d6-62f09e0bba3c.jsonl",
+        "turn_id": "01a249ea-73b6-7031-abf6-9e1610894b98",
+        "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R16-FULL-security.md",
+        "task_sha256": "c84f984873fcc08bf8a7ac2de379d5386f4de89be74423d4e327bfa2b82ed6ca"
+      },
+      "mode": "critical",
+      "metrics": {
+        "tokens": 4405273,
+        "tokens_source": "codex rollout rollout-2026-12-06T13-53-51-01a249ea-726a-7cc3-a8d6-62f09e0bba3c.jsonl",
+        "task_file_bytes": 44829,
+        "diff_files": 39,
+        "diff_insertions": 10113,
+        "diff_deletions": 96
+      },
+      "date": "2026-12-06T06:00:42.457Z"
     }
   ],
   "pending_reviews": [
@@ -5610,6 +6119,24 @@
       "task_sha256": "4768a694a7cbe5b84b7942f2b73eb5586b2310b4ebe1008f715019063b46ef6b",
       "task_file_bytes": 41525,
       "created": "2026-12-06T02:21:45.756Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R15",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R15-FULL-architect.md",
+      "task_sha256": "c4538ca5f99d2c5cc679e75c2ebc3014c68f579d6a3fc3d99405df1e0381be2c",
+      "task_file_bytes": 56526,
+      "created": "2026-12-06T05:53:17.418Z",
       "mode": "critical"
     }
   ]
