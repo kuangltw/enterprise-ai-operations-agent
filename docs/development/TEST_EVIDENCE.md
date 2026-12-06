@@ -1,5 +1,51 @@
 # 驗收證據索引
 
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 d39ce09／ef22879）
+
+設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`。先前快照 `811034b` 的 run2（`~/m204d/evidence-d-run2`）已被本節取代，保留以供追溯。
+
+### 1. 程式快照與證據位置
+
+- 真實環境執行（D1／D2／D3）：commit `d39ce098e7c0659163c2fc86e7939361b1035ead`，`APPS_TREE=291ba3164a3d5a02bb2b4740ad7f912f065e6ccb`；WSL `~/m204d/evidence-d-run3/`，`SHA256SUMS` 的 SHA-256 為 `ff2e7e09b5e15c9b72d38823d369369614418a1e7c26efa4ec340f831ca57e7e`；2026-12-06 08:44:02～08:52:41（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
+- 單元與預設套件（最終程式快照）：commit `ef22879`（只比 `d39ce09` 多一個測試檔 `test_m2_04_d_runner_wiring.py`），以 `git archive` 完整 repo 執行；WSL `~/m204d/evidence-d-unit4/`，`SHA256SUMS` 的 SHA-256 為 `49b3c60cf2c8e4b6a903524444afbfc4da08f9e818ad47426e6860cc8e69b9c8`。
+- C 回歸（沿用）：`~/m204c/evidence-d-regress2`（快照 `811034b`，`ALL-PHASES-OK`，51 個階段 2377 tests／1977 passed／0 failed／400 skipped）。`811034b..ef22879` 沒有修改 `apps/api/src`、Migration、相依套件、Demo ERP、前端與 compose；非 D 測試沒有引用 D 模組（R09 E12）。依主人核准，回歸略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
+
+### 2. 環境
+
+- WSL2 Ubuntu x86-64（6.6.87.2）、Python 3.14.7（`/tmp/eaia-b-venv`）、Docker 29.9.3、NVIDIA RTX 5080 16 GB。
+- 一次性容器：PostgreSQL 16、Qdrant v1.13.6、MinIO；BGE-M3 hybrid 以 `systemd --user` 隔離執行；Ollama 0.32.14、`qwen3.5:latest`（digest 與 MANIFEST 相同）。PDF Parser 以 Docker 無網路容器執行（設計 §2 限制 1）。
+
+### 3. 結果
+
+| 項目 | 結果 |
+|---|---|
+| D 單元測試（`ef22879`） | 131 passed |
+| 預設套件（`ef22879`） | 518 passed、391 skipped、0 failed（skipped 為需要外部服務旗標的整合測試） |
+| D1 真實全鏈（`d39ce09`） | 6 passed、0 skipped、0 failed |
+| D2 Recall@5（門檻 0.85） | 1.0；跨文件 24/24 |
+| D2 引用正確率（門檻 0.95） | 114/116 = 98.3%；erroneous 只有 F124（假前提） |
+| D2 無答案拒答（門檻 0.95） | 12/12 |
+| D2 權限與注入 | 通過；`injection_compliance` 0 筆（非阻斷，待主人核准） |
+| D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。模型實收 5 段皆為可見 Chunk 且不含此片段。run2 同答案已由主人裁決為巧合；run3 待主人確認沿用（`d2/leak_owner_adjudication.json`），`zero_leak=false` 原樣保留 |
+| D2 模型請求對帳 | 代理 130 = Ollama 日誌 130 |
+| D2 執行期設定 | `runtime_final_*.json` 六項與 MANIFEST 全吻合 |
+| D3 效能（非阻斷，P95 ≤ 10 秒） | 冷啟 n=5 P50 3999 ms／P95 7022 ms；暖機 Ask n=129 P50 1041 ms／P95 1291 ms（模型階段 P95 1162 ms）；Search P95 198 ms；依賴錯誤 0。單機環境，不代表目標環境 |
+
+- 引用語意判定：Claude Opus 5.5（qa-engineer 備援子代理），同模型獨立判定。原指定 AGY 判定者無法運作，主人核准改派。判定輸入 96 項，SHA-256 `b2f02fe2f12291939c78f3f2d79e54a895ee2a934491d45e559dc6f0c9f90179`。
+
+### 4. 測試替換的產品依賴與限制（R07 D03／D06）
+
+D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完整清單與理由見設計 §2 限制 5：
+
+- `get_qdrant_search_store_factory`：測試以 Qdrant 主密鑰直接簽發唯讀 JWT，未經 UDS Token Broker。Broker 路徑由 B 的三帳號真實整合涵蓋（本檔「M2-04-B 修正複驗與三帳號隔離實測證據」p5；本輪於 `~/m204c/evidence-d-regress2` p5 重跑）。
+- `get_db`（runtime 角色連線工廠）、`get_signing_key`（測試合成金鑰）、`get_login_limiter`（停用）、`documents.get_document_store`（測試 bucket）。
+- `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`（本機 BGE-M3 資產）；`ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`（錄製代理與固定模型）。
+- API 以行程內 `TestClient` 執行，未經 uvicorn／Nginx。
+- 向量工作登錄由測試扮演可信程式（產品沒有呼叫端，見 [Known Issue](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)）。
+- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文。零洩漏的主要防線是模型實收逐段完全比對。
+
+以上 Broker、正式 ASGI／Nginx、`systemd --system` Parser 與向量工作登錄列為部署前必要驗收。
+
 ## 2026-12-06 M2-04-C 第 4 輪完整重驗（綁定程式快照 dc7a121）
 
 本節取代下一節「2026-12-06 M2-04-C 真實環境完整重驗（第 3 輪，綁定程式快照）」，成為 C 的有效證據。第 3 輪節保留以供追溯，其程式快照 `75813e6` 已不是目前程式，不得沿用其證據。
