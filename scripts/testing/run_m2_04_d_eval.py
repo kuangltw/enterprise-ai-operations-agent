@@ -312,15 +312,26 @@ def cmd_stamp(args) -> int:
     ``--input`` 必須是交給判定者的那份輸入；跨輪沿用判定時，每份判定各自以它當時的輸入蓋章後再合併，
     計分時與本輪重算的輸入項逐題比對，答案、引用順序或來源有任何不同都會被拒絕（R17 N1／m2-04-d-D21）。
     判定檔含有輸入沒有的題目時中止（該題的雜湊無從得知）。
+
+    已蓋章的題目不得改蓋（R20 N1／m2-04-d-D25）：既有 ``input_sha256`` 與這份輸入不同即中止且不寫檔，
+    否則合併後再以本輪輸入整份重蓋，就能讓對舊答案做的判定通過逐題比對。相同則保留（可重複執行）。
+    每次蓋章把輸入檔本身的 SHA-256 附加到 ``stamps``，供追溯蓋章依據。
     """
-    items = {it["id"]: it for it in load_json(Path(args.input))["items"]}
+    input_path = Path(args.input)
+    items = {it["id"]: it for it in load_json(input_path)["items"]}
     adj_path = Path(args.adjudication)
     adj = load_json(adj_path)
     extra = sorted(set(adj.get("answers") or {}) - set(items))
     if extra:
         raise RunnerError(f"判定檔含有輸入沒有的題目：{extra}")
+    conflict = sorted(q for q, a in adj["answers"].items()
+                      if a.get("input_sha256") not in (None, adjudication_item_sha256(items[q])))
+    if conflict:
+        raise RunnerError(f"這些題目已依不同輸入蓋章，不得改蓋（須重新判定）：{conflict}")
     for qid, a in adj["answers"].items():
         a["input_sha256"] = adjudication_item_sha256(items[qid])
+    adj.setdefault("stamps", []).append({"input_file_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
+                                         "items": sorted(adj["answers"])})
     write_json(adj_path, adj)
     print(f"已蓋章 {len(adj['answers'])} 題：{adj_path}")
     return EXIT_OK

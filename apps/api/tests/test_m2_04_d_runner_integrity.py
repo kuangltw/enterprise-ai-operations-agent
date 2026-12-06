@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 
@@ -386,3 +387,32 @@ def test_perf_refuses_a_run_without_reconciliation_before_touching_the_environme
     code = runner.main(["--out", str(out), "--data-dir", str(data), "perf", "--ollama-restart-cmd", "false"])
     assert code == runner.EXIT_ERROR
     assert "對帳" in capsys.readouterr().err
+
+
+# ---- R20 N1：stamp 不得覆寫既有的不同雜湊（否則舊判定可被重新蓋章而通過）
+
+def test_stamp_refuses_to_restamp_an_item_judged_on_a_different_input(tmp_path):
+    inp = tmp_path / "in.json"
+    adj = tmp_path / "adj.json"
+    old = {"id": "A", "question": "q", "answer": "old answer", "citations": [], "contradicting_value_hits": []}
+    new = dict(old, answer="new answer")
+    inp.write_text(json.dumps({"items": [new]}), encoding="utf-8")
+    original = {"judge": "t", "answers": {"A": {"claims": [], "input_sha256": runner.adjudication_item_sha256(old)}}}
+    adj.write_text(json.dumps(original), encoding="utf-8")
+    code = runner.main(["--out", str(tmp_path / "o"), "stamp", "--input", str(inp), "--adjudication", str(adj)])
+    assert code == runner.EXIT_ERROR
+    assert json.loads(adj.read_text(encoding="utf-8")) == original
+
+
+def test_stamp_is_idempotent_and_records_the_input_used(tmp_path):
+    inp = tmp_path / "in.json"
+    adj = tmp_path / "adj.json"
+    item = {"id": "A", "question": "q", "answer": "a", "citations": [], "contradicting_value_hits": []}
+    inp.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    adj.write_text(json.dumps({"judge": "t", "answers": {"A": {"claims": []}}}), encoding="utf-8")
+    argv = ["--out", str(tmp_path / "o"), "stamp", "--input", str(inp), "--adjudication", str(adj)]
+    assert runner.main(argv) == runner.EXIT_OK
+    assert runner.main(argv) == runner.EXIT_OK
+    got = json.loads(adj.read_text(encoding="utf-8"))
+    assert got["answers"]["A"]["input_sha256"] == runner.adjudication_item_sha256(item)
+    assert [s["input_file_sha256"] for s in got["stamps"]] == [hashlib.sha256(inp.read_bytes()).hexdigest()] * 2
