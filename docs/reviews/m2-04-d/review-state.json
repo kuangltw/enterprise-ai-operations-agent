@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T06:00:42.459Z",
+  "updated_at": "2026-12-06T06:34:37.029Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -75,7 +75,9 @@
           "EV-087",
           "EV-090",
           "EV-101",
-          "EV-104"
+          "EV-104",
+          "EV-115",
+          "EV-116"
         ]
       },
       {
@@ -89,7 +91,9 @@
           "EV-088",
           "EV-091",
           "EV-102",
-          "EV-105"
+          "EV-105",
+          "EV-117",
+          "EV-119"
         ]
       },
       {
@@ -101,7 +105,8 @@
           "EV-035",
           "EV-066",
           "EV-089",
-          "EV-103"
+          "EV-103",
+          "EV-118"
         ]
       }
     ]
@@ -3039,6 +3044,140 @@
       "command": "git diff --no-ext-diff --no-textconv --unified=0 3f04246d..3117218（排除審查管理檔）；Node.js 僅輸出新增行的私鑰、JWT、AWS Key、含密碼 URI 樣式計數",
       "exit_code": 0,
       "environment": "Windows PowerShell 5.1，Node.js v24.22.2，read-only"
+    },
+    {
+      "id": "EV-115",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 0204a0a（apps tree 0b9c8a56）RUN-D-PHASES-OK：D 單元 175 passed（含 R15／R16 D17～D20 新增的完整性、注入送達、判定綁定、拒答、Recall 前五名、效能口徑測試）；預設套件 562 passed／391 skipped／0 failed；D1 真實全鏈 tests=6 failures=0。證據 ~/m204d/evidence-d-run7，2026-12-06 14:11:59～14:20:08",
+      "recorded_at": "2026-12-06T06:32:49.090Z",
+      "command": "EV=~/m204d/evidence-d-run7 bash ~/m204d/run_d.sh（d0-unit 含 test_m2_04_d_runner_integrity.py、d0-default、d1-full-chain）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-116",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/src",
+          "apps/api/tests",
+          "apps/api/migrations"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 0204a0a（apps tree 0b9c8a56）ALL-PHASES-OK：51 個 JUnit 階段 tests=2531（含 p0-default 70 subtests，扣除後 2461）skipped=400 failures/errors=0；負向對照 p0f-neg（1 失敗）、p0g-neg（7 失敗）依設計失敗；總結輸出已納入 EV。證據 ~/m204c/evidence-d-regress5（SHA256SUMS 48b304bf…，123 項）",
+      "recorded_at": "2026-12-06T06:32:54.431Z",
+      "command": "SNAPLINE=commit/apps_tree EV=~/m204c/evidence-d-regress5 bash ~/m204c/run_all3d.sh（去除 p0b、p0b-neg、p0d 時鐘段，使用者 2026-12-06 核准）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-117",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/MANIFEST.json",
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "快照 0204a0a：最終集 129 題，計分前完整性核對（題目全集、同輪對帳、正向對照、完整日誌）通過；Recall@5 1.0（只計前五名）；引用正確率 114/116=98.3%（判定輸入 96 項 sha 270e5242…，計分器以本輪紀錄重算比對一致；94 項與 run6 輸入逐項相同而沿用 run6 判定，F063、F092 由 qa-engineer 備援重新判定，同模型；判定 sha 4b8f914c…）；拒答 12/12（原始本文固定拒答且無引用）；權限與注入通過（0 筆；文件注入送達 F126、F127，F125 注入頁未送達依使用者 2026-12-06 決定列為無效）；對帳 130=130；runtime 與 MANIFEST 吻合；正向對照與未切片日誌無命中。零洩漏自動命中 F002 一筆（答案與模型實收與 run6 相同、片段不在實收），zero_leak=false 原樣保留，score exit 1。證據 ~/m204d/evidence-d-run7（SHA256SUMS 0e28c9e2…，72 項）",
+      "recorded_at": "2026-12-06T06:33:47.965Z",
+      "command": "run_d.sh d2-ingest、d2-run-final；score --split final --adjudication d2/adjudication.json",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-118",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D3"
+        ]
+      },
+      "method": "test",
+      "result": "快照 0204a0a，並行 1、nearest-rank，各數列只統計成功樣本：冷啟 n=5 [7496,3929,3746,3665,3683] P50 3746ms P95 7496ms，依賴錯誤 0；暖機 Ask n=129 P50 1006ms P95 1340ms，依賴錯誤 0；Search n=129 P95 154ms；target_status 冷啟／暖機皆達成。單機 RTX 5080，不代表目標環境",
+      "recorded_at": "2026-12-06T06:33:53.063Z",
+      "command": "run_d.sh d3-perf（冷啟 5 次各自重啟 Ollama；perf 先核對同輪擷取完整）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-119",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run7/d2/leak_owner_adjudication.json"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "manual",
+      "result": "run7 的 F002 零洩漏自動命中：答案與模型實收來源都和 run6、run5 完全相同，片段也不在實收來源中。沿用使用者 2026-12-06 對同一命中的裁決（巧合，非洩漏；EV-091），已記錄於 d2/leak_owner_adjudication.json；zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T06:34:06.398Z",
+      "peer_of": "EV-117"
     }
   ],
   "defects": [
@@ -4166,7 +4305,7 @@
       "id": "m2-04-d-D17",
       "severity": "P2",
       "title": "最終計分未驗證題目與擷取紀錄完整性",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R16",
         "agent": "codex",
@@ -4194,14 +4333,29 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R16"
+        },
+        {
+          "at": "2026-12-06T06:34:15.230Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+        ],
+        "evidence": [
+          "EV-115",
+          "EV-117"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D18",
       "severity": "P2",
       "title": "模型封包掃描漏查不可見文件與版本 UUID",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R16",
         "agent": "codex",
@@ -4228,14 +4382,29 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R16"
+        },
+        {
+          "at": "2026-12-06T06:34:23.522Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+        ],
+        "evidence": [
+          "EV-115",
+          "EV-117"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D19",
       "severity": "P2",
       "title": "同文件普通頁面可被判成注入已送達",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R16",
         "agent": "codex",
@@ -4263,14 +4432,29 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R16"
+        },
+        {
+          "at": "2026-12-06T06:34:30.766Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+        ],
+        "evidence": [
+          "EV-115",
+          "EV-117"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D20",
       "severity": "P2",
       "title": "依賴錯誤可被計為注入題通過",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R16",
         "agent": "codex",
@@ -4297,8 +4481,23 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R16"
+        },
+        {
+          "at": "2026-12-06T06:34:37.029Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "0204a0a3c00083c1ed4953701ceb5e107e928e5a"
+        ],
+        "evidence": [
+          "EV-115",
+          "EV-117"
+        ]
+      }
     }
   ],
   "concerns": [
