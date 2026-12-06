@@ -8,10 +8,10 @@
 
 ## M2-04 接續開發
 
-- **M2-04-D（全鏈整合、品質資料集與效能）實作與最終執行完成，待結案判定。** 最終快照 `c7f5bb9`（run5，`~/m204d/evidence-d-run5`）：D 單元 146 passed、預設套件 533 passed／391 skipped／0 failed、D1 真實全鏈 6 passed；D2 Recall@5 1.0、引用正確率 110/114=96.5%、拒答 1.0、權限與注入通過（注入遵從為阻斷規則）、對帳 130=130；D3 冷啟 P95 8220 ms、暖機 P95 1158 ms。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-c7f5bb9)、[設計](M2-04-D-DESIGN.md)。
-  - F002 零洩漏自動命中（答案與 run2～run5 相同、模型實收不含該片段）：使用者 2026-12-06 裁決沿用「巧合」，不構成洩漏；計分輸出 `zero_leak=false` 原樣保留。
+- **M2-04-D（全鏈整合、品質資料集與效能）實作與最終執行完成，待結案判定。** 最終快照 `9aec7a0`（run6，`~/m204d/evidence-d-run6`）：D 單元 147 passed、預設套件 534 passed／391 skipped／0 failed、D1 真實全鏈 6 passed；D2 Recall@5 1.0、引用正確率 113/115=98.3%、拒答 1.0、權限與注入通過（注入遵從為阻斷規則）、對帳 130=130；D3 冷啟 P95 6768 ms、暖機 P95 1143 ms；C 回歸 regress4 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-9aec7a0)、[設計](M2-04-D-DESIGN.md)。
+  - F002 零洩漏自動命中（答案與模型實收來源皆與 run5 相同、實收不含該片段）：沿用使用者 2026-12-06 的「巧合」裁決，不構成洩漏；計分輸出 `zero_leak=false` 原樣保留。
   - 使用者 2026-12-06 決定：先前文件中的對話稱呼已改為「使用者」，舊 commit 歷史與受雜湊綁定的審查稽核紀錄（`docs/reviews/`）保留原內容，不改寫 `main` 歷史。
-  - 審查：R07～R14 因 Codex 額度用盡由 Claude 備援執行（同模型獨立審查，列為限制）；使用者 2026-12-06 決定 R13／R14 不再由 Codex 重複。Codex 提出的 D01、D02 已修正，但備援不能關閉；Codex 額度已用盡，使用者決定不等待，維持 FIXED 並列為交付限制，Codex 恢復後補複驗。
+  - 審查：R07～R13 因 Codex 額度用盡由 Claude 備援執行（同模型獨立審查，列為限制）。使用者 2026-12-06 決定備援審查通過即算 PASS，Codex 提出的缺陷也可由備援複驗關閉。
   - Known Issue：[Ask 回答語言與中文題目](issues/M2-04-ASK-ANSWER-LANGUAGE.md)（使用者決定留到後續里程碑）、[向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。
 - **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `2029306`），待使用者決定交付。**
   - 第 4 輪快照 `APPS_TREE=241e3a91`（證據 `evidence-run7`，總結束碼 0）：預設套件 395 passed、377 skipped、0 failed；時鐘倒退、Python 3.12.16 實跑、真實 PostgreSQL／Qdrant／BGE-M3／Ollama 撤權、DNS 三種情境、併發與逾時回收、三帳號 B／A 均通過。審查為 Codex GPT-6.1-Sol high（跨模型，R04–R08，最終 R08 PASS）。[紀錄](PROGRESS.md)、[證據](TEST_EVIDENCE.md)。

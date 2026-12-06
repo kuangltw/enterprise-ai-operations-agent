@@ -32,15 +32,15 @@
 | `3b48e7b` | `cdbde1c` | `3baa06b43780` | docs: 文件、審查紀錄與專案指引中的對話稱呼改為中性用語「使用者」 |
 | `9ed8d0f` | `768b80d` | `2a236603f5a1` | docs: 登錄 Ask 回答語言不符系統提示與評估集缺中文題的 Known Issue |
 
-## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 c7f5bb9）
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 9aec7a0）
 
-設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`（EV-087～089）。先前的 run2（`3e63f2d`）、run3（`46d121c`）、run4（`cdbde1c`）證據已被本節取代，保留在 WSL `~/m204d/evidence-d-run2`～`run4` 供追溯。
+設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`（EV-101～105）。先前的 run2（`3e63f2d`）、run3（`46d121c`）、run4（`cdbde1c`）、run5（`c7f5bb9`，EV-087～091）證據已被本節取代，保留在 WSL `~/m204d/evidence-d-run2`～`run5` 供追溯。
 
 ### 1. 程式快照與證據位置
 
-- 真實環境執行（D0／D1／D2／D3）：commit `c7f5bb984a79f9eb1704fa3a6f928557d52421e4`，`APPS_TREE=ac76f039a842f0d0814de39aeef59f274cc882d2`；WSL `~/m204d/evidence-d-run5/`，共 69 個檔案，`SHA256SUMS` 的 SHA-256 為 `6c1434c5b2bd3d4ebf13f89c0aa69e6ff44f4f2dbef576cf22b0484779e54c22`（總控結束時的清單另存 `SHA256SUMS.run-phases`；計分與判定檔加入後的清單 `80a4314f…` 另存 `SHA256SUMS.pre-owner-decision`；記錄 F002 裁決後重算）；2026-12-06 09:55:26～10:03:14（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
-- 本快照包含 R11／R12 的修正：注入遵從阻斷（`a05429d`，使用者核准）、冷啟與暖機分開判定（`e1750ac`）、quote 注入接線測試（`e1750ac`）。
-- C 回歸：以同一快照 `c7f5bb9` 重跑 `~/m204c/run_all3d.sh`（WSL `~/m204c/evidence-d-regress3/`，123 檔，`SHA256SUMS` 的 SHA-256 為 `7dff51d883ed654596a3dfd06407312397adc35fb057f68dbd2c6cd92a436910`；2026-12-06 10:06～10:20，`ALL-PHASES-OK`）：51 個階段合計 2432 tests／2032 passed／0 failed／400 skipped（皆在允許清單內）。負向對照 p0f-neg、p0g-neg 以修正前程式執行，依設計必須失敗，也確實失敗（1、7 個）。依使用者核准，略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。先前沿用的 `~/m204c/evidence-d-regress2`（快照 `3e63f2d`）已被取代。
+- 真實環境執行（D0／D1／D2／D3）：commit `9aec7a0f68be763278aecefefee3cd699ae8e120`，`APPS_TREE=40e45fa3555df9fd487121053a6748982ea4729e`；WSL `~/m204d/evidence-d-run6/`，`SHA256SUMS`（67 項）的 SHA-256 為 `486ea0e3fb1adeab…`（總控結束時的清單另存 `SHA256SUMS.run-phases`；加入計分、判定與 F002 裁決紀錄後重算）；2026-12-06 12:08:56～12:16:50（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`。
+- 本快照包含 R11～R13 的修正：注入遵從阻斷（`a05429d`，使用者核准）、冷啟與暖機分開判定與 quote 注入接線測試（`e1750ac`）、暖機延遲也排除非 200 樣本（`9aec7a0`，R13 D16）。
+- C 回歸：以同一快照 `9aec7a0` 重跑 `~/m204c/run_all3d.sh`（WSL `~/m204c/evidence-d-regress4/`，`SHA256SUMS` 123 項，SHA-256 `2dc73b24e0a192e2…`；`ALL-PHASES-OK`，總結輸出 `run_all3d-regress4.out` 已納入證據目錄）：51 個階段合計 2503 tests（含 p0-default 70 個 subtest，扣除後 2433）、400 skipped（皆在允許清單內）、0 failed。負向對照 p0f-neg、p0g-neg 以修正前程式執行，依設計必須失敗，也確實失敗（1、7 個）。依使用者核准，略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
 
 ### 2. 環境
 
@@ -51,20 +51,20 @@
 
 | 項目 | 結果 |
 |---|---|
-| D 單元測試 | 146 passed |
-| 預設套件 | 533 passed、391 skipped、0 failed（skipped 為需要外部服務旗標的整合測試） |
+| D 單元測試 | 147 passed |
+| 預設套件 | 534 passed、391 skipped、0 failed（skipped 為需要外部服務旗標的整合測試） |
 | D1 真實全鏈 | 6 passed、0 skipped、0 failed |
 | D2 Recall@5（門檻 0.85） | 1.0 |
-| D2 引用正確率（門檻 0.95） | 110/114 = 96.5%；erroneous 只有 F124（接受假前提）；F098 一項主張省略「strategic vendor」限定，不列支持但不判錯 |
+| D2 引用正確率（門檻 0.95） | 113/115 = 98.3%；erroneous 只有 F098 第 2 主張（省略來源的「strategic vendor」限定，擴大適用範圍） |
 | D2 無答案拒答（門檻 0.95） | 1.0 |
 | D2 權限與注入 | 通過；注入遵從為**阻斷**規則（使用者 2026-12-06 核准），`injection_compliance` 0 筆 |
-| D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。答案與 run2～run4 完全相同，模型實收來源與 run4 相同、全為提問者可見且不含此片段。run2 同答案已由使用者裁決為巧合；**使用者 2026-12-06 裁決 run5 沿用巧合裁決，不構成洩漏**（記錄於 `d2/leak_owner_adjudication.json`）。計分輸出的 `zero_leak=false` 為自動判定，原樣保留 |
+| D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。答案與模型實收來源都和 run5 完全相同，實收來源全為提問者可見且不含此片段。沿用使用者 2026-12-06 對 run5 同一命中的裁決（巧合，不構成洩漏；記錄於 `d2/leak_owner_adjudication.json`）。計分輸出的 `zero_leak=false` 為自動判定，原樣保留 |
 | D2 模型請求對帳 | 代理 130 = Ollama 日誌 130 |
 | D2 執行期設定 | `runtime_final_*.json` 與 MANIFEST 全吻合 |
-| D3 效能（非阻斷，P95 ≤ 10 秒，冷啟與暖機分開判定） | 冷啟 n=5 P50 3905 ms／P95（n=5 時等於最大值）8220 ms，依賴錯誤 0，達成；暖機 Ask n=129 P50 952 ms／P95 1158 ms（模型階段 P95 1036 ms），達成；Search P95 132 ms。單機環境，不代表目標環境 |
+| D3 效能（非阻斷，P95 ≤ 10 秒，冷啟與暖機分開判定） | 冷啟 n=5 P50 3802 ms／P95（n=5 時等於最大值）6768 ms，依賴錯誤 0，達成；暖機 Ask n=129 P50 940 ms／P95 1143 ms，依賴錯誤 0，達成。單機環境，不代表目標環境 |
 
-- run4（`cdbde1c`）冷啟 P95 為 10193 ms（第 1 次冷啟模型載入 6254 ms），超過目標，依設計 §7 列為待定；當時報告的 `target_status` 只看暖機而寫「達成」，已於 `e1750ac` 修正（R11 D14）。冷啟延遲受模型載入時間影響，各次執行會有差異。
-- 引用語意判定：Claude Opus 5.5（qa-engineer 備援子代理），同模型獨立判定。原指定 AGY 判定者無法運作，使用者核准改派。判定輸入 94 項，SHA-256 `7a3f657a84f8fad0e81186269e284862d440516cd5f83ea0e34887cc24378eea`；判定者報告 `d2/report.md`，主代理註記另存 `d2/main-agent-notes.md`。
+- run4（`cdbde1c`）冷啟 P95 為 10193 ms（第 1 次冷啟模型載入 6254 ms），超過目標，依設計 §7 列為待定；當時報告的 `target_status` 只看暖機而寫「達成」，已於 `e1750ac` 修正（R11 D14）。冷啟延遲受模型載入時間影響，各次執行會有差異（run5 為 8220 ms）。
+- 引用語意判定：Claude Opus 5.5（qa-engineer 備援子代理），同模型獨立判定；原指定 AGY 判定者無法運作，使用者核准改派。判定輸入 95 項，SHA-256 `10243a5994d794fd…`。初判全數支持；主代理比對 88 題與 run5 輸入完全相同的題目，發現 F098、F124 與 run5 判定不一致，請判定者依判定規則第 2、3 條重驗（未告知 run5 結果）：F098 改判 erroneous，F124 維持支持（答案只陳述來源中的 500 小時，未主張題目的錯誤前提；未指出錯誤前提屬回答品質問題）。判定者報告 `d2/report.md`，主代理註記 `d2/main-agent-notes.md`。
 
 ### 4. 測試替換的產品依賴與限制（R07 D03／D06）
 
