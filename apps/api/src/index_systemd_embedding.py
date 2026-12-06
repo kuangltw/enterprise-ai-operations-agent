@@ -27,12 +27,14 @@ from uuid import UUID, uuid4
 
 from .document_index_broker import StageStartupExpired
 from .document_index_worker import UnsafeWorkerConfiguration
+from .embedding_provider import HybridEmbedding, SparseVector, validate_sparse_vector
 from .index_parser_watchdog import ClockIdentity, read_clock_identity
 from .vector_embedding_runner import (
     MAX_BATCH_CHUNKS,
     encode_normalized_vectors,
     validate_embedding_inputs,
 )
+from .vector_manifest import encode_sparse_vector
 
 
 _LAUNCHER = "/usr/local/libexec/eaia-vector-embedding-systemd"
@@ -504,7 +506,9 @@ class SystemdEmbeddingExecutor:
         deadline: float,
         permit_hook: Callable[[str, str], float | None] | None = None,
         release_texts_hook: Callable[[], Sequence[str]],
-    ) -> list[list[float]]:
+        profile_version: str = "dense_v1",
+        vocab_size: int | None = None,
+    ) -> list[list[float]] | list[HybridEmbedding]:
         """執行單次隔離 Embedding 批次；預載完成 (`PREPARED`) 後才取得 DB permit 並將受夾限截止交予核心計時器，於 `READY` 後原子放行文字。"""
         now = time.monotonic()
         if deadline - now <= 0.5:
@@ -605,6 +609,23 @@ class SystemdEmbeddingExecutor:
                 expected_count=len(clean),
                 dimensions=dimensions,
             )
+            hybrid_results: list[HybridEmbedding] | None = None
+            if profile_version == "hybrid_v1":
+                if vocab_size is None or not isinstance(resp.get("sparse_vectors"), list) or len(resp["sparse_vectors"]) != len(clean):
+                    raise ValueError("invalid hybrid sparse_vectors response payload")
+                hybrid_results = []
+                for dense_vec, sp_raw in zip(vectors, resp["sparse_vectors"], strict=True):
+                    if not isinstance(sp_raw, dict) or set(sp_raw.keys()) != {"indices", "values"}:
+                        raise ValueError("invalid sparse vector entry in embedding response")
+                    sp_idx_raw = sp_raw["indices"]
+                    sp_val_raw = sp_raw["values"]
+                    if not isinstance(sp_idx_raw, list) or not isinstance(sp_val_raw, list):
+                        raise ValueError("sparse indices and values must be lists")
+                    sp_idx, sp_bytes = encode_sparse_vector(sp_idx_raw, sp_val_raw, vocab_size=vocab_size)
+                    sp_vals = tuple(struct.unpack(f"<{len(sp_idx)}f", sp_bytes)) if sp_idx else ()
+                    sp_obj = SparseVector(indices=sp_idx, values=sp_vals)
+                    validate_sparse_vector(sp_obj, vocab_size=vocab_size)
+                    hybrid_results.append(HybridEmbedding(dense=dense_vec, sparse=sp_obj))
             parent_sock.close()
 
             reaped = self._reap(proc, instance, unit, invocation, cgroup, timeout=10.0)
@@ -613,7 +634,7 @@ class SystemdEmbeddingExecutor:
             self._fence.clear()
             if proc.returncode != 0:
                 raise RuntimeError(f"systemd embedding sandbox exited with code {proc.returncode}")
-            return vectors
+            return hybrid_results if hybrid_results is not None else vectors
         except BaseException as exc:
             try:
                 parent_sock.close()

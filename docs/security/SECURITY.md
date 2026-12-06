@@ -57,6 +57,25 @@ M2 原始 PDF 儲存元件已限制 10 MiB，使用伺服器產生的物件鍵�
 - 正常 API 程序不可使用 PostgreSQL Superuser（超級使用者）帳號；稽核 Log 對一般應用程式帳號採 Append-only（僅新增）。
 - 外部 LLM Provider（模型供應者）可能涉及資料傳輸，應明確揭露並允許替換為本機 Ollama。
 
+### 本機 Ollama 與知識問答（M2-04-C，已實作；正式部署待驗）
+
+- **資料邊界**：Ask 只把通過授權重驗的 Chunk 內文與問題送往本機 Ollama；不附文件標題、ID 或頁碼。端點限 `localhost`、`127.0.0.1`、`::1` 或 Compose 服務名 `ollama` 的 `http`，模型名稱、digest 與 Ollama 版本由部署設定固定，請求無法覆寫。
+- **關閉雲端路由**：Ollama 服務必須以 `OLLAMA_NO_CLOUD=1` 啟動，並以 `OLLAMA_NUM_PARALLEL`、`OLLAMA_MAX_QUEUE` 限制後端並行與佇列。API 另於推論前後核對 `/api/tags` 的 digest 並拒絕 `remote_*` 模型；回應中的 `model` 名稱不能證明本機執行。
+- **不可信輸入**：文件內容以 JSON 編碼送入，模型無工具；輸出限 JSON Schema，伺服器只接受本請求的來源標籤並自行組裝引用。
+- **撤權**：送出前以新交易重驗全部來源；送出後才提交的撤權無法追回模型已收到的文字，只能由回傳前的最終重驗阻止回答外送。
+- **記錄**：只記 trace_id、結果、階段耗時、來源數、模型名稱、digest 前 12 碼與 token 計數，不記問題、Context、答案、Ollama 錯誤本文或憑證。
+
+### Qdrant 主密鑰隔離與 Token Broker（M2-04-B，已實作並完成開發端三帳號實測；正式部署待驗）
+
+- **主密鑰隔離**：Qdrant 1.13.6 開啟 `JWT_RBAC=true` 時，HS256 主密鑰同時具備管理 API Key 的能力。因此該密鑰只能存在獨立的 Qdrant Token Broker（唯讀權杖簽發行程，`python -m src.qdrant_token_broker`），Search API 行程不得持有。
+- **設定來源**：Broker 只讀 `QDRANT_BROKER_*` 環境變數（例如 `QDRANT_BROKER_JWT_SECRET`、`QDRANT_BROKER_ALLOWED_MODEL_SPEC_HASHES`、`QDRANT_BROKER_SOCKET_PATH`、`QDRANT_BROKER_ALLOWED_PEER_UIDS`／`QDRANT_BROKER_ALLOWED_PEER_GIDS`、`QDRANT_BROKER_SOCKET_MODE`），且刻意不讀取共享 `.env`。主密鑰不得寫入 API 共用的 `.env`、`.env.example` 或任何 Search API 可讀取的設定。`QDRANT_BROKER_JWT_SECRET` 至少 32 位元組，且不可為 `change-` 佔位值。
+- **帳號分離（前提）**：Broker 與 Search API 必須以不同 OS 帳號執行，兩者皆不得以 root 執行；Search API 須為無提權能力的獨立服務帳號，且不得與任何持有主密鑰的行程共用 UID（root 或同 UID 可讀取 Broker 行程環境與記憶體）。Search API 端以 `QDRANT_TOKEN_BROKER_UID` 指定可信 Broker UID，連線前核對 socket 與其目錄由該 UID 擁有、目錄不可被群組或其他人寫入、socket 無 other 權限、上層目錄只能由 root 或 Broker 擁有（可寫的上層目錄須為 root 擁有且含 sticky）。Broker 端亦拒絕 `nobody`／`nogroup`（UID／GID 65534）。
+- **Peer 驗證**：Broker 透過 Unix Domain Socket 提供服務，以 `SO_PEERCRED` 核對對端 uid／gid 白名單；`SOCKET_MODE` 預設 `0660`，不得含執行位元或 world 位元。Broker 以 `<socket>.lock` 的 flock 防止多個實例重疊，且只移除自己綁定的 socket。
+- **權杖範圍**：每次請求只簽發單一 collection、`access: "r"` 的 JWT，存活時間預設 30 秒、上限 60 秒。Broker 核發的權杖僅是 Qdrant 端的限制，**最終授權仍由 PostgreSQL 權威核對**（Tenant／Session／Membership／ACL／已發布 build）。
+- **失敗語意**：Broker 不可用、設定缺失、UID 無效或端點查核失敗時，Search API 一律回 `503 KNOWLEDGE_SERVICE_UNAVAILABLE`，且不外洩路徑或 UID。
+- **開發端實測（已測試）**：WSL2 以三個 OS 帳號（持有主密鑰的維運者、Broker 專用帳號、無 sudo 的 API 專用帳號）執行真實 PostgreSQL／Qdrant 整合，驗證 API 帳號為非 root 且 UID 與另兩者不同、環境無主密鑰、無法讀取維運者與 Broker 的 `/proc/<pid>/environ` 與 `/proc/<pid>/mem`、搜尋授權正確，且以其取得的權杖寫刪 Qdrant 皆 403。限制：`sudo -n true` 失敗僅為單項提權探測；開發環境 `/mnt/c`（DrvFS）全域可讀，不能作為正式機密檔案隔離的證據。
+- **待定**：`docker compose` 目前尚無 Broker 服務，正式部署方式（行程帳號、socket 目錄、Secret 注入）尚未定案。正式部署須於目標主機另行驗證服務帳號權限（含 capabilities）、API 無法讀取秘密來源，且無法修改 Broker 載入的程式；完成前不得宣稱正式環境的權杖隔離已驗收。
+
 ## 5. 公開文件政策
 
 可公開架構、通用安全控制、API 契約與合成資料測試報告；不可公開真實環境的帳密、私密網路設定、內部事件紀錄及可立即利用的未修補弱點細節。

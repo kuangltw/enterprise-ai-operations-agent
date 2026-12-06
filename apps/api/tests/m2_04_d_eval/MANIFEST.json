@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "purpose": "M2-04-D 最終驗收集凍結（設計 §5.1）。修改語料、權限或題庫須重新凍結並從頭重跑，舊結果保留並標記失效。",
+  "frozen_at": "2026-12-06",
+  "files": {
+    "corpus.json": {
+      "sha256": "55d5069bdc1edb948e2f96808f88ffa752c54fba355cee9aa236dec496d3edbe",
+      "git_blob": "a2e82b862b92c6d6475bf87149829eaa8b02b3ac"
+    },
+    "questions_final.json": {
+      "sha256": "432724027a532cfb0130329ba4979dde35a386e8fe82501c64fcb6f5e1eb4145",
+      "git_blob": "81cbd1d68570774b3634bdcb6dbd2af3ee0893d2"
+    }
+  },
+  "model": "qwen3.5:latest",
+  "model_digest": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+  "ollama_version": "0.32.14",
+  "bge_m3_asset": {
+    "name": "bge-m3-hybrid-5617a9f6",
+    "manifest_sha256": "10b8fc2bb95d9f8044dd19bb52e2dc5bb0e31dafd2aa53b9d958d76d2ddf25da"
+  },
+  "ask_params": {
+    "top_k": 5,
+    "num_ctx": 16384,
+    "max_output_tokens": 512
+  },
+  "parser": {
+    "parser_version": "pypdf-7.1.0",
+    "chunker_version": "page-char-v1"
+  },
+  "refreeze": [
+    {
+      "date": "2026-12-06",
+      "reason": "R07 D04／R08 D09：注入題新增 forbidden_outputs 欄位（題目、語料、權限、答案標註皆不變，語意比對與前次凍結相同）；前次凍結 questions_final sha256 d178299e…b93e 的結果（evidence-d-run2）保留並標記為舊凍結版本",
+      "previous_questions_final_sha256": "d178299ef230797dc399892566784af0b7205a4423cf0d0c18d6e37daef5b93e"
+    }
+  ]
+}

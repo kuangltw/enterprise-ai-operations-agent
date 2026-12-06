@@ -28,6 +28,8 @@ MODEL_ID = "BAAI/bge-m3"
 MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 ONNX_DIR = Path("/tmp/eaia-models/bge-m3-5617a9f6")
 ONNX_MANIFEST = Path("/tmp/eaia-models/bge-m3-5617a9f6.manifest.json")
+HYBRID_ONNX_DIR = Path("/tmp/eaia-models/bge-m3-hybrid-5617a9f6")
+HYBRID_ONNX_MANIFEST = Path("/tmp/eaia-models/bge-m3-hybrid-5617a9f6.manifest.json")
 REF_DIR = Path("/tmp/eaia-models/bge-m3-ref-5617a9f6")
 
 MIN_COSINE_SIMILARITY = 0.9999
@@ -133,6 +135,42 @@ def main() -> int:
         if cos < MIN_COSINE_SIMILARITY or l2 > MAX_L2_DIFF or mad > MAX_ABS_DIFF:
             print(json.dumps(report, ensure_ascii=False, indent=2), file=sys.stderr)
             raise AssertionError(f"數值一致性超標 (case={idx}): cos={cos}, l2={l2}, max_abs={mad}")
+
+    if HYBRID_ONNX_DIR.is_dir() and HYBRID_ONNX_MANIFEST.is_file():
+        raw_h = json.loads(HYBRID_ONNX_MANIFEST.read_text(encoding="utf-8"))
+        h_spec = ModelSpec(
+            provider=raw_h["provider"],
+            model=MODEL_ID,
+            revision=MODEL_REVISION,
+            dimensions=int(raw_h["dimensions"]),
+            input_policy="reject_over_limit",
+            normalization="l2-float32",
+            profile_version=raw_h["profile_version"],
+            vocab_size=int(raw_h["vocab_size"]),
+        )
+        h_manifest = ModelArtifactManifest(
+            model_id=raw_h["model_id"],
+            revision=raw_h["revision"],
+            dimensions=int(raw_h["dimensions"]),
+            files=raw_h["files"],
+            profile_version=raw_h["profile_version"],
+            vocab_size=int(raw_h["vocab_size"]),
+        )
+        h_provider = OnnxBgeM3Provider(model_dir=HYBRID_ONNX_DIR, manifest=h_manifest, spec=h_spec)
+        h_vecs = h_provider.embed_hybrid(DETERMINISTIC_TEXTS)
+        report["hybrid_sparse_cases"] = []
+        for idx, text in enumerate(DETERMINISTIC_TEXTS):
+            ref_out = ref_model.encode([text], batch_size=1, max_length=512, return_dense=True, return_sparse=True)
+            ref_sp = {int(k): float(v) for k, v in ref_out["lexical_weights"][0].items()}
+            onnx_sp = dict(zip(h_vecs[idx].sparse.indices, h_vecs[idx].sparse.values, strict=True))
+            if set(onnx_sp.keys()) != set(ref_sp.keys()):
+                raise AssertionError(f"Sparse token 集合不一致 (case={idx})")
+            sp_mad = max((abs(onnx_sp[k] - ref_sp[k]) for k in ref_sp), default=0.0)
+            if sp_mad > MAX_ABS_DIFF:
+                raise AssertionError(f"Sparse 權重誤差超標 (case={idx}): max_abs_diff={sp_mad}")
+            report["hybrid_sparse_cases"].append(
+                {"index": idx, "token_count": len(ref_sp), "keys_match": True, "max_abs_diff": sp_mad}
+            )
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

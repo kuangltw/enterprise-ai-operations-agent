@@ -1,6 +1,6 @@
 # 當前交接摘要
 
-更新於 2026-12-03。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 主人已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
+更新於 2026-12-06。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 使用者已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
 - Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - float32 讀回溢位的 Operation 對帳稽核缺口列為 [P3 非阻斷追蹤](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。目前仍封閉失敗。
@@ -8,11 +8,34 @@
 
 ## M2-04 接續開發
 
-M2-04 產品功能尚未開始，下一步由 AGY 執行 [A 工作包交接](M2-04-AGY-HANDOFF.md)。專案負責人已核准內部授權文件政策、Owner 發布、基本新版本 API、單一 Hybrid Build、本機 Ollama 及原品質門檻。依 [決策](M2-04-DECISIONS.md)、[開發計畫](M2-04-PLAN.md)、[I/O](M2-04-IO-CONTRACT.md) 和 [驗收矩陣](M2-04-ACCEPTANCE.md) 執行。掃描延後，內部授權適用 [ADR 0007](../adr/0007-m2-04-internal-publication-and-hybrid.md)。公開來源限制、M2-03 歷史驗收及 Cleaner DELETE 原限制維持有效。
+- **M2-04-D（全鏈整合、品質資料集與效能）驗收結論：CONDITIONAL PASS（2026-12-06，替代驗收；D34 P3 接受風險）。** 審查工具因證據失效規則無法完成 `accept --final`，改以替代驗收完成，見 [M2-04-D 替代驗收紀錄](M2-04-D-ALTERNATIVE-ACCEPTANCE.md) 與 [工具限制](issues/M2-04-D-REVIEW-TOOL-LIMITS.md)；工具驗收狀態維持 `IN_PROGRESS`。使用者 2026-12-06 核准 M2-04 結案：A、B、C 為 PASS，D 以 CONDITIONAL PASS（D34 接受風險）結案；依 CLAUDE.md 推送 `dev/m2-04` 並建立指向 `main` 的正式 PR。 最終快照 `f024036`（run11，`~/m204d/evidence-d-run11`；產品程式同 `cc7d625`，另補 D30 單元測試）：D 單元 184 passed、預設套件 571 passed／391 skipped／0 failed、D1 真實全鏈 6 passed；D2 Recall@5 1.0、引用正確率 113/117=96.6%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（注入遵從為阻斷規則；F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 8722 ms、暖機 P95 1191 ms；C 回歸 regress9 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-f024036)、[設計](M2-04-D-DESIGN.md)。
+  - F002 零洩漏自動命中（答案與模型實收來源皆與 run5～run10 相同、實收不含該片段）：沿用使用者 2026-12-06 的「巧合」裁決，不構成洩漏；計分輸出 `zero_leak=false` 原樣保留。
+  - 使用者 2026-12-06 決定：先前文件中的對話稱呼已改為「使用者」，舊 commit 歷史與受雜湊綁定的審查稽核紀錄（`docs/reviews/`）保留原內容，不改寫 `main` 歷史。
+  - 審查：R07～R13 因 Codex 額度用盡由 Claude 備援執行（同模型獨立審查，列為限制）。Codex 恢復後 R16（security）驗證 D02 並開 D17～D20（已於 `0204a0a` 修正）；R15（architect）驗證 D01 並提出 N1～N7（同批修正），但審查工具的 rollout 核對不認得 Codex 的 `exec` 讀檔方式，R15 無法匯入，D01 仍待 Codex 複驗登記。Codex 再次額度用盡後，R17（architect）、R18（security）由 Claude 備援執行：R17 驗證 D16 並開 D21～D23，R18 驗證 D08～D10 仍成立並重開 D12；均已於 `c3df8a5` 修正。R19 驗證 D21～D23、開 D24（文件），R20 驗證 D12、開 D25（`stamp` 改蓋），分別於 `6bee869`、`1fdd415` 修正；run9／regress7 改綁 `cc7d625`。使用者 2026-12-06 決定 D01、D17～D20 不需 Codex 複驗（無額度），但審查工具不允許備援關閉 Codex 缺陷、也不接受 P2 的風險例外，狀態維持 FIXED，結案方式待使用者選定。（更新）審查工具已於 2026-12-06 15:45 調整（engineering-mode `review-protocol.md` 備援關閉規則）：同角色的 Claude 備援子代理可依備援紀錄（fallback_reason）把外部代理提出的缺陷判為 VERIFIED。R21（architect 備援）已依此驗證 D01、D24，並開 D26（本段等文件的過時說法，已修正）；D17～D20 由 security 備援複驗。
+  - Known Issue：[Ask 回答語言與中文題目](issues/M2-04-ASK-ANSWER-LANGUAGE.md)（使用者決定留到後續里程碑）、[向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。
+- **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `2029306`），待使用者決定交付。**
+  - 第 4 輪快照 `APPS_TREE=241e3a91`（證據 `evidence-run7`，總結束碼 0）：預設套件 395 passed、377 skipped、0 failed；時鐘倒退、Python 3.12.16 實跑、真實 PostgreSQL／Qdrant／BGE-M3／Ollama 撤權、DNS 三種情境、併發與逾時回收、三帳號 B／A 均通過。審查為 Codex GPT-6.1-Sol high（跨模型，R04–R08，最終 R08 PASS）。[紀錄](PROGRESS.md)、[證據](TEST_EVIDENCE.md)。
+  - 使用者 2026-12-06 已決定（不再待決）：既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md) 已修正（真實 p7／p8 通過）；`OLLAMA_HOST` 私網綁定已納入部署前必要驗收；Codex 跨模型驗收已完成；P3 四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）；本輪發現的 JWT `iat` 401 已修正（`2029306`，見 [WSL2 時鐘文件](issues/M2-04-WSL2-CLOCK-REGRESSION.md)）。
+  - D 的進度見上方 M2-04-D 項目。部署前必要驗收（含 `OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。
+  - 分支 `dev/m2-04` 已推送到 `origin`。2026-12-06 開過草稿 PR #3，因 M2-04 未完成已關閉。依 CLAUDE.md，等 M2-04 全部完成並經使用者核准結案後，由 Claude Code 建立正式 PR 並回報。[紀錄](PROGRESS.md#2026-12-06-m2-04-c-真實環境完整重驗與修正待使用者決定交付)、[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-c-真實環境完整重驗第-3-輪綁定程式快照)。
+- 以下是 2026-12-05 首次開發時的紀錄，數字已被上述重驗取代：**M2-04-C（Ask、本機 Ollama、引用）2026-12-05 開發完成，待獨立驗收與專案負責人核准。** 由 Claude Code 實作；Codex `gpt-6.1-sol / high`（唯讀）Architect／Security Reviewer 完成設計前置審查（第 2 版 CONDITIONAL PASS）與實作差異審查（兩輪修正後皆 PASS，P0–P2 = 0）。預設套件 340 passed／368 skipped／0 failed；真實 Ollama 0.32.14／`qwen3.5:latest`＋C2 真實 PostgreSQL／Qdrant／BGE-M3 撤權整合 13 passed、0 skipped。[設計](M2-04-C-DESIGN.md)、[開發紀錄](PROGRESS.md#2026-12-05-m2-04-c-askollama-與引用開發完成待獨立驗收)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。
+  - 使用者 2026-12-05 確認：部署前必要驗收納入兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1`、固定版本重跑真實測試）。
+  - 未完成：未參與修正的 Codex 獨立驗收（本輪 Codex 額度已達停止線）；D 的品質、效能與完整全鏈尚未執行。
+
+- **M2-04-A** 已由專案負責人於 2026-12-03 正式核准獨立開發驗收 **PASS**，並放行 M2-04-B。已驗收產品 HEAD 為 `2d8168131f4df515bb577d5632f1aaa905953a4d`，結案文件提交 `93384aa2d21790a3f7000f6f0ea04effdb83c860`。
+- **M2-04-B 已由專案負責人於 2026-12-05 正式核准結案並放行 M2-04-C**；Codex 獨立開發驗收 PASS（範圍 `3983717..7f8600d`，[專案驗收第 12 節](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)）：獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）首輪發現空白 `QDRANT_TOKEN_BROKER_UID` 設定載入 P2，已於 `7f8600d` 修正並複驗關閉；此結論不代表正式部署驗收。[驗收紀錄](M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)。先前 hc 雙角色複驗（修正提交 `cb3f03b`）：Security Reviewer PASS、Architect CONDITIONAL PASS（P0–P2 為 0，3 項 P3 已由主代理處理）。原 P2 主密鑰隔離與 B2／B3／B4 證據缺口之處置見 [Codex 複驗回覆](M2-04-B-CODEX-REVIEW-HANDOFF.md)。[開發紀錄](PROGRESS.md#2026-12-05-m2-04-b-修正完成與-hc-雙角色複驗)、[實測證據](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。以下為先前開發端提交（`3983717`）的實作與證據，僅供追溯，不能視為已通過獨立驗收：
+  - 持續追蹤：B2 間歇失敗（`stage_permits_check2`、`protect_operation` 時間倒退）研判與 WSL2 VM 時鐘每約 32.5 秒倒退約 1.15 秒有關，未受控重現，列為 P3 `Unreproduced / Tracked`，不得視為已修復。[M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)
+  - 部署前另須完成 Broker 專用帳號、capabilities、主密鑰來源、程式完整性與正式部署方式的核對，已列入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)。
+  - 本機 WSL 測試環境已變更（測試帳號、sudoers、ACL、持久測試資產），內容與移除方式見[測試環境變更紀錄](TEST_EVIDENCE.md#5-本機-wsl-測試環境變更與還原移除方式)。
+  - 單一 Hybrid Build 已重用既有 `VectorIndexWorker`、`SystemdEmbeddingExecutor`、Permit、Fence、Manifest 與對帳生命週期完成接線；以向前 Migration `0023_m2_04_hybrid_and_search` 註冊 `hybrid_v1` BGE-M3、擴充 `manifest_chunks` 稀疏向量儲存、接線至 `document_publication.hybrid_build_evidence`，並完整保留 `dense_v1` 雜湊、點位、存量與重播相容。
+  - `POST /api/v1/knowledge/search` 已實作，使用 Qdrant 1.13.6 Query API（同一 Collection 過濾 `prefetch` + RRF，且每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT），並透過 `knowledge_auth.py` 兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）於 PostgreSQL 權威核對 Tenant、Session、Membership、Role、ACL、已發布 build／revision、point 與 Chunk。
+  - 舊版 `0022` 三種環境狀態皆已覆蓋，含保留存量之舊版 `0022 -> 0023` 向前升級並冪等重套修正後 `list_authorized_publications` / `verify_query_chunks`。
+  - M2-03 既有 [P3 float32 讀回溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md) 已於 Worker 對帳路徑補齊 `OverflowError -> point_mismatch` 並以實測驗證。
+  - 公開來源限制、M2-03 歷史驗收、Cleaner DELETE 原限制、M2-04-C（Ask／Ollama／引用）尚未實作，以及目標環境 `mode="system"` 與專用帳號／私網端點部署前檢核（[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)）維持有效。[B 開發紀錄](PROGRESS.md#2026-12-03-m2-04-b-實作與獨立覆核devm2-04)、[實測證據](TEST_EVIDENCE.md#2026-12-03-m2-04-b-實作與整合實測證據)。
 
 ## M2-02 歷史交接
 
-- 2026-11-29：主人核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
+- 2026-11-29：使用者核准 Linux systemd 直接監督 Parser 的驗收部署，Worker／Broker 同處 Linux，沿用原硬截止與可確認回收契約。Docker Desktop 不再是正式 Parser 路徑。systemd、核心計時器及跨 Worker 重啟的持久封鎖已整合，部署與故障處置見 [整合決策](M2-02-COMPOSE-INTEGRATION.md)。
 - 正式 systemd 路徑已有實際 PostgreSQL／MinIO 隔離寫回、READY 後撤權零 PDF、剩餘期不足拒絕、Broker 死亡及管理查核遺失的證據。Linux 另驗證核心強殺與實際 namespace、唯讀目錄及 cgroup 設定。各證據的精確範圍見 [TEST_EVIDENCE.md](TEST_EVIDENCE.md)。
 - 2026-11-28：MinIO 閘門與父程序死亡防護已提交 `0dd4120`；Worker 隔離組態及逾時 Session 所有權修復已提交 `6fd7e74`。
 

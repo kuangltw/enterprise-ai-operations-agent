@@ -1,15 +1,73 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-03 M2-04-B Codex 獨立驗收與 AGY 修正交接
+
+- 候選 `39837171554fc909a7f009982eb69589b64e8d0b`、基線 `93384aa2d21790a3f7000f6f0ea04effdb83c860`：**Request Changes**。安全覆核確認 P2：API 持有 Qdrant 管理簽章主密鑰；B2／B3 原定整合驗收案例未齊；B4 初始驗權 DB 故障的 503 契約待實測。[完整發現與 AGY 交接](M2-04-B-CODEX-REVIEW-HANDOFF.md)。
+- Codex 獨立回歸 **84 passed、17 subtests passed**；本輪未重跑真實服務整合或模型對照。架構與安全角色依唯讀角色指令完成差異審查；實際模型及工具層級唯讀證據未核對，不以此宣稱完成符合政策的最終複驗。
+- 本輪交接文件風險評估：僅記錄審查結果，不改產品、安全契約或 Migration；強制條件未命中，三個加分項各 0，合計 0。主代理檢查文件差異；未執行產品測試、未推送、合併或部署。
+
+
+## 2026-12-03 M2-04-B 實作與獨立覆核（dev/m2-04）
+
+- **風險初評與重評**：命中強制升級條件（Tenant／RBAC／ACL、PostgreSQL／Qdrant 跨系統一致性與 Migration `0023_m2_04_hybrid_and_search`、並行／冪等／對帳復原）及加分項（修改 Migration `+2`、影響 ≥3 模組與重要 API Contract `+2`，合計 `4`）。實作前由 AGY 唯讀 `pro` `architect`（`10b5a52d-8341-4292-8ad1-16480375c2fd`）與 `security-reviewer`（`2712055d-5594-4b60-bc03-fed279b783f6`）完成前置設計審查（均 `CONDITIONAL PASS`）再動工。
+- **B1 模型能力與官方數值對照**：
+  - 確認固定 `BAAI/bge-m3`（`revision=5617a9f61b028005a4858fdac845db406aefb181`）ONNX 單次推論輸出 `token_embeddings` `[batch, seq_len, 1024]` 與 `sentence_embedding` `[batch, 1024]`；透過自官方 `sparse_linear.pt` 匯出之 `sparse_linear.npz`（`vocab_size=250002`、SHA-256 `f063b3738963fbba2ca762f9f4d8b3180a75854942c553720a33947315aea3d1`）於本機測試模型目錄 `/tmp/eaia-models/bge-m3-hybrid-5617a9f6` 計算 `hybrid_v1` Sparse 權重。
+  - 以獨立 `/tmp/eaia-flagembedding-venv`（`FlagEmbedding==1.4.2`, `torch==2.6.0+cpu`）執行 `scripts/testing/verify_bge_m3_numerical_parity.py`：Dense 6/6 全數通過（`cosine >= 0.99999995`、`l2_diff <= 1.79e-6`），Hybrid Sparse 6/6 全數通過（`keys_match=True`、`max_abs_diff <= 3.576e-7`）。
+- **實作範圍**：
+  - **向前 Migration（[0023_m2_04_hybrid_and_search.py](../../apps/api/migrations/versions/0023_m2_04_hybrid_and_search.py) / [.sql](../../apps/api/migrations/versions/0023_m2_04_hybrid_and_search.sql)）**：禁用 `offline_mode` 與 `downgrade`；擴充 `model_registry`／`manifests` `profile_version` 與 `vocab_size`、註冊 `hybrid_v1` BGE-M3；擴充 `manifest_chunks` `sparse_indices`／`sparse_values_f32` 與 `enforce_manifest_chunk_profile_row` 觸發器；為 `document_publication.hybrid_build_evidence` 建立 `fk_hbe_manifest_profile`／`fk_hbe_model_profile` 並僅授予 `agent_vector_owner` `SELECT, INSERT`；更新 `scope`、`worker_runtime_binding`、`record_manifest_with_chunks`（保留活躍 `stage_permits` 阻擋與 `sp.job_id = work.id` 綁定）、`load_manifest_for_reconcile`、`complete_build`、`reconcile_build`；冪等重套修正後之 `list_authorized_publications` 與 `verify_query_chunks`（涵蓋舊版 `0022` 存量保全升級）並執行完整 Postflight 權限閉包驗證。
+  - **單一 Hybrid Build 與 Qdrant 讀回對帳**：[embedding_provider.py](../../apps/api/src/embedding_provider.py)、[vector_manifest.py](../../apps/api/src/vector_manifest.py)、[vector_embedding_runner.py](../../apps/api/src/vector_embedding_runner.py)、[vector_embedding_sandbox.py](../../apps/api/src/vector_embedding_sandbox.py)、[index_systemd_embedding.py](../../apps/api/src/index_systemd_embedding.py)、[qdrant_vector_store.py](../../apps/api/src/qdrant_vector_store.py)、[vector_index_worker.py](../../apps/api/src/vector_index_worker.py)，重用單一 Worker／Permit／Fence／Manifest／對帳流程，支援 named `dense`／`sparse` 向量持久化、部分寫入／缺 Sparse／點位錯配／`OverflowError -> point_mismatch` 對帳與接線 `document_publication.hybrid_build_evidence`，保留 `dense_v1` 雜湊／點位／重播相容。
+  - **Search API 與契約**：[knowledge_search.py](../../apps/api/src/knowledge_search.py)、[settings.py](../../apps/api/src/settings.py)、[main.py](../../apps/api/src/main.py)、[CONTRACT.md](../api/CONTRACT.md)，實作 `POST /api/v1/knowledge/search`，使用 `LocalOnnxQueryEmbedder`、每次請求簽發單一 Collection `<= 60s` `access: "r"` HS256 JWT、Qdrant 1.13.6 Query API 過濾 `prefetch` + RRF（Sparse 空查詢時降回 Dense-only）、顯式最高分跨模型去重與兩階段 `verify_query_chunks`（`strict_all=False` 後 `strict_all=True`）。
+- **實測與獨立覆核**：
+  - 單元與 OpenAPI 契約回歸（9 套件）：**84 passed, 17 subtests passed**（`4.74s`）。
+  - 真實 PostgreSQL 16 + Qdrant v1.13.6 + BGE-M3 ONNX + `systemd --user` + 舊版 `0022 -> 0023` 保全升級整合測試（`test_m2_04_b_postgres_qdrant.py` + `test_m2_04_a_postgres.py`）：**9 passed, 0 failed, 0 skipped**（`30.89s`）。
+  - 差異覆核：AGY 唯讀 `pro` `architect`（`af94fab6-f18b-41af-be06-642a07c39c0a`）與 `security-reviewer`（`6e08da0c-7436-402d-b329-80d096376ead`）最終覆核皆判定 **CONDITIONAL PASS**（P0／P1／P2 各 0 項；放行條件為實跑 B1 官方 Sparse 比對腳本並同步文件與 Gitleaks 掃描，均已於提交前完成）。
+- **未實作與剩餘風險**：不實作 M2-04-C（Ask／Ollama／引用）與病毒掃描；正式部署仍須核對 `mode="system"`、專用帳號、私網端點與實體模型目錄（[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)）。待交由 Codex 獨立驗收。
+
+
+## 2026-12-03 M2-04-A 正式結案與 B 交接
+
+- 專案負責人正式核准 A 獨立開發驗收 **PASS**，並放行 B；產品基準 `2d8168131f4df515bb577d5632f1aaa905953a4d`，完整驗收 `cc0f3ea..2d81681`，最終修正複驗 `903be31..2d81681`。Architect、Security Reviewer、主代理均 PASS，P0／P1／P2／P3 均 0。上輪 P2 撤權競態已修正，歷史 FAIL 與後續修正紀錄保留。
+- 本輪文件風險：僅記錄既有核准與交接，不修改產品、安全契約或 Migration；無強制升級條件，Migration／資料約束 +0、跨模組或重要 API 契約 +0、規格不明 +0，合計 0。主代理負責文件一致性、差異與機密掃描；不重新執行 A 驗收。
+- A 用可信 Hybrid fixture，真實 Build 尚未完成；M2-03 既有 P3 與目標部署門檻不變。舊版 0022 已套用環境不會自動更新函式，需區分是否可重建或另定保留資料的向前升級方案。[測試及角色實際執行證據](TEST_EVIDENCE.md#2026-12-03-m2-04-a-codex-獨立驗收與正式結案)。
+- B 由 AGY 依 [交接](M2-04-AGY-HANDOFF.md#agy-接手-m2-04-b) 實作及開發覆核；Codex 負責獨立驗收。本輪不實作 B、不推送、不合併、不部署。
+
+
+## 2026-12-03 M2-04-A P2 ACL 競態修正與真實 MinIO 驗收補測（dev/m2-04）
+
+- **風險重評**：承接 Codex 對 `903be31d2c706d82aa216c7f0ba3523720acc40c` 之獨立驗收 **FAIL**（P2 × 1 及新版文件 MinIO 驗收缺口）。變更涉及 `0022_m2_04_publication_and_versions.sql` 受控查詢授權函式（Tenant/ACL、Migration、並行快照與鎖序強制升級，維持高風險等級），需由 AGY 唯讀 `pro` `architect` 與 `security-reviewer` 覆核最終差異。
+- **P2 ACL 競態重現與最小修正**：
+  - **真實 PostgreSQL 16 重現**：於 `list_authorized_publications` / `verify_query_chunks` 持有前序鎖並阻塞於 `vector_index.builds FOR SHARE` 時，另起交易 `INSERT document_acl` 並提交，原實作於 `RETURN QUERY` 重新執行未鎖定 `EXISTS (document_acl)` 導致誤採新 ACL 並放行；且另起交易於查詢提交前 `DELETE document_acl` 並提交後，查詢仍回傳已撤權之機密條文內容（`revoked_before_t1_commit = True`）。
+  - **最小修正決策（[0022_m2_04_publication_and_versions.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)）**：於 `list_authorized_publications` 與 `verify_query_chunks` 在既有 `L6 -> L7 (document_acl FOR SHARE) -> L8 (document_user_acl FOR SHARE)` 步驟中，直接將實際取得 `FOR SHARE` 鎖定之 `document_id` 集合彙整固定至 `allowed_doc_ids` 陣列，並將 `RETURN QUERY` 過濾條件替換為 `d.id = ANY(allowed_doc_ids)`；同時於 `verify_query_chunks` 以單一 `RETURN QUERY` 搭配 `GET DIAGNOSTICS valid_count = ROW_COUNT` 取代雙陳述 `strict_all` 檢查，消除雙陳述間的 READ COMMITTED 快照漂移。不引入全域鎖、不改動外部 API/I/O 契約、不放寬權限邊界。
+  - **競態回歸測試（[test_m2_04_a_postgres.py](../../apps/api/tests/test_m2_04_a_postgres.py)）**：`test_p2_acl_race_does_not_adopt_unlocked_acl_or_allow_precommit_revocation` 涵蓋 `verify_query_chunks` 與 `list_authorized_publications`：掃描後於 `L15`/`L17` 鎖阻塞期間新增之未鎖定 ACL 不被採用；查詢交易提交前嘗試 `DELETE document_acl`（獨立 `SET LOCAL lock_timeout = '100ms'` 與參數化 `DELETE`）明確命中 `SQLSTATE 55P03` 被阻擋；查詢提交釋放鎖後 `DELETE` 刪除 1 筆成功且後續查詢立即回 `KnowledgeContextChanged` / 排除該文件。
+- **真實 PostgreSQL + 真實 MinIO 新版文件驗收（[test_m2_04_a_minio_postgres.py](../../apps/api/tests/test_m2_04_a_minio_postgres.py)）**：
+  - 以一次性真實 PostgreSQL 16（`agent_runtime` LOGIN 角色）與真實 MinIO（`NoDeleteClient` 全程攔截並禁止 HTTP `DELETE`，MinIO IAM Policy 僅授 `ListBucket`/`GetBucketLocation`/`GetObject`/`PutObject`）實測 4 項情境：(1) 既有已發布 `v1` 下透過 `POST /documents/{id}/versions` 上傳 >6 MiB `v2`、真實單一 `PUT` 與 SHA-256 讀回驗證；(2) `PUT` 回覆遺失後同冪等鍵重試改走 `verify` 校驗且零新 `PUT`；(3) 換鍵完成 `v2` 後延遲 `PUT` 寫入退役舊鍵與重送 `finish_upload` 遭 `IdempotencyConflict` 拒絕；(4) 交易提交結果不明之同冪等鍵 HTTP 重送冪等重播 `202` 且不新建 `v3` 或重發 `PUT`。四項皆驗證既有 `v1` 發布關聯（`current_publications`、`documents.current_version`）與 MinIO 物件不受影響，且全程零 `DELETE`。
+- **實測與獨立複驗**：
+  - 真實 PG 16 + 真實 MinIO 整合測試：**13 passed, 0 skipped**；修復 `55P03` 與 `list_authorized_publications` 測試後 PG 16 回歸：**9 passed, 0 skipped**；單元／OpenAPI 契約回歸：**32 passed**；`0022` `! alembic downgrade -1` 拒斥驗證通過。
+  - **雙角色覆核與環境限制揭露**：AGY 唯讀 `architect`（`55710aae-f9dd-43c8-8c68-0195d1bd95ff`，`Model: "pro"`、`EnableWriteTools: false`、`EnableSubagentTools: false`）判定 **PASS**；`security-reviewer`（`1f29fc59-136a-46c4-8608-5764b0255bba`，`Model: "pro"`、`EnableWriteTools: false`、`EnableSubagentTools: false`）初輪抓出 `SET LOCAL` 與 `DELETE` 合併執行導致 `42601` 假陽性判定 **FAIL**，修正為獨立 `execute()` 與 `55P03` 斷言並補齊 `list_authorized_publications` 測試重跑通過後，複核判定 **PASS**。註：AGY `invoke_subagent` 僅暴露 `Model: "pro"`（無獨立推理深度參數），且兩位子代理皆為唯讀未直接執行測試命令，實跑結果由主代理於一次性本地 PG 16 / MinIO 容器驗證。
+
+## 2026-12-03 M2-04-A 實作、安全強化與雙角色獨立覆核（dev/m2-04）
+
+- **風險初評與重評**：命中全部強制升級條件（Tenant／RBAC／ACL、PostgreSQL／MinIO 跨系統交易與 Migration、並行冪等與恢復）及加分項（修改 Migration `+2`、影響 ≥3 模組與 API Contract `+2`，合計 `4`）。先由 AGY 唯讀 `pro` `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）完成前置設計審查（均 `CONDITIONAL PASS`）再動工。
+- **實作範圍**：
+  - 向前 Migration [0022_m2_04_publication_and_versions.py](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.py) / [.sql](../../apps/api/migrations/versions/0022_m2_04_publication_and_versions.sql)（`0022_document_publication`，禁用 `offline_mode` 與 `downgrade`）：擴充 `document_versions.upload_operation`、`uq_document_versions_tenant_doc_id_version`；保留原 `upload_recovery.claim`/`finish` 並新增 `claim_version`（不更新 `documents` 列以保全 `auth_epoch`）；精準以目標版本判定換鍵並保留未發布 `stored` 物件遺失回 `P1203 (503)` 契約；建立窄權限 `agent_publication_owner`、`document_publication.hybrid_build_evidence`、`current_publications`（`DEFERRABLE INITIALLY DEFERRED` 同步檢查）與 `get_document_status_info`、`publish`、`list_authorized_publications`、`verify_query_chunks`（支援 `expected_point_ids` 與全陣列強驗證）。
+  - API 與授權介面：[document_uploads.py](../../apps/api/src/document_uploads.py)、[documents.py](../../apps/api/src/documents.py)（新增 `POST /documents/{id}/versions`、`POST /documents/{id}/versions/{version_id}/publish`、`GET /documents/{id}/status` 擴充及 `StrictInt` + `extra="forbid"`）、[knowledge_auth.py](../../apps/api/src/knowledge_auth.py) 與 [CONTRACT.md](../api/CONTRACT.md)。
+- **實測與獨立複驗**：
+  - 單元／OpenAPI 契約（`test_document_upload_api.py`, `test_auth.py`, `test_role_policy.py`）：**32 passed**。
+  - 一次性 PostgreSQL 16 整合測試（`test_document_status_postgres.py`, `test_m2_04_a_postgres.py`, `test_document_api_postgres.py`, `test_document_upload_state_postgres.py`, `test_documents_postgres.py`, `test_document_list_postgres.py`）：**8 passed、0 skipped**。
+  - 非空 `0021 -> 0022` 存量升級與 `0001 -> 0022` 升級＋`! alembic downgrade -1` 拒斥皆通過。
+  - 最終差異覆核：AGY `pro` 唯讀 `architect`（`94bb9326`）與 `security-reviewer`（`8ca460a3`）均判定 **PASS**。
+- **未執行／限制**：`test_document_registry_upload_no_delete.py` 因該檔 fixture 硬性斷言 `alembic_version IN ('0012_upload_recovery', '0015_index_auth_consume')` 與 `db`/`minio:9000` 主機名未直接執行，同等 `StoredObjectMissing (503)` 契約已於 `test_m2_04_a_postgres.py` 於 `0022` 環境實測通過；真實 Hybrid Build 證據待 M2-04-B 接線。待交由 Codex 獨立驗收。
+
 ## 2026-12-03 M2-04 規格與 A 工作包交接
 
 - 範圍：需求追溯、過度設計檢討、核准決策與契約文件。無產品、Migration 或部署差異。設計涉及租戶／ACL、安全政策、交易／恢復及並行，命中強制升級。重要 API／跨模組 +2，新增規格待定 +2，未修改 Migration／資料約束 +0，合計 4。Codex 主代理定稿，Architect 與 Security Reviewer 以 `gpt-6.1-sol / high` 於文件提交前只覆核本次增量。
-- 主人核准企業內部授權文件不以掃描為發布前置條件、Owner 發布、基礎新版上傳、單一 Hybrid Build、本機 Ollama 與既定品質門檻。[決策及歷史來源](M2-04-DECISIONS.md)、[有效 I/O](M2-04-IO-CONTRACT.md)、[驗收矩陣](M2-04-ACCEPTANCE.md)、[AGY 交接指令](M2-04-AGY-HANDOFF.md)。
+- 使用者核准企業內部授權文件不以掃描為發布前置條件、Owner 發布、基礎新版上傳、單一 Hybrid Build、本機 Ollama 與既定品質門檻。[決策及歷史來源](M2-04-DECISIONS.md)、[有效 I/O](M2-04-IO-CONTRACT.md)、[驗收矩陣](M2-04-ACCEPTANCE.md)、[AGY 交接指令](M2-04-AGY-HANDOFF.md)。
 - 文件增量覆核 **PASS**。Architect `01a23924-ae42-7460-be73-14d6073921f2` 核對版本恢復、發布 CAS／epoch、單一 Hybrid Build 及 v1 相容。Security Reviewer `01a23924-bef1-7680-850c-c2e4238184b6` 核對內部來源政策、Owner／ACL、發布與模型放行。兩個實際 `turn_context` 皆為 `gpt-6.1-sol / high`。沙箱記錄為 `workspace-write`，Codex 依角色指令唯讀，工具紀錄只有讀取、搜尋及 Git 唯讀操作。已修訂同鍵重播／新鍵建版與發布不變更時的 epoch 語意。具體 SQL 鎖圖、權限矩陣與資產相容交由各包驗證，文件 PASS 不涵蓋產品實作。
 - 本輪只交付規格，產品測試待 AGY 實作。M2-03 歷史回歸及驗收沿用於原程式基準。[M2-03 開發驗收](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)。
 
 ## 2026-12-03 M2-03 開發驗收結案與本機整合
 
-- 主人正式接受 M2-03 開發驗收 **PASS**，P0／P1／P2 各 0 項。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，完整範圍 `8d47f4a..148fdf7`。本機 `main` 合併前位於 `8d47f4a`，為已驗收分支的祖先。主人授權將含本結案文件的 `dev/m2-03` 快轉合併至本機 `main`，合併版本以本機 Git 歷史為準。
+- 使用者正式接受 M2-03 開發驗收 **PASS**，P0／P1／P2 各 0 項。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，完整範圍 `8d47f4a..148fdf7`。本機 `main` 合併前位於 `8d47f4a`，為已驗收分支的祖先。使用者授權將含本結案文件的 `dev/m2-03` 快轉合併至本機 `main`，合併版本以本機 Git 歷史為準。
 - Codex Architect、Security Reviewer 各自以 `gpt-6.1-sol / high` 完成最後增量唯讀複驗，兩角色及主代理均為 **PASS**。剩餘 P2 的異常 2xx 回覆已導入同一 Operation 的讀回對帳。最終覆核實跑專項 **21 passed、0 skipped** 與五個合成 HTTP／SQL 情境，承接既有整合與隔離證據。[實際執行紀錄與測試](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - 結案差異限於交接、驗收與 P3 紀錄，風險評分 0，產品程式、測試、Migration 及部署腳本沿用已驗收版本。結案驗證以文件差異、連結、機密掃描及 Git 整合為準，產品測試沿用最終覆核證據。
 - [P3 float32 讀回溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md) 保留為非阻斷技術債，維持現有 fail-closed（封閉失敗）行為。
@@ -142,8 +200,8 @@
 - 起點 `dev/m2-02-wip` 為 `b0a54d1`，工作樹乾淨，與 GitHub 同名分支一致。GitHub `main` 為 `1a2175f`，是候選祖先，候選原先領先 95 筆，無待推送提交。GitHub 未有該來源至 `main` 的開放 PR，該遠端提交回報 0 項 Check Run。正式產品程式基準含 `01c4c79` 與 AGY 修正 `574c3e1`。
 - 初評涵蓋 Migration／資料約束（+2）、多模組（+2）、在途故障證據不足（+2），共 6 分，命中安全架構、租戶授權、交易、並行及復原強制升級。主代理 `gpt-6.2-sol / high` 執行整合驗證。差異複評只修改 E2E 測試與文件，無新加分，仍由雙角色覆驗高風險驗收證據。
 - Architect 核對正式 0016、鎖序、`cancel_lease`、systemd 監督、正式 Worker 及 Chunk 寫回。Security Reviewer 核對 Migration 權限閉包、租約隔離、READY 放行、原絕對截止與核心計時器、回收不明與持久封鎖。兩位對原候選均為 **CONDITIONAL PASS**，條件為補齊 P2-4 在途故障證據。依其發現加強測試，兩位對最終測試差異均為 **PASS**。正式 systemd 實測通過，原條件已滿足，兩項獨立覆核均結案。Codex `turn_context` 核對實際覆核與兩次複驗均為 `gpt-6.1-sol / high`。Architect 執行 ID 為 `01a22981-ee3a-7011-82f3-77106c4f2c83`，Security Reviewer 為 `01a22982-0742-7190-923b-c7219fb26f74`。
-- P2-4 首輪 17 通過、1 失敗，失聯案例在原單元已停止並卸載後再次 stop 得到退出碼 5。依同一單元的 Journal 與後查定位。主人核准以原 CLI 已退出、manager 無 Job、精確 cgroup 為空及持久封鎖生效為清理驗收依據，修正後完整 E2E **18 passed**。
-- 主人另核准保留真實硬截止並補回 Broker 時鐘注入。在正式 `activate()` 後只送 PDF 開頭，確認同一 Invocation 仍 active、已收到部分輸入且實際原期限未到，才由 Broker 逾期分支呼叫正式回收。核對回收成功、`failed/watchdog_timeout`、四個租約欄位清空及零 Chunk。Architect 與 Security Reviewer 僅複驗新增測試，均為 **PASS**，`turn_context` 確認每位使用 `gpt-6.1-sol / high`。先跑兩個目標案例 **2 passed、17 deselected**，再跑完整隔離 E2E **19 passed**，據此結案 P2-4。[驗收證據](TEST_EVIDENCE.md)
+- P2-4 首輪 17 通過、1 失敗，失聯案例在原單元已停止並卸載後再次 stop 得到退出碼 5。依同一單元的 Journal 與後查定位。使用者核准以原 CLI 已退出、manager 無 Job、精確 cgroup 為空及持久封鎖生效為清理驗收依據，修正後完整 E2E **18 passed**。
+- 使用者另核准保留真實硬截止並補回 Broker 時鐘注入。在正式 `activate()` 後只送 PDF 開頭，確認同一 Invocation 仍 active、已收到部分輸入且實際原期限未到，才由 Broker 逾期分支呼叫正式回收。核對回收成功、`failed/watchdog_timeout`、四個租約欄位清空及零 Chunk。Architect 與 Security Reviewer 僅複驗新增測試，均為 **PASS**，`turn_context` 確認每位使用 `gpt-6.1-sol / high`。先跑兩個目標案例 **2 passed、17 deselected**，再跑完整隔離 E2E **19 passed**，據此結案 P2-4。[驗收證據](TEST_EVIDENCE.md)
 
 | AGY 項目 | 結案 | 依據 |
 |---|---|---|
@@ -157,13 +215,13 @@
 | P3-3 | DEFERRED | 依已登錄範圍維持 `20.5s` 檢查與 systemd 理論停止窗差異。獨立核心期限仍受原截止約束，兩位覆核維持 P3。 |
 | P3-4 | FIXED | E2E runner 的 0016 說明及訊息已校正。實跑確認升至 0016，重跑冪等，依預期拒絕降版。 |
 
-- 無已知未結案的 P0／P1／P2，本機最終驗收 **PASS**。候選合併依既定 PR 差異、M1 CI、Key Registry 及 Gitleaks 檢查。主人已授權門檻通過後合併並從最新 `main` 建立 `dev/m2-03`。正式部署閘門維持獨立，見 [ACCEPTANCE.md](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
+- 無已知未結案的 P0／P1／P2，本機最終驗收 **PASS**。候選合併依既定 PR 差異、M1 CI、Key Registry 及 Gitleaks 檢查。使用者已授權門檻通過後合併並從最新 `main` 建立 `dev/m2-03`。正式部署閘門維持獨立，見 [ACCEPTANCE.md](../testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)。
 
 ## 2026-11-30 移除 Gemini agent 設定
 
-- 依主人指示移除 Gemini Worker 的角色設定與專案分派規則；既有歷史審查與交接證據保留。
+- 依使用者指示移除 Gemini Worker 的角色設定與專案分派規則；既有歷史審查與交接證據保留。
 - 初評及差異複評：範圍為代理設定與文件，未命中強制升級條件，各加分項均為 0，總分 0；主代理執行並檢查差異。未變更產品執行邏輯或安全契約。
-- 主人已授權推送目前分支；M2-02 的高風險最終覆核、正式 systemd 環境驗證及合併限制仍依既有驗收紀錄處理。
+- 使用者已授權推送目前分支；M2-02 的高風險最終覆核、正式 systemd 環境驗證及合併限制仍依既有驗收紀錄處理。
 
 ## 2026-11-29 M2-02 獨立最終審查與 P2 修正
 
@@ -184,7 +242,7 @@
 
 ## 2026-11-29 M2-02 Linux systemd 正式入口隔離驗收
 
-- 範圍為 Parser 監督可行性決策、固定 systemd 啟動器、原絕對截止、跨 Worker 重啟的回收封鎖及可信 `run_job` 入口。主人核准 Linux systemd 部署範圍，原安全契約照常適用。正式整合沿用 Broker 的重驗與 Writer 對帳，無新增 Migration、API 或通用 Supervisor。
+- 範圍為 Parser 監督可行性決策、固定 systemd 啟動器、原絕對截止、跨 Worker 重啟的回收封鎖及可信 `run_job` 入口。使用者核准 Linux systemd 部署範圍，原安全契約照常適用。正式整合沿用 Broker 的重驗與 Writer 對帳，無新增 Migration、API 或通用 Supervisor。
 - 初評與差異複評命中安全架構、授權、並行與復原強制升級。涉及至少三個模組（+2），部署及失聯語意需複核（+2），合計 4 分。主代理執行實作與驗收，Architect／Security Reviewer 前置與最終程式差異複驗均完成，最終均 PASS。兩角色核對執行紀錄均為 `gpt-6.1-sol / high`。
 - 完整隔離 E2E **12 passed**，另有 Linux 核心防護 **3 passed**、Windows 相關回歸 **56 passed、1 skipped**，並核對真實 systemd 單元的隔離與資源限制。首次整合發現 systemd 255 不接受 transient `JobTimeoutSec`，及 Parser 匯入時呼叫 `socket` 被外層直接終止。分別移除不適用的設定、改為封鎖並回傳 EPERM，另外從核心停用 Parser 傾印。最終結果、故障驗收範圍及未驗證事項見 [驗收證據](TEST_EVIDENCE.md)。
 - 選定的 Linux systemd 路徑完成本機隔離驗收。隔離測試沒停止宿主 PID 1，正式部署、發布及 Cleaner DELETE 各自依契約處理。
@@ -341,7 +399,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-24 額度停止政策修正
 
-- 依主人要求，將 `AGENTS.md` 與 [自主開發循環](AUTONOMOUS_LOOP.md)的停止門檻明確改為只看官方五小時視窗：剩餘 ≤15% 停止啟動新工作；每週剩餘額度不作為停止門檻。速率限制、額外付費及無法確認五小時額度時的停止條件維持不變。
+- 依使用者要求，將 `AGENTS.md` 與 [自主開發循環](AUTONOMOUS_LOOP.md)的停止門檻明確改為只看官方五小時視窗：剩餘 ≤15% 停止啟動新工作；每週剩餘額度不作為停止門檻。速率限制、額外付費及無法確認五小時額度時的停止條件維持不變。
 - 下方歷史停止紀錄保留當時採用的規範與實際決策，不代表目前每週門檻仍適用。
 - 本輪依新規範續作：五小時視窗剩餘 99%。清理 overflow starvation 命中並行與隔離安全強制升級；Migration／約束 0 分、跨模組 0 分、已重現故障 0 分，總分 0，仍須 Architect 與 Security Reviewer 前置設計及修正後複驗。兩角色實際啟動事件確認為 `gpt-6.1-sol / high`。
 - 先建立「超限後 CLI 阻塞」回歸並取得 RED，再在 `wait()` 入口優先檢查 overflow；補充等待途中發生 overflow 且下輪應優先回收的模擬案例。Windows Python 三模組 **46 tests OK**；Architect 與 Security Reviewer 均對 starvation 修正限定複驗 **PASS**。真實容器驗證、啟動窗口、租約取消及續期寫回仍待完成，尚不能放行。
@@ -459,7 +517,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 RepoDigest 重審與 Canary 映像清理完成
 
-- 主人要求執行下一步後，官方五小時剩餘恢復為 99%、每週剩 42%；由 `40536b2` 接續，三個原有未追蹤檔與 ignored 證據保留。
+- 使用者要求執行下一步後，官方五小時剩餘恢復為 99%、每週剩 42%；由 `40536b2` 接續，三個原有未追蹤檔與 ignored 證據保留。
 - 本機 Docker 29.9.3／API 1.56／GitCommit `70efc0e`，DriverStatus 確認 containerd snapshotter。核對精確 commit 的 inspect／delete 來源，RepoDigest 可由本機 tag 與 target digest 合成，不代表必然 Push；詳見[完整來源及操作紀錄](M2-02-CANARY-IMAGE.md)。
 - 初評與最後範圍重評命中刪除／復原與隔離安全強制條件，加分項 0。Architect／Security Reviewer 各自完成來源查證與限定清理重審；只允許精確自有 repository@target manifest 的唯一集合，其餘拒絕條件不變，單次非 force／no-prune／完整 ID 操作。
 - 先前前置腳本額外假定 ArgsEscaped=False，實際為 True，故未操作（cleanup_attempts=0）；查核 Windows-specific 規格及本機 Config 定義後，兩角色再次同意只對該已知 Linux artifact 嚴格比 True，不變更通用 profile 或授權 runtime。
@@ -469,7 +527,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 本輪再次停止：五小時剩餘 15%（上一輪）
 
-- 官方最新 used 85%／五小時剩餘 **15%**，每週 used 58%／剩餘 42%。依主人持續至警戒線指示，停止新任務、審查與實驗，只完成當前成果保存；未使用重設額度。
+- 官方最新 used 85%／五小時剩餘 **15%**，每週 used 58%／剩餘 42%。依使用者持續至警戒線指示，停止新任務、審查與實驗，只完成當前成果保存；未使用重設額度。
 - 本輪已提交 `c7080b5` 固定容器觀察契約、`e5a6093` 記憶體 ledger，主代理全 cleanup **77 tests OK**，兩角色獨立複驗及各自提交 Hook 通過，未 Push。
 - Image-only Dockerfile 已獲兩角色限定靜態複驗；實際 build 成功，但整體 probe 因 RepoDigests 非空而 **UNCONFIRMED**，未達已審清理條件。沒有清理嘗試或實驗容器 create／start／run；不宣稱完整驗收通過。
 - 本次測試映像與 ignored 證據目錄均保留，參見 [canary 實驗紀錄](M2-02-CANARY-IMAGE.md)。下一輪先核對 RepoDigest 與完整產物歸屬、獨立重審清理，不得盲刪、重建或放寬政策。private userns、持久化、raw adapter、外部監督及真實四窗口仍待驗。
@@ -497,7 +555,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 恢復續作：固定容器觀察契約
 
-- 主人要求繼續後，官方五小時剩餘恢復為 99%、每週剩餘 55%；由 `dev/m2-02-wip`／`ffdcb59` 接續，三個既有未追蹤檔保留。沿用規格／介面設計與測試先行，未啟動真實四窗口。
+- 使用者要求繼續後，官方五小時剩餘恢復為 99%、每週剩餘 55%；由 `dev/m2-02-wip`／`ffdcb59` 接續，三個既有未追蹤檔保留。沿用規格／介面設計與測試先行，未啟動真實四窗口。
 - [固定容器契約](M2-02-CONTAINER-CONTRACT.md)限定無宿主掛載、固定 sleep argv／環境及完整安全政策；新 `cleanup_container_spec.py` 提供不可變 spec／profile／觀察 DTO 與嚴格比對。成功僅為 created_spec_match，start_authorized 永遠 False；不解析原生 inspect，不含 Docker adapter、ledger 或監督 ACK。
 - 初評及完整差異重評命中隔離／安全與復原強制條件，加分項皆 0。Architect 與 Security Reviewer 完成前置審查及修正後複驗，最終均通過。實作回合 `01a20735-9ce6-7ab3-9c26-cde0e9e7d079` 為 `gpt-6.1-terra`／`medium`，審查回合沿用 `01a20632-5836-7822-8250-67819bb6f10a`、`01a20632-3bd3-74c0-b699-82a4e4cf6165`，本輪實際 `gpt-6.1-sol`／`high` 均已核對。
 - 新測試先 RED（ModuleNotFoundError）；初版 8 項及全 cleanup 64 項通過，但獨立探針重現 2,000 層 tuple 外拋 RecursionError 的 P2。先補建構時拒絕回歸取得 1 error，再限制每欄兩層 tuple／每 tuple 8 項，防止無界遍歷。
@@ -507,7 +565,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 自主續作停止：五小時剩餘 15%（上一輪）
 
-- 依主人「完成即接續直到額度警戒線」指示，本輪接續保存 `a8df3d2`（固定 epoch 驗證入口）、`c498220`（四窗口模擬編排）、`73eb79e`（純資料 marker parser）；各項暫存差異、Gitleaks 及實際提交 Hook 均通過，未 Push。
+- 依使用者「完成即接續直到額度警戒線」指示，本輪接續保存 `a8df3d2`（固定 epoch 驗證入口）、`c498220`（四窗口模擬編排）、`73eb79e`（純資料 marker parser）；各項暫存差異、Gitleaks 及實際提交 Hook 均通過，未 Push。
 - 最後官方查詢：五小時 used 85%／剩餘 **15%**，每週 used 44%／剩餘 56%。已停止新工作，不啟動新實作、審查或實驗，也未使用重設額度。
 - 最新主代理 WSL cleanup 回歸 **56 tests OK**；新增固定 epoch 模式 **26 passed**，預設 grant **44＋1 passed**。均為各自範圍的證據，未執行真實四窗口、正式 Parser／Worker、完整 E2E、真實斷線／故障切換、各層日誌或前端驗證。
 - 警戒線前已在進行的 Architect 僅回傳現有容器邊界設計，未再操作 Docker；主代理只做唯讀 Docker info（cgroup v2／cgroupfs、builtin seccomp／cgroupns）。[容器邊界與外部監督提案](M2-02-STAGE-PROTOCOL.md)已保存，仍待 Security Reviewer 獨立審查與任何實作／測試，不構成放行。
@@ -534,7 +592,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 M2-02 獨立 epoch 驗證入口
 
-- 接續主人自主開發授權；先發現工作目錄已切回 `main`／`1a2175f`，核對無受追蹤差異、既有三個未追蹤檔無目標衝突後，切回含 `61ba73d` 的 `dev/m2-02-wip`。未覆蓋檔案或修改歷史。
+- 接續使用者自主開發授權；先發現工作目錄已切回 `main`／`1a2175f`，核對無受追蹤差異、既有三個未追蹤檔無目標衝突後，切回含 `61ba73d` 的 `dev/m2-02-wip`。未覆蓋檔案或修改歷史。
 - 既有 runner 新增固定 `--epoch` 布林模式；測試檔、旗標及選取條件只來自內部常數，外層參數不傳至巢狀 runner。epoch 使用一個全新 0012 DB 按原始順序跑全集，預設 grant 仍使用兩個全新 DB。工作區及正式 Migration 不變。
 - 範圍為隔離安全測試工具，命中授權測試與隔離安全邊界強制審查；各加分項 0。Sol High Security Reviewer 前置與差異複驗均 PASS；回合 `01a20632-3bd3-74c0-b699-82a4e4cf6165` 本輪實際 `gpt-6.1-sol`／`high` 已核對。這不是正式授權流程放行。
 - 先以臨時副本獨立跑 epoch **26 passed（0.50s）**；新增入口後執行 `python3 -B scripts/testing/run_index_grant_isolated.py --epoch` 為 **26 passed（0.51s）**，再跑預設入口為 **44 passed, 1 deselected（4.43s）** 與 **1 passed, 44 deselected（0.27s）**。三個工具測試集合成功退出，專屬資源由 runner finally 清理。重跑是為驗證新增模式及預設相容性。
@@ -543,7 +601,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 M2-02 Parser 回收兩項修正
 
-- 依主人指示先提交審查文件 `3cca198`，再執行回歸測試與修正。使用 Git 工作流程、測試先行及分段實作方式；未啟動其他功能開發。
+- 依使用者指示先提交審查文件 `3cca198`，再執行回歸測試與修正。使用 Git 工作流程、測試先行及分段實作方式；未啟動其他功能開發。
 - 兩項 P2 範圍限停用回收原型；命中復原強制升級，各加分項皆 0，仍取得 Architect 前置設計及最終獨立複驗。完整差異包含前輪暫存的 `DirectChildSupervisor`；主代理核對審查回合 `01a20632-5836-7822-8250-67819bb6f10a` 本輪實際執行為 `gpt-6.1-sol`／`high`。
 - `cleanup_experiment.py` 新增明確的 fd 清理不確定例外，終止於 `cleanup_unconfirmed` 且保留註冊；pin 驗證、pinned／unpinned waitid、waitpid 的 ECHILD 永久阻止後續 wait。新增 `test_cleanup_recovery_regression.py` 7 項全模擬案例，保留正常自然退出對照。既有 29 項原始測試與隔離副本未改。
 - 測試子代理嘗試 WSL agy CLI，以 `/tmp` plan／sandbox 模式取得純文字建議；未提供專案內容，未採用與保留未清理狀態契約牴觸的解除追蹤建議。實作及 Sol High 複驗由本工作流程完成。
@@ -569,7 +627,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-23 M2-02 本機 WIP 保存
 
-- 依主人指示從 `1a2175fcee7c2d1602ecc8315148b893dc80718a` 建立 `dev/m2-02-wip`；不修改或刪除既有未提交程式。此分支僅供本機交接，禁止 Push、Merge、部署或啟用。
+- 依使用者指示從 `1a2175fcee7c2d1602ecc8315148b893dc80718a` 建立 `dev/m2-02-wip`；不修改或刪除既有未提交程式。此分支僅供本機交接，禁止 Push、Merge、部署或啟用。
 - 初評涉及租戶／ACL、交易、鎖、並行、復原及資料庫約束強制條件；Migration／約束 +2、跨模組 +2，共 4 分。Architect 審查回合 `01a2061d-3df6-7bb1-9556-b4afa299dcb9` 及 Security Reviewer 回合 `01a2061d-2366-7da0-bc21-37f822fc0761` 已由執行紀錄確認為 `gpt-6.1-sol`／`high`。獨立審查僅針對停用狀態的 WIP 保存，未發現 Critical／High 保存阻擋；不代表程式安全驗收或放行。
 - [交接清單](M2-02-HANDOFF.md)逐項分類 27 個來源檔。兩個會被 pytest 自動收集的測試保留原本未追蹤檔，並以內容雜湊相同的 `.py.wip` 副本納入隔離；原始檔仍會影響目前工作區測試，需在乾淨的 Git 樹驗證 WIP。ZIP 保留本機，不納入提交。
 - Gitleaks 8.30.1 掃描來源及 ZIP 解壓文字；ZIP manifest 的四個 generic-api-key 命中均逐一核實為對應檔案 SHA-256 雜湊誤判，未建立豁免。Worker 與真實清理入口保持拒絕；0013／epoch／grant 位於正式 Alembic 路徑之外。提交前仍須檢查完整暫存差異及執行 Staged Gitleaks／Hook。
@@ -577,9 +635,9 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 
 ## 2026-11-22 M2-02 WIP 版本控制盤點（暫停）
 
-- 主人要求檢查未提交成果、建立 `dev/m2-02-wip` 並評估保留停用的 WIP；開始查詢時官方五小時額度剩 **5%**，依既有停止條件未啟動分支建立、WIP 提交或程式修改。
+- 使用者要求檢查未提交成果、建立 `dev/m2-02-wip` 並評估保留停用的 WIP；開始查詢時官方五小時額度剩 **5%**，依既有停止條件未啟動分支建立、WIP 提交或程式修改。
 - `HEAD` 為 `1a2175fcee7c2d1602ecc8315148b893dc80718a`；盤點時暫存區與受追蹤檔差異均為空，有 **27 個未追蹤來源檔**與一個既有 ZIP 快照。快照清單為 29 個檔案且逐檔雜湊符合；對 27 個來源檔的暫存複本執行 Gitleaks，未發現機密。此不取代提交前 Staged Diff、Gitleaks 與 Hook。
-- `AGENTS.md` 要求高風險差異的指定審查未完成時暫停提交，與允許未完成審查的停用 WIP 保存有衝突；尚未修改該規範或完成新的獨立 WIP 審查。Worker `run_job` 與 Parser 真實四窗口入口均明確拒絕執行；Migration 草稿仍不在 Alembic 路徑。額度恢復後應完成完整分類、依主人同意的規範處理方式建立 WIP 分支、獨立審查停用邊界與暫存掃描，再更新交接及決定提交。
+- `AGENTS.md` 要求高風險差異的指定審查未完成時暫停提交，與允許未完成審查的停用 WIP 保存有衝突；尚未修改該規範或完成新的獨立 WIP 審查。Worker `run_job` 與 Parser 真實四窗口入口均明確拒絕執行；Migration 草稿仍不在 Alembic 路徑。額度恢復後應完成完整分類、依使用者同意的規範處理方式建立 WIP 分支、獨立審查停用邊界與暫存掃描，再更新交接及決定提交。
 
 ## 2026-11-22 M2-02 grant 與清理驗證續作
 
@@ -587,12 +645,12 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - grant 原型先於隔離 PostgreSQL 執行 **28 passed**；其後補齊同鍵並行、撤權／完成鎖序、有效異租戶身分混搭及真正安裝前既存 0012 工作。主代理用 `python scripts/testing/run_index_grant_isolated.py` 在兩個一次性環境重跑，主要集合 **44 passed、1 deselected**，既存工作集合 **1 passed、44 deselected**。`verified` 為合成輸入，提交不明為實際成功後在應用層注入例外；未驗 MinIO、真正網路斷線或 failover。
 - Sol High 在隔離原型範圍確認上傳 owner 可被登入角色繼承以偽造 grant 的 High 已關閉；其後提出的對帳前後快照與真實異租戶 SQLSTATE 兩項測試 Medium，修正後受影響案例 **2 passed、43 deselected**，Sol High 唯讀複驗通過。前述 44+1 是這兩項最後修訂前的完整結果；消費端 grant／世代核驗、階段許可、可信 Parser、部署及端對端尚未完成。實際審查回合的模型／強度已確認為 `gpt-6.1-sol`／`high`。
 - Parser 清理測試曾補強僅允許經核驗的直接 `Popen` 子程序發訊號，後代僅觀察；Sol High 限定原語靜態複驗未見新 High，但 pin 失敗後的回收與未清理狀態尚未完成。原完整草稿保留為非執行 `.snapshot`。最新假程序測試為 **29 tests、6 errors**（`DirectChildSupervisor` 尚未實作），之後的測試調整未重跑；`run_stage` 仍強制拒絕，未執行真實四窗口或對真實程序發訊號。
-- 最後查詢五小時額度剩餘 **14%**，依主人指示停止新工作。尚無可宣稱完成並驗收的程式功能階段，所有程式、測試及 Migration 草稿保留未提交；不得啟用 Worker、正式化 0013、執行 Cleaner DELETE 或開始 Embedding／Qdrant。
-- 主人要求未驗收時也保留可交接的恢復點。由於未解除 High 的程式差異尚缺必要 Sol High 複驗，依專案風險政策不納入程式 Commit；已建立 [交接確認清單](M2-02-HANDOFF.md)與本機 `drafts/m2-02-uncommitted-20261122.zip`，包含當時 29 個未提交檔案的 SHA-256 清單。建立前 Gitleaks 通過，逐檔讀回雜湊符合；快照不在 Git 提交內，原工作區保留。
+- 最後查詢五小時額度剩餘 **14%**，依使用者指示停止新工作。尚無可宣稱完成並驗收的程式功能階段，所有程式、測試及 Migration 草稿保留未提交；不得啟用 Worker、正式化 0013、執行 Cleaner DELETE 或開始 Embedding／Qdrant。
+- 使用者要求未驗收時也保留可交接的恢復點。由於未解除 High 的程式差異尚缺必要 Sol High 複驗，依專案風險政策不納入程式 Commit；已建立 [交接確認清單](M2-02-HANDOFF.md)與本機 `drafts/m2-02-uncommitted-20261122.zip`，包含當時 29 個未提交檔案的 SHA-256 清單。建立前 Gitleaks 通過，逐檔讀回雜湊符合；快照不在 Git 提交內，原工作區保留。
 
 ## 2026-11-20 M2-02 授權與隔離續作
 
-- 主人要求按完成階段建立可恢復 Commit；授權 ADR 與當時進度已以 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 建立文件階段 Commit，暫存 Gitleaks 與 Git Hook 均通過。該提交只含文件，不代表未追蹤的程式草稿已提交或驗收；未 Push。
+- 使用者要求按完成階段建立可恢復 Commit；授權 ADR 與當時進度已以 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 建立文件階段 Commit，暫存 Gitleaks 與 Git Hook 均通過。該提交只含文件，不代表未追蹤的程式草稿已提交或驗收；未 Push。
 - 授權世代獨立原型在一次性 PostgreSQL **26 passed**，Sol High 限定範圍複驗未見新 High；部署仍須維護窗口禁止新連線及權限變更，備份還原／故障切換仍須外部復原世代或受控對帳。未正式套用。
 - 新增隔離 grant 原型：在 0012 前向替換函式中嘗試同交易保存工作、來源 attempt 與五個世代快照，隔離 PostgreSQL **11 passed**；`verified` 為合成測試輸入，未驗 MinIO。Sol High 發現上傳 owner 的成員可繞過 Session／ACL 直接偽造 grant 的 High，以及分開安裝時未完整重驗 epoch 邊界；正在修正，尚不得視為可信 grant。
 - 既有 Parser 實驗新增四個 Launcher SIGKILL 窗口，**1 passed（4 subtests）**；每個合成場景追蹤四個 pidfd 並觀察程序退出。解析窗口為合成回呼，pidfd 可讀不證明 zombie 已回收；Launcher 自身清理、不可變 rootfs、正式部署與跨工作完整隔離仍待驗。
@@ -600,7 +658,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - Worker 日誌探針補上提交成功後注入回覆遺失；一次性 PostgreSQL 的合成應用程式／資料庫日誌測試通過，不證明真實網路中斷或代理／APM。SQLAlchemy DEBUG 漂移防護與實際 bind 變動的無網路容器單元測試 **16 passed**。Worker 入口仍停用；0013、epoch、grant 均為未提交草稿，完整安全審查仍為 REQUEST CHANGES。
 - Sol High 發現 grant 的 `agent_upload_owner` 權限可能被可登入角色或 ADMIN-only 路徑取得，直接偽造工作與 grant；分開安裝時也須重驗 epoch 不變條件。grant 草稿已開始加入 owner／角色閉包與 epoch 漂移檢查，**新增負測尚未執行、修正未經獨立複驗，High 不得視為解除**。最近一輪乾淨正向 **11 passed** 不涵蓋新增負測；強制 grant INSERT 失敗的原子回滾、NOLOGIN 活躍 backend 及完整偽造負測仍待完成。
 - Sol High 發現 Parser 清理實驗的 PID 重用可能誤殺無關程序。已停止四窗口實測，`run_stage` 入口強制拒絕；PID／starttime／父程序世代核對仍未接線。假 `/proc`／pidfd 負測的首次 RED 為 **6 errors**（實作尚不存在），修正後尚未重跑。先前 1 passed 不得用於放行；必須先完成身分核對、負測及 Sol High 重驗，才可考慮安全重跑。
-- 依主人指定的五小時視窗，官方額度降至 **14%** 後停止新工作；上述未完成 SQL／測試與 Parser 實驗皆保留未提交。文件恢復點 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 只包含授權 ADR 與當時進度，**不包含未驗收程式**。未 Push；Worker 保持停用、0013 保留草稿、禁止 Cleaner DELETE。
+- 依使用者指定的五小時視窗，官方額度降至 **14%** 後停止新工作；上述未完成 SQL／測試與 Parser 實驗皆保留未提交。文件恢復點 `ce0e68a145ad8ec373d2ed49844727780e6d7a61` 只包含授權 ADR 與當時進度，**不包含未驗收程式**。未 Push；Worker 保持停用、0013 保留草稿、禁止 Cleaner DELETE。
 - 2026-11-22 恢復後，grant 原型在一次性 PostgreSQL **28 passed、0 skipped**，涵蓋 ADMIN-only、舊連線、runtime 偽造與 grant 寫入失敗回滾；`verified` 僅為合成輸入，未驗 MinIO。其後代理回報補充測試，但執行器來源待核對。Sol High Security Reviewer 靜態複驗先前直接偽造 grant 的 High 在隔離原型範圍內已關閉；指出所稱提交回覆遺失案例僅測正常提交後重播，不能算故障注入，且錯配測試尚缺真實異租戶／其他有效身分。Worker 與正式授權流程仍未完成。
 - Parser 清理測試的身份原語假測試 **14 passed**；Sol High 指出同 clock tick 的 PID 重用仍無法以 starttime 證明安全，且新原語尚未接入實際流程。`run_stage` 繼續拒絕執行；建議合成測試只對自行建立且尚未 reap 的直接子程序發訊號，後代只觀察。正式全組清理仍需可證明歸屬的獨立 cgroup／container，不能以假測試放行。
 
@@ -620,7 +678,7 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 續作 Broker 角色邊界草稿：新增專用 `agent_index_broker` 與可退休的登入綁定，並讓未完成授權的作業函式無條件拒絕；僅在暫存複本套用草稿的隔離 PostgreSQL 執行 Broker 專項，**5 passed、19 deselected**。原 19 項測試未刪除或停用，但目前與封閉入口不相容，不能宣稱本輪通過。草稿尚待 Sol High 獨立差異審查；grant／世代及可信 Parser 未完成，不得啟用。
 - Architect 建議以資料庫管理的不可重用資料列世代與不可變 grant 防止撤權後重授 ABA；新的前向受控函式應在成功上傳的同一交易建立 grant，舊工作隔離且重播不補發。Migration 權限、所有撤權入口、序列與觸發器防護、鎖序及舊時間點還原／對帳仍須實作和獨立驗證。不得修改已發布的 0012 檔案。
 - Sol High 針對 Broker 草稿指出舊登入跨租戶重綁、`SET ROLE`／`ADMIN` 與預設 ACL 的放行風險。續作已加入永久登入身分／租戶限制與角色選項檢查；隔離專項最後為 **7 passed、19 deselected**，不含正式資料及 MinIO DELETE。獨立審查確認入口仍封閉，認為登入跨租戶重綁與角色選項的靜態修訂可繼續審查；完整最終差異尚須重驗。預設 ACL 白名單與植入測試、`binding_id` 綁定租約／許可／完成、測試共用角色污染及可重跑舊原型等問題仍未完成。grant／世代、Parser、可信 Writer 與端到端仍未完成。
-- 依主人本次指示，最後查得官方五小時額度剩餘 **15%**，停止新工作；每週視窗不是本次停止判斷依據。Worker 維持停用、0013 保留草稿、所有變更未提交且未 Push；不得將本次分項測試或靜態複核解讀為 M2-02 通過。
+- 依使用者本次指示，最後查得官方五小時額度剩餘 **15%**，停止新工作；每週視窗不是本次停止判斷依據。Worker 維持停用、0013 保留草稿、所有變更未提交且未 Push；不得將本次分項測試或靜態複核解讀為 M2-02 通過。
 - 本輪五小時額度恢復後續作。為保留原有租約原型，從本對話先前讀取的 SQL 紀錄還原 `0013_lease_baseline.sql.snapshot`；主代理將快照與 Migration 包裝複製至隔離暫存目錄後執行既有租約專項，**19 passed、17 deselected**。此結果只適用歷史快照，不代表目前封閉的 Broker 草稿可處理工作。
 - Broker 草稿新增保守預設 ACL 拒絕與物件 ACL 白名單；首次專項為預設／既有 ACL 拒絕 **6 passed**、乾淨 Broker 邊界 **8 passed**，另測試授權清理 **2 passed**。Sol High 靜態複驗指出既有工作表 owner 可能繞過白名單；後續加入 owner／角色閉包檢查，隔離負向專項 **9 passed、27 deselected**，乾淨 Broker 專項 **8 passed、27 deselected**，此項修正待獨立重驗。grantor 的負向測試、既有來源表權限及部署後角色變更仍待驗。
 - Parser 合成實驗以固定 pypdf 7.1.0 wheel 驗證單頁、多頁 Flate、CJK `ToUnicode`、xref stream、損毀及無文字，**3 passed**；另選定 syscall／ABI 負向探針 **6 passed**。Sol High 指出單看 SIGSYS 尚不能證明已抵達目標 syscall，且目前允許可執行記憶體；這些實驗未放行正式 Parser 隔離。
@@ -1049,4 +1107,218 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - Linux MinIO 單元 10 項通過；Windows Broker 13 項、Worker 18 項通過；WSL 隔離 E2E 上傳、READY 後撤權及在途回收 3 passed、5 deselected。詳細範圍見 TEST_EVIDENCE.md。
 - 原始 ADR 要求硬截止、獨立終止回收及未知結果對帳，但未指定持久 intent 狀態機；新的 SQL 草稿及 timerfd 元件均為未接入候選，不能當成額外驗收條件。systemd 合成程序群實測與 Compose 整合工作見 M2-02-COMPOSE-INTEGRATION.md。
 - Parser 正式啟動與獨立硬截止、回收仍未完成；未放行 Worker、發布或 Cleaner DELETE。未推送；現有非本輪未提交交接文件保留。
-- 交接停止原因：主人要求停止並提交推送；停止前官方五小時額度剩餘 17%。未遭平台安全攔截；子代理在受限沙箱無法直接使用 WSL，主代理獲准後已執行隔離測試。Parser 監督及正式 Compose 整合仍未完成，未啟用的計時元件、SQL 草稿及 systemd probe 作為 WIP 保存。
+- 交接停止原因：使用者要求停止並提交推送；停止前官方五小時額度剩餘 17%。未遭平台安全攔截；子代理在受限沙箱無法直接使用 WSL，主代理獲准後已執行隔離測試。Parser 監督及正式 Compose 整合仍未完成，未啟用的計時元件、SQL 草稿及 systemd probe 作為 WIP 保存。
+
+## 2026-12-05 M2-04-B 修正接續（Windows 工作樹，未提交，暫停待放行審查）
+
+- 承接 HEAD `3983717`，保留前輪 WSL AGY 未提交修正（Token Broker UDS、B2/B3/B4 測試）。本輪補：Broker `SO_PEERCRED` 缺失 fail-closed、拒絕 nobody/nogroup、`socket_mode` 不得含 world／執行位元、secret 不入 `repr`、Search 端強制比對 `collection`，並新增 Broker 硬化單元測試。WSL 單元／契約 9 套件 **87 passed、17 subtests passed**（`/tmp/eaia-b-venv`）。
+- 內建 AGY `pro` 唯讀審查（規則更新前執行，來源：本對話內建子代理，非 `hc`）：Security Reviewer `ed3cfe6d` CONDITIONAL PASS（P2×3、P3×5）；Architect `23e61d88` CONDITIONAL PASS（P2×1、P3×5）。僅供參考，不可作放行依據。
+- **阻礙**：(1) 無可驗證的 `hc` 唯讀高階審查終端（`hc templates` 為空）；(2) 真實 PostgreSQL／Qdrant／BGE-M3 整合未重跑：Docker Desktop 引擎無法啟動（`com.docker.service` 無權限）、`/tmp/eaia-models` 已清空且缺 `seccomp.h`；(3) AGY 額度 429。B2／B3／B4 真實服務證據仍為待驗，未提交。
+
+- **2026-12-05 真實整合實測（Windows Docker 29.9.3，WSL 執行；一次性 `postgres:16-alpine` x2 升至 0023、`qdrant/qdrant:v1.13.6` `JWT_RBAC=true`，容器於結束後移除、無資料卷）**：`tests/test_m2_04_b_postgres_qdrant.py tests/test_m2_04_a_postgres.py` **10 passed、0 skipped**（53.17s），含 B1 真實 BGE-M3、B2（部分寫入／缺 Sparse／缺 Dense／向量錯配／寫入回覆遺失對帳與發布 409）、B3（獨立 UDS Broker 子程序、未發布 v2／舊版／admin-only 文件／偽候選／跨租戶／不取文／撤權回空、唯讀憑證寫刪與跨集合 403）、B4（不可達 PostgreSQL 回 503 且無連線字串洩漏）、舊版 0022→0023 升級與 A 套件。資產為還原的固定 revision 模型與本機編譯之 `libindex_parser_guard.so`（`systemd --user`）。此為開發端實測，待 hc 雙角色（t3f／t3g）審查後方可提交。
+
+## 2026-12-05 M2-04-B 本機 WIP 交接
+
+- AGY 額度用盡，依使用者指示保存本機 WIP。基準為 `3983717`。Architect 與 Security Reviewer 已透過 hc 使用 GPT-6.1-Sol high 唯讀靜態審查，均要求修正。本次僅保存待修差異與證據，M2-04-B 仍未驗收。
+- 續作先以 `git show --stat HEAD` 確認 WIP，再讀本節及 M2-04-B-CODEX-REVIEW-HANDOFF.md。三項 P2 待修：先驗證 Broker 組態並防止重疊實例移除其他實例的 socket；Search API 核對可信 Broker 身分及受控 socket 目錄；將預期的 UDS 路徑查核錯誤轉為去識別的 503。以不同服務帳號補主密鑰隔離證據，並分辨同程序對帳與跨程序重啟測試的涵蓋範圍。
+- 上一輪的 10 項整合測試證據見上段。修正後重跑受影響的單元、契約與隔離整合測試，交回 Architect 和 Security Reviewer 針對最終差異重驗，再由 Codex 獨立驗收。待驗期間不得推送、合併或部署。
+
+## 2026-12-05 M2-04-B 修正完成與 hc 雙角色複驗
+
+- 狀態：**修正完成、hc 雙角色複驗通過、待 Codex 獨立驗收**。修正尚未提交，工作樹基準 HEAD `5b1c994`，修正基準 `3983717`（中間含 WIP 提交 `6439336`）。M2-04-B 尚未驗收通過，不得寫成已驗收。
+- 風險評分：命中強制條件，因此升級（強制條件不受分數影響）。
+  - 身分驗證、授權與租戶隔離：Qdrant 主密鑰與 Search 唯讀憑證邊界、Broker 身分核對、ACL 撤權。
+  - 並行與復原：Broker 鎖與 socket 生命週期、B2 部分寫入對帳。
+  - 加分項：跨 `knowledge_search`／`qdrant_token_broker`／`settings` 與安全文件至少三模組 +2；Migration／約束 0；規格不明或難以重現 0（間歇失敗為測試環境問題，另依 Bug 調查界線處理）；總分 2。已因強制條件升級。
+- 角色與模型：
+  - 主代理：Claude Code（Opus 5.5）。
+  - implementer／tester：Claude 子代理 Sonnet 5.5；docs：Claude 子代理 Haiku 5.5。
+  - 高階審查：Codex，以 hc 指派兩個終端。`t43`（m204b-arch，Architect）、`t44`（m204b-sec，Security Reviewer）。啟動參數皆為 `codex -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -a never`，畫面頁尾皆顯示 `GPT-6.1-Sol high`，主代理以 `hc get` 核對。
+  - Security Reviewer 自述為 gpt-6.1-sol／high、read-only。Architect 表示無法從沙箱內獨立核實模型，以主代理的 hc 啟動紀錄為準。
+- 審查歷程：
+  - 第 1 輪：兩角色皆 REQUEST CHANGES。Security：root API（P2）、隔離證據不足（P2）、鎖檔錯誤型別（P3）。Architect：B2 跨行程（P2）與 3 項 P3。
+  - 第 2 輪：Architect CONDITIONAL PASS；Security REQUEST CHANGES，P2 為 API 子行程與主密鑰持有者共用同一 UID。
+  - 第 3 輪：**Security PASS**；**Architect CONDITIONAL PASS**（P0–P2 為 0，3 項 P3 為措辭）。主代理已處理 3 項 P3，僅修改註解與文件，未改動行為。此 P3 處理後未見另行複驗紀錄。
+  - 兩角色均註明：此結論不代表正式部署驗收；`sudo -n true` 只是單項提權探測；DrvFS 全域可讀屬開發環境限制；維運者持有主密鑰且具需密碼的 sudo，屬可信管理角色。
+- 修改檔案（相對 `3983717`，未提交）：
+  - 修改：`.env.example`、`apps/api/src/knowledge_search.py`、`apps/api/src/qdrant_token_broker.py`、`apps/api/src/settings.py`、`apps/api/tests/test_m2_04_b_postgres_qdrant.py`、`apps/api/tests/test_m2_04_b_unit_and_search.py`、`docs/api/CONTRACT.md`、`docs/security/SECURITY.md`。
+  - 新增：`apps/api/tests/test_m2_04_b_broker_lifecycle.py`、`apps/api/tests/m2_04_b_subprocess_helpers.py`。
+  - 本輪文件：`docs/development/PROGRESS.md`、`docs/development/TEST_EVIDENCE.md`、`docs/development/CURRENT_STATE.md`、`docs/development/M2-04-B-CODEX-REVIEW-HANDOFF.md`、`docs/development/issues/M2-04-WSL2-CLOCK-REGRESSION.md`。
+- 修正摘要：
+  - P2-2：`settings.py` 新增 `qdrant_token_broker_uid`。`knowledge_search._fetch_readonly_qdrant_token` 改呼叫 `validate_trusted_broker_endpoint`。UID 未設定、≤0、與 API 相同或為 nobody 時回 503。審查後追加：拒絕 API euid 0。
+  - P2-3：`QdrantBrokerConfigurationError` 與 `OSError` 統一轉為去識別 503，並以 `from None` 切斷例外鏈。`_acquire_instance_lock` 的 `os.open` OSError（含 symlink ELOOP）轉為 `QdrantBrokerConfigurationError`。503 測試改為真正 HTTP（TestClient）斷言。
+  - P2-1：Broker 鎖與 socket 生命週期新增 `test_m2_04_b_broker_lifecycle.py`。
+  - B2：原 restart 測試更名為 `..._same_process_reconcile_after_simulated_crash`（崩潰以 BaseException 模擬）。新增 `test_b2_new_python_process_reconciles_partial_write_from_persisted_state_only`，由新 Python 子行程僅依持久資料對帳，lease 識別值由主行程傳入。
+  - B3：新增 `test_b3_separate_api_process_without_master_secret_searches_and_cannot_write_qdrant` 與 helper `apps/api/tests/m2_04_b_subprocess_helpers.py`。支援雙帳號與單一帳號回歸模式；單一帳號模式不證明帳號分離。
+  - `_find_broker_child` 修正：sudo 1.9 的 use_pty 會產生 root monitor 行程，舊版因此誤選 uid 0 的行程。
+  - 文件：`SECURITY.md` 第 4 節新增 Qdrant 主密鑰隔離與 Token Broker 小節；`CONTRACT.md` search 段落補充 Broker 回 503；`.env.example` 新增 `QDRANT_TOKEN_BROKER_SOCKET` 與 `QDRANT_TOKEN_BROKER_UID`（皆為空值）。
+- 測試指令與結果（詳見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)）：
+  - 單元：`test_m2_04_b_unit_and_search.py` 加 `test_m2_04_b_broker_lifecycle.py`，**32 passed**。
+  - apps/api 預設全集（Python 3.14.7，WSL2）：**232 passed、7 failed、355 skipped、70 subtests passed**。7 項失敗於乾淨 HEAD 副本重現，結果相同，與本差異無關（`test_vector_acceptance_fence_preservation.py` 6 項未調查；`test_index_systemd_embedding.py::test_system_launcher_script_checks_cgroup2fs_and_controllers` 1 項為 CRLF 工作樹與 LF blob 差異）。
+  - 真實整合（一次性 PostgreSQL 16 ×2、Qdrant v1.13.6 `JWT_RBAC=true`、真實 BGE-M3 ONNX、`systemd --user`）：
+    - 單一帳號回歸模式 3 次，各 **11 passed、1 skipped**。
+    - 三帳號模式（維運者 uid 1000 持有主密鑰；`eaia-qbroker` uid 997；`eaia-qapi` uid 995，無 sudo）完整執行 2 次，各 **12 passed、0 skipped、0 failed**。
+    - 修正 `_find_broker_child` 之前，三帳號模式曾出現 2 failed（assert 0 == 997）。
+  - Gitleaks：待提交前執行。
+  - 暫存區差異檢查：待提交前執行。
+- 間歇失敗調查（B2，依 AGENTS.md Bug 調查界線，第 1 輪）：
+  - 現象：B2 偶發兩種失敗。(a) `stage_permits_check2`：ended_at 12:34:05.398 早於 issued_at 12:34:06.566（開發端 tester 起初誤讀為 permit 逾時，Architect 已更正）。(b) `protect_operation` 拋出「Qdrant 操作狀態不可逆轉或篡改識別欄位」，未保留測試名稱。
+  - 影響範圍：B2 整合測試的時序斷言；未確認為產品缺陷。資料庫於兩次失敗中皆正確封閉失敗。嚴重度 P3。
+  - 假設與策略（第 1 輪，上限 2 輪，本輪使用 2 項策略）：
+    - 策略 1（靜態分析）：`0020_vector_processing.sql` 的 `issue_stage_permit` 與 `read_chunk_batch` 皆先 FOR UPDATE 取得鎖，再呼叫 `clock_timestamp()`，排除「取時早於等鎖」。
+    - 策略 2（時鐘監測）：監測 405 秒、19,920 個樣本。WSL2 VM 的 CLOCK_REALTIME 每約 32.5 秒往回步進 1.12–1.19 秒，共 13 次；DB 時間與 WSL `time.time()` 差距在毫秒內；WSL 相對 Windows 時鐘呈鋸齒狀漂移。同期 `-k b2` 執行 5 次全部通過；三帳號執行期間又記錄 4 次倒退，B2 全部通過。
+  - 結論：機制吻合、可能性很高，但未受控重現原始失敗，**不得標示為已修復**。Codex 雙角色接受列為 P3 環境因素持續追蹤；不修改產品 SQL，亦未放寬不變條件。
+  - 狀態：`Unreproduced / Tracked（未重現／持續追蹤）`，詳見 [issues/M2-04-WSL2-CLOCK-REGRESSION](issues/M2-04-WSL2-CLOCK-REGRESSION.md)。
+  - 重新調查條件：在非 WSL 環境重現，或時鐘倒退修正後仍失敗。
+- 剩餘風險：
+  - 間歇失敗未重現，不能宣稱已修復；WSL2 時鐘倒退可能影響 B2 時序斷言。
+  - 正式部署未驗：`mode="system"`、專用帳號、私網端點、實體模型資產，依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 核對。
+  - 開發環境限制：DrvFS 全域可讀；維運者持有主密鑰並具需密碼的 sudo，依可信管理角色假設處理。
+  - 預設全集 7 項失敗中 6 項未調查；單一帳號模式 1 項 skipped 為 `test_b3_separate_api_process_without_master_secret_...`（需專用帳號）。
+  - 第 3 輪 P3 處理後無另行複驗紀錄。
+  - M2-04-C（Ask／Ollama／引用）尚未開始。
+- 下一步：Codex 依 [M2-04-B-CODEX-REVIEW-HANDOFF.md](M2-04-B-CODEX-REVIEW-HANDOFF.md) 進行獨立驗收。主代理於提交後把新 HEAD 填入交接文件。驗收通過前不推送、不合併、不部署，M2-04-C 不開始。
+
+## 2026-12-05 修正 Shell 腳本 CRLF 造成的 7 項既有測試失敗
+
+- 範圍：`.gitattributes` 設定；未命中強制升級條件，各加分項 0，總分 0，主代理直接處理。
+- 根因：Windows `core.autocrlf=true` 將 `scripts/deployment/vector-embedding-systemd` 與 `scripts/testing/run_vector_systemd_system_acceptance.sh` checkout 為 CRLF（Git blob 為 LF），WSL `sh -n` 解析失敗，導致 `test_index_systemd_embedding.py` 1 項與 `test_vector_acceptance_fence_preservation.py` 6 項失敗；與 M2-04-B 差異無關。
+- 修正：`.gitattributes` 新增 `*.sh text eol=lf` 與 `scripts/deployment/* text eol=lf`（涵蓋既有 `index-parser-systemd` 規則），並以 LF 重新 checkout 兩支腳本；腳本內容未變更。
+- 測試：WSL Python 3.14.7，`apps/api` 預設全集 **239 passed、0 failed、355 skipped、70 subtests passed**（修正前 232 passed、7 failed）。355 skipped 為未啟用外部服務旗標的整合測試。
+- 其他 Dockerfile 在 Windows 工作樹亦為 CRLF，未影響本輪測試，未納入本次修正。
+
+## 2026-12-05 M2-04-B Codex 獨立驗收與空白 UID 修正
+
+- Codex 獨立驗收（hc `t47`，未參與前三輪複驗；`hc get` 核對啟動參數 `-m gpt-6.1-sol -c model_reasoning_effort=high -s read-only -a never`，報告自述 gpt-6.1-sol／high／read-only）範圍 `3983717..cb3f03b`：原 P2（主密鑰）、B2、B3、B4 均判定可關閉；新發現 P2×1（空白 `QDRANT_TOKEN_BROKER_UID` 使 API 設定載入失敗）、P3×2（測試 docstring、TEST_EVIDENCE 提交狀態敘述），結論 REQUEST CHANGES。
+- 風險評分：設定解析影響 Search fail-closed 前提，屬已審 Broker 信任邊界內；加分項 0，總分 0；修正後交回同一驗收者複驗。
+- 修正與測試見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-05-m2-04-b-獨立驗收-p2-補充空白-broker-uid-設定載入)：B 單元 35 passed；預設全集 242 passed、0 failed、355 skipped。
+- 同日另以 `.gitattributes` 固定 Shell 腳本 LF，消除 7 項既有失敗（提交 `0c9038c`）。
+- Codex 獨立驗收複驗（同一驗收者 `t47`，範圍 `3983717..7f8600d`）：**PASS**，無新增 P0–P3；此結論不代表正式部署驗收。下一步：專案負責人正式核准結案並決定是否放行 M2-04-C。
+- 剩餘風險紀錄補齊（使用者同意）：`ACCEPTANCE.md` 部署前必要驗收新增 4 項 M2-04-B Broker 條件（專用帳號與 capabilities、主密鑰來源、程式完整性、正式部署方式與目標環境重驗）；`CURRENT_STATE.md` 補時鐘倒退 P3 與部署前條件連結；`TEST_EVIDENCE.md` 新增本機 WSL 測試環境變更與移除方式。純文件，未改動程式。
+
+## 2026-12-05 M2-04-B 正式結案
+
+- 專案負責人核准 M2-04-B 結案並放行 M2-04-C。已驗收範圍 `3983717..7f8600d`，結案紀錄見 [專案驗收第 12 節](../testing/ACCEPTANCE.md#12-m2-04-b-單一-hybrid-build-與知識檢索開發驗收)；此結案提交只含文件。
+- 維持有效：部署前必要驗收（含新增 Broker 條件）、WSL2 時鐘倒退 P3、B2 未驗證 SIGKILL／lease 回收／systemd 重啟、Cleaner DELETE 原限制、公開來源限制。
+- 下一步：M2-04-C（Ask、本機 Ollama、引用）開工前，依 AGENTS.md 先做風險評分與必要的高階前置設計審查；未推送、未合併。
+
+## 2026-12-05 M2-04-C Ask、本機 Ollama 與引用（開發完成，待獨立驗收）
+
+- **風險評分**：範圍為新增 `POST /api/v1/knowledge/ask`、Ollama Adapter、Context Assembly 與引用組裝，並把 Search 的取回與候選驗權抽成共用函式。命中強制條件：Tenant Isolation／ACL（撤權競態）、Recovery（推論結果不明不得重送）。加分：公開 API 且跨三模組 +2，共 2 分。由 Claude Code 主導實作，`architect` 與 `security-reviewer` 經 hc 交 Codex `gpt-6.1-sol / high`、`-s read-only`（終端 `t4h`、`t4j`，畫面確認 `GPT-6.1-Sol high`）。
+- **前置設計審查**：[設計](M2-04-C-DESIGN.md)第 1 版兩角色皆 FAIL（各 3 項 P2：事後計數無法證明未截斷、逾時與名額生命週期、C2 可延後至 D、未關閉雲端路由）。修訂後第 2 版兩角色 CONDITIONAL PASS（P0–P2 = 0），附實作必驗項。
+- **實作**：[ollama_adapter.py](../../apps/api/src/ollama_adapter.py)、[knowledge_ask.py](../../apps/api/src/knowledge_ask.py)、[knowledge_search.py](../../apps/api/src/knowledge_search.py)（抽 `validate_knowledge_query`、`retrieve_authorized_candidates`、`verify_chunks_or_raise`，Search 行為不變）、[settings.py](../../apps/api/src/settings.py)、[main.py](../../apps/api/src/main.py)。同步 [CONTRACT](../api/CONTRACT.md)、[SECURITY](../security/SECURITY.md)、[`.env.example`](../../.env.example)。無 Migration。
+- **實作差異審查**：首輪 Architect FAIL（4 項 P2：DNS／連線不受整體期限、`Connection: close` 回應未明確關閉即釋放名額、未閉合 IPv6 設定逸出 500、深層 JSON／孤立代理字元逸出 500）、Security FAIL（2 項 P2，與前者重疊）。第 1 輪修正後兩角色複驗新增 2 項 P2（逾時 DNS 背景工作無上限、初始化在清理邊界外），第 2 輪修正後兩角色皆 **PASS（P0–P2 = 0）**。各發現均附回歸測試。
+- **測試**：見 [測試證據](TEST_EVIDENCE.md#2026-12-05-m2-04-c-askollama-與引用實測證據)。預設套件 340 passed／368 skipped／0 failed；真實 Ollama＋C2 真實 PostgreSQL／Qdrant／BGE-M3 整合 13 passed、0 skipped；兩個 C2 變異（略過 R1、R2 只驗引用來源）皆被偵測。
+- **待使用者確認**：[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)新增兩條 Ollama 項目（`OLLAMA_NO_CLOUD=1` 與 403 證據、固定 Ollama 版本並重跑真實測試），標為待確認納入。
+- **未實作與剩餘風險**：D（100 題品質、P95、完整 PDF 全鏈）未執行；R1 後才提交的撤權無法追回模型已收到的文字，R2 與 HTTP 傳輸之間仍有時間差（契約明列）；推論前後 digest 核對之間的同名模型 ABA 替換屬可信主機管理範圍；位元組上界只對已驗證的 0.32.14／`qwen3.5:latest` 成立；併發上限為每行程。本次未經另一位未參與修正的 Codex 獨立驗收（Codex 五小時額度剩 15%）。
+- **過程事故**：主代理以腳本改寫 `knowledge_ask.py` 時寫入失敗使未追蹤檔被截斷為 0 位元組，已依原內容完整重建並重跑全部測試；之後改用 Edit 工具修改。
+- 下一步：Codex 獨立驗收（未參與修正者）→ 專案負責人核准 C 結案 → D。未推送、未合併。
+
+## 2026-12-05 M2-04-C 部署前驗收項目確認
+
+- 使用者確認將兩條 Ollama 項目正式納入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)：`OLLAMA_NO_CLOUD=1` 與 403 啟用證據、並行／佇列上限；固定 Ollama 版本並於該版本重跑真實測試。僅文件變更，風險 0 分。
+
+## 2026-12-06 M2-04-C 真實環境完整重驗與修正（待使用者決定交付）
+
+- **起因**：使用者要求停止交付收尾。原因是修正改到 DNS 解析、併發限制、目的位址檢查與連線路徑，使用者要求以最終程式快照實跑真實整合，不得沿用舊證據或推論。
+- **風險評分**：命中強制條件 Concurrency（解析名額、併發名額）與 Recovery（逾時回收）；加分 0。審查改派 Claude 唯讀備援，原因是 Codex 五小時額度已達門檻；結論標「同模型獨立審查（備援）」。
+- **本輪修正**：
+  - [ollama_adapter.py](../../apps/api/src/ollama_adapter.py)：
+    - 解析名額上限等於併發上限。
+    - 解析結果只接受 loopback 與私網位址，排除 link-local 與未指定位址。
+    - 期限監看與解析等待改用單調時鐘輪詢。原本用 `threading.Timer`，會被 WSL2 實際時鐘倒退拉長約 1.5 秒；這是在單元測試偶發失敗後定位到的缺陷。
+  - [knowledge_ask.py](../../apps/api/src/knowledge_ask.py)、[main.py](../../apps/api/src/main.py)：錯誤回應沿用 Ask 的 trace_id。
+  - 測試：
+    - 新增 [test_m2_04_c_postgres_real_ollama.py](../../apps/api/tests/test_m2_04_c_postgres_real_ollama.py)，以全真實 PG、Qdrant、BGE-M3、Ollama 驗證 R1／R2 撤權。
+    - 真實 Ollama 測試補上：主機名路徑、公網解析拒絕、DNS 黑洞與拒絕、端點層併發名額、逾時與 fd 回收。
+    - 新增時鐘倒退回歸測試。
+- **驗收**：第 3 輪完整重驗，程式快照 `APPS_TREE=75813e6`，WSL `~/m204c/evidence-run3/` 共 71 檔，總結束碼 0。詳見[測試證據](TEST_EVIDENCE.md)最上方一節。
+  - p0 預設套件：355 passed、377 skipped、0 failed。
+  - p0b 時鐘倒退：通過。修正前的程式會失敗，負向對照另存於 `~/m204c/evidence-negctl-27c9e22/`。
+  - p0c 單元測試：連續 10 次通過。
+  - p1 `127.0.0.1` 路徑：18 passed；p2 `ollama` 主機名路徑：17 passed。p1／p2 只允許 skip 三項專用測試。
+  - p3、p3b、p3c（公網、DNS 黑洞、DNS 拒絕）：都通過。
+  - p5 B/A 三帳號：12 passed；p6 API app PostgreSQL：10 passed；p6b Redis：1 passed。
+  - p7／p8：與 `b6edea8` 基準的失敗完全相同。
+- **審查**：同模型獨立審查（備援）共三輪。
+  - 第 1 輪：證據 3 項 P2，已關閉。
+  - 第 2 輪：文件宣稱 Compose 有 Ollama，1 項 P2，已改正。
+  - 第 3 輪：新審查員，**本輪差異 P0／P1／P2 = 0**，6 項 P3。文件類 P3 已處理。
+  - 仍待處理的 P3：監看到期與關閉競態（舊版也有）、時鐘倒退判定只計倒退、Python 3.12 未實跑、取消測試時間餘裕偏小，追蹤於 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)。
+- **既有問題（非 C 引入，P2）**：[版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)。A 的 MinIO 新版上傳 4 項與 0012 文件狀態 1 項，沒有可通過的真實證據。依規則 P2 預設阻斷交付，**待使用者決定**：修正，或以例外接受。
+- **部署待辦**：Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址；用 loopback 時，`Host: ollama` 會被回 403。repo 的 Compose 目前沒有 Ollama 服務。是否納入部署前必要驗收，待使用者決定。
+- **未完成**：
+  - Codex 跨模型獨立驗收，待額度恢復後由使用者決定是否補做。
+  - D（品質、效能、完整全鏈）。
+  - Python 3.12 實跑。
+- 未推送、未合併、未標記里程碑完成。
+
+## 2026-12-06 M2-04-C 第 4 輪：P2 修正、P3 待辦與 JWT iat（待使用者決定交付）
+
+- **使用者 2026-12-06 決定（已決定，非待決）**：
+  1. 既有 P2 [版本固定測試失效](issues/M2-04-STALE-VERSION-PINNED-TESTS.md)：修正（已實作，真實 p7／p8 通過）。
+  2. Ollama 以 `OLLAMA_HOST` 綁非 loopback 私網位址：納入[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)（已寫入 ACCEPTANCE）。
+  3. Codex 額度恢復後的跨模型驗收：本輪已完成（見下方審查）。
+  4. P3 待辦：本輪處理，四項已結案（見 [M2-04-C P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)）。
+  5. 本輪發現的 JWT iat 問題：本輪修正（`2029306`）。
+  - 可分工者經 HC 派出。
+- **提交（皆未 push）**：
+  - `5e2fef1` fix：
+    - `_DeadlineWatchdog` 取消旗標與到期回呼共用一把鎖；`cancel()` 返回後保證不再 shutdown。
+    - `_resolve` Docstring 更正；時鐘倒退測試只計倒退，且要求至少 2 次倒退、每次幅度 ≥ 0.35 秒。
+    - `dog2` 改注入時鐘。
+    - 新增 `tests/test_m2_04_c_ask_logging.py`（Ask 各失敗路徑的記錄外洩測試，對應 Codex R04 S1）。
+    - P2 兩檔：A 的 MinIO 測試改斷言 Alembic script head；`run_key_registry.py` 將 `test_document_status_postgres.py` 移出 0012 段，改在 `alembic upgrade head` 後單獨執行。
+    - ACCEPTANCE 新增 `OLLAMA_HOST` 項目。
+  - `6ef3088` test：記錄外洩測試每個情境以精確到達證據（請求數、`/api/chat` 次數、驗權次數、事件序列、解析探針）證明走到指定分支；期限情境改為只延遲 `/api/chat`；敏感字串比對含 JSON 跳脫、`repr` 與 ASCII 哨兵，並有負向自測（對應 Codex R05 兩項 P3）。
+  - `2029306` fix：JWT 驗證見下方 JWT iat 項目。
+- **JWT iat 修正（`2029306`）**：
+  - 起因：第 6 輪驗收 p6 `tests/test_document_api_postgres.py:112` 得到 401。`iat` 截到整秒，登入後 WSL2 實際時鐘倒退約 1.15 秒，PyJWT 丟出 `ImmatureSignatureError`；以 `patch jwt.api_jwt.datetime` 倒退 1.15 秒可決定性重現。
+  - 修正：關閉 PyJWT 的 `verify_iat`，改自行檢查 `iat` 為整數、`iat <= now + 5 秒`（`_IAT_CLOCK_SKEW_SECONDS`）、`iat <= exp`；`exp` 也須為整數；`exp`／`nbf` 維持零容許，不延長壽命；簽章、HS256、issuer、audience 與必要宣告不變。
+  - 性質：M1 起即存在的既有行為，非本輪引入；屬失敗關閉。正式主機 NTP 步進校時也可能觸發。
+  - 已實作並實測：run7 p6 10 passed；R08 審查 PASS。正式環境未驗證。
+- **審查**（Codex `GPT-6.1-Sol / high`，hc 終端 `t4w`，`-s read-only -a never`，跨模型；畫面顯示模型為 GPT-6.1-Sol high）：
+  - R04 FULL（`e0fc4a2`→`0e7f9d7` 的 C 差異）：CONDITIONAL PASS，P0–P2 = 0；P3 共六項（A1 監看競態、A2 倒退判定、A3 Py3.12 未實跑、A4 dog2 餘裕、A5 `_resolve` Docstring 過時、S1 記錄外洩測試覆蓋不足）。第 2 節修正方向有條件核准。
+  - R05 DELTA（`bdfaadd`→`5e2fef1`）：CONDITIONAL PASS，新增 2 項 P3（S1 測試未證明到達分支、未比對 `\uXXXX` 跳脫）。
+  - R06 DELTA（`5e2fef1`→`6ef3088`）：PASS，P0–P3 = 0。
+  - R07 前置安全設計（JWT iat）：有條件核准（只自訂 `iat`、`type is int`、`exp`／`nbf` 零容許、測試須同時控制 PyJWT 與 `src.tokens` 兩邊時鐘）。
+  - R08 DELTA（`6ef3088`→`2029306`）：PASS，P0–P3 = 0；拒絕非整數 `exp` 屬型別收緊，可接受。
+- **實作與測試代理**：本輪由 HC 派出 Claude Sonnet 5.5（medium），各自獨立 worktree：`t4x`（P2 兩檔）、`t4y`（記錄外洩測試新檔）、`t4z`（R05 兩項 P3）。主代理（Claude Opus 5.5）實作監看鎖、A2／A4／A5 與 JWT 修正。
+- **完整真實驗收（第 4 輪＝evidence-run7）**：
+  - 快照：commit `202930603920054fc3afb1a94d79b1d1b4cb0270`，`APPS_TREE=241e3a91c7db6c8f7f1eb35cb70033d559968111`。
+  - 腳本 WSL `~/m204c/run_all3.sh`（`set -euo pipefail`，任一步失敗即中止）；執行 2026-12-06 06:35:02～06:52:59（+08:00），總結束碼 0，`ALL-PHASES-OK`。
+  - 證據 WSL `~/m204c/evidence-run7/`，130 檔；完整階段表見 [TEST_EVIDENCE](TEST_EVIDENCE.md) 最上方一節。
+  - 結果摘要：
+    - p0 預設套件 772 項：395 passed、377 skipped、0 failed。
+    - p0b 時鐘倒退：1 passed（3 次倒退，幅度 -1.946／-1.971／-1.914 秒）。
+    - 負向對照如預期失敗：p0b-neg（`27c9e22`＋目前測試）、p0f-neg（`0e7f9d7` 監看＋目前測試）、p0g-neg（`6ef3088` `tokens.py`＋目前測試，7 failed）。
+    - p0c 單元測試連續 10 次皆 116 passed／1 skipped。
+    - p0d `python:3.12-slim`（Python 3.12.16）C 單元 116 passed／1 skipped，時鐘倒退測試 1 passed。
+    - p0e 16 個忙碌迴圈下監看測試重複 30 次，皆 5 passed。
+    - p1 loopback 18 passed／3 skipped；p2 主機名私網 17 passed／3 skipped；p3、p3b、p3c 各 1 passed。
+    - p5 B／A 三帳號 12 passed；p6 API app PostgreSQL 10 passed；p6b Redis 1 passed。
+    - p7 Key Registry 各段全過；p8 A MinIO（head）4 passed。
+- **作廢與封存**（均未刪除）：`evidence-run4-dockerdown-archive-20261206T060136`、`evidence-run4-voided-archive-20261206T060653`、`evidence-run5-checkerbug-archive-20261206T061150`、`evidence-run6-p6jwt-archive-20261206T063502`。
+- **P2／P3 處置**：
+  - P2 版本固定測試失效：已修正，真實 p7／p8 通過；證據限開發主機 WSL2。
+  - P3 四項：已結案，各項處置見 [P3 追蹤](issues/M2-04-C-P3-FOLLOWUPS.md)。
+- **已實作與已測試的界線**：上列修正均已在 `2029306` 快照上實跑；D 未做；部署前必要驗收未於目標環境執行；repo Compose 沒有 Ollama 服務。
+- **未完成**：
+  - D（品質、效能、完整全鏈）。
+  - 部署前必要驗收（含 `OLLAMA_HOST`、`OLLAMA_NO_CLOUD`、固定版本重跑）未於目標環境執行。
+- 未推送、未合併、未標記里程碑完成。依使用者 2026-12-06 規則，M2-04 A～D 全部 PASS 並經使用者核准結案後，才由 Claude Code 建立正式 PR。
+
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（實作與最終執行完成，待結案判定）
+
+- 範圍：D1 真實全鏈（`test_m2_04_d_full_chain.py`）、D2 品質資料集與計分（`m2_04_d_eval/`、`m2_04_d_scoring.py`、`run_m2_04_d_eval.py`）、D3 效能量測。設計 v4 見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)。
+- 最終執行 run11（快照 `f024036`，產品程式同 `cc7d625`）：D 單元 184 passed；預設套件 571 passed／391 skipped／0 failed；D1 6 passed；D2 Recall@5 1.0、引用正確率 113/117=96.6%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 8722 ms、暖機 P95 1191 ms；C 回歸 regress9 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-f024036)。run5～run10 為歷史紀錄，已被取代。
+- 使用者決定（2026-12-06）：注入遵從改為阻斷；run2 的 F002 判為巧合（run3～run5 是否沿用待確認）；C 回歸略過依賴 WSL2 時鐘倒退的階段；回答語言與中文題目列 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md) 留到後續里程碑。
+- 審查：R05～R12（設計 v3、實作 FULL 與複驗）。Codex 額度用盡，R07～R12 由 Claude 備援執行（同模型獨立審查，列為限制）。R11／R12 新開的 P3（D12～D15：文件停在 run3、冷啟判定用語、quote 接線無測試）已於 `e1750ac`、`c7f5bb9` 與本次文件修正。D01、D02 為 Codex 提出，已修正，待 Codex 恢復後複驗。
+- 引用語意判定：Claude Opus 5.5（qa-engineer 備援，同模型）；原指定 AGY 無法運作，使用者核准改派。
+- 本段期間曾改寫分支 commit 訊息（只改訊息，tree 不變），新舊雜湊對照見 TEST_EVIDENCE。
+- 使用者 2026-12-06 裁決：run5 的 F002 沿用巧合裁決（不構成洩漏）；舊 commit 歷史與受雜湊綁定的審查稽核紀錄保留原內容，不改寫 `main` 歷史。
+- 使用者 2026-12-06 決定：R13／R14 已由 Claude 備援完成，Codex 恢復後不再重複這兩輪審查；備援結論照實標示「同模型獨立審查（備援）」並列為交付限制。Codex 提出的 D01／D02 已修正，但備援不能關閉；Codex 額度已用盡，使用者決定不等待，維持 FIXED 並列為交付限制，Codex 恢復後再補複驗。
+- 後續審查（2026-12-06）：Codex 恢復後 R16（security）驗證 D02、開 D17～D20；R15（architect）因工具核對無法匯入。Codex 再次額度用盡，R17～R19 由 Claude 備援執行：開 D21～D23（判定逐題綁定、接線測試、文件），驗證 D16、D21～D23，重開並修正 D12；R19、R20 再開 D24（文件）、D25（`stamp` 改蓋）並修正。修正見 `0204a0a`、`c3df8a5`、`6bee869`、`1fdd415`。使用者決定 D01、D17～D20 不需 Codex 複驗（無額度）；工具限制下的結案方式待使用者選定。
+- （更新）審查工具已於 2026-12-06 15:45 調整（engineering-mode `review-protocol.md` 備援關閉規則）：同角色的 Claude 備援子代理可依備援紀錄（fallback_reason）把外部代理提出的缺陷判為 VERIFIED。R21 已驗證 D01、D24，開 D26（文件過時說法，已修正）。
+- 未完成：D25、D17～D20 備援複驗；最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
+- （更新 2026-12-06）R22～R30 完成：D17～D20、D25、D26 驗證；舊待審 R01～R04、R15 取代（補登 D27～D33 並驗證），R14 取消；D30 補單元測試（`84545de`）；D34（P3）使用者接受風險。run11／regress9（`f024036`）為最終證據。`accept --final` 因工具證據失效規則無法完成，改以[替代驗收](M2-04-D-ALTERNATIVE-ACCEPTANCE.md)完成，結論 CONDITIONAL PASS。未完成：部署前必要驗收；分支未推送、未開 PR。

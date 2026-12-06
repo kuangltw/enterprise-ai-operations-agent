@@ -54,3 +54,6 @@ id_ed25519
 *.pt
 sentencepiece.bpe.model
 models/
+
+# Claude Code 本機設定（權限與個人偏好），不納入版控
+.claude/settings.local.json

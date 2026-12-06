@@ -9,12 +9,15 @@ from uuid import UUID, uuid4
 from .db import engine
 from .auth import AuthError, router as auth_router
 from .documents import router as document_router
+from .knowledge_search import router as knowledge_router
+from . import knowledge_ask  # noqa: F401  於共用 knowledge router 註冊 /ask
 from .tenants import router as tenant_router
 
 app = FastAPI(title="Enterprise AI Operations Agent API", version="0.1.0")
 app.include_router(auth_router)
 app.include_router(tenant_router)
 app.include_router(document_router)
+app.include_router(knowledge_router)
 
 
 @app.exception_handler(AuthError)
@@ -22,13 +25,22 @@ def auth_error_handler(request: Request, exc: AuthError) -> JSONResponse:
     return error_response(request, exc.status_code, exc.code, exc.message)
 
 
+@app.exception_handler(SQLAlchemyError)
+def sqlalchemy_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    # 保護 get_db 依賴建立階段或未明確映射之資料庫失聯，一律以去識別 503 回應。
+    return error_response(request, 503, "SERVICE_UNAVAILABLE", "服務暫時無法使用")
+
+
 def error_response(request: Request, status_code: int, code: str, message: str) -> JSONResponse:
     # 以統一錯誤格式回應呼叫端，並處理請求追蹤識別。
-    request_id = request.headers.get("X-Request-ID", "")
-    try:
-        trace_id = str(UUID(request_id))
-    except ValueError:
-        trace_id = str(uuid4())
+    # 端點已為本請求產生並記錄 trace_id 時沿用，使錯誤回應可對應同一筆日誌。
+    trace_id = getattr(request.state, "trace_id", None)
+    if trace_id is None:
+        request_id = request.headers.get("X-Request-ID", "")
+        try:
+            trace_id = str(UUID(request_id))
+        except ValueError:
+            trace_id = str(uuid4())
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message,

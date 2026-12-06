@@ -80,10 +80,10 @@
 | GET | `/documents` | 列出可存取文件 | 成員 + ACL |
 | GET | `/documents/{id}` | 文件 Metadata（中繼資料） | ACL |
 | GET | `/documents/{id}/status` | 查看索引狀態 | ACL |
-| POST | `/documents/{id}/versions` | 上傳既有文件的新版本（M2-04 規格） | 有上傳資格及直接 ACL 的現任 Owner |
-| POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（M2-04 規格） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
-| POST | `/knowledge/search` | ACL 篩選檢索 | 成員 + ACL |
-| POST | `/knowledge/ask` | 產生附來源引用的回答 | 成員 + ACL |
+| POST | `/documents/{id}/versions` | 上傳既有文件的新版本（已實作） | 有上傳資格及直接 ACL 的現任 Owner |
+| POST | `/documents/{id}/versions/{version_id}/publish` | 指定版本及建置發布（已實作） | 有上傳資格、有效文件 ACL 及發布權限的現任 Owner |
+| POST | `/knowledge/search` | ACL 篩選檢索（已實作） | 成員 + ACL |
+| POST | `/knowledge/ask` | 產生附來源引用的回答（已實作，本機 Ollama） | 成員 + ACL |
 | DELETE | `/documents/{id}` | 邏輯刪除 | Owner / admin |
 
 上傳端點 `POST /documents` 接受 `multipart/form-data`，包含 `title`（去除首尾空白後 1–255 字元）及一個 `file`（`application/pdf`、最多 10 MiB、須有 PDF 檔頭）。整體請求上限為 10 MiB + 64 KiB。須帶入 `X-Tenant-ID` 及 UUID 格式的 `Idempotency-Key`，並使用 Bearer JWT 或瀏覽器工作階段（Cookie 請求另帶 `X-Session-Request: 1`）。
@@ -92,13 +92,13 @@
 
 無法確認儲存或交易提交結果時回 503。重試先對帳目前世代。受管上傳若先前 attempt 已記錄結果不明，或領用超過兩分鐘且未讀到物件，可使用新世代恢復；舊世代無法提交儲存或新增索引工作。仍在等待的上傳、無法驗證的既有物件及無法安全恢復的舊版預約回 503。0011 已儲存的舊版本，只有物件內容及既有索引工作都可核對時才回 202。上傳失敗或換代後，舊物件仍可能晚到。等待時間與退役狀態均不授權刪除。
 
-中繼資料端點 `GET /documents/{id}` 已實作。必須帶 `Authorization: Bearer <JWT>` 與 `X-Tenant-ID`；後端重新驗證有效租戶成員資格，且該成員目前角色須在文件的 `document_acl` 中，或使用者須在 `document_user_acl` 中。只回傳 `status = active` 的文件；文件不存在、屬於其他租戶、已刪除或沒有 ACL 權限時一律回 404 `DOCUMENT_NOT_FOUND`，避免洩漏存在與否。成功回應為 `{"id":"<uuid>","tenant_id":"<uuid>","title":"合成文件","current_version":null,"created_at":"<UTC timestamp>"}`。`current_version` 為 `null` 表示尚未發布版本；此端點不回傳原始文件或索引內容。原文讀取及知識 API 仍為規劃中。
+中繼資料端點 `GET /documents/{id}` 已實作。必須帶 `Authorization: Bearer <JWT>` 與 `X-Tenant-ID`；後端重新驗證有效租戶成員資格，且該成員目前角色須在文件的 `document_acl` 中，或使用者須在 `document_user_acl` 中。只回傳 `status = active` 的文件；文件不存在、屬於其他租戶、已刪除或沒有 ACL 權限時一律回 404 `DOCUMENT_NOT_FOUND`，避免洩漏存在與否。成功回應為 `{"id":"<uuid>","tenant_id":"<uuid>","title":"合成文件","current_version":null,"created_at":"<UTC timestamp>"}`。`current_version` 為 `null` 表示尚未發布版本；此端點不回傳原始文件或索引內容。原文讀取仍為規劃中；知識 API 見下方 M2-04 知識查詢。
 
 `GET /documents` 以相同租戶與 ACL 條件列出未刪除文件，依文件 UUID 遞增排序；每頁最多 50 筆，接受可選的 `cursor` UUID，回傳 `{"items":[<上述 Metadata>],"next_cursor":"<uuid>"}`，末頁的 `next_cursor` 為 `null`。不得從項目數量或游標洩漏其他租戶或無權限文件。
 
 `GET /documents/{id}/status` 已實作，沿用單筆文件的有效成員資格與角色／指定使用者 ACL 判斷；無權限、已刪除或不存在均回 404 `DOCUMENT_NOT_FOUND`。回應為 `{"document_id":"<uuid>","current_version":1,"latest_version":2,"storage_status":"pending_upload","indexing_status":"pending"}`；尚無版本時後四個狀態欄位均為 `null`。`latest_version` 是版本號最大的紀錄，`current_version` 是已選版本，兩者可能不同；此端點不回傳原始文件、物件鍵或索引內容，也不代表索引已排程。
 
-### M2-04 文件版本與發布（待實作）
+### 已實作：M2-04 文件版本與發布
 
 `POST /documents/{id}/versions` 沿用上傳的身分、租戶、請求大小及冪等鍵規則。`multipart/form-data` 僅接受 `file`，保留既有標題。成功 `202` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2}`，表示儲存確認及解析工作已持久提交。相同鍵＋同一操作、文件、操作者與內容重播回同版本，新鍵代表明確新增版本，並不發布。沿用 `413`、`415`、`422` 及 `503` 的上傳語意。鍵或版本狀態衝突回通用 `409`，可見但無操作資格回 `403`。不存在、跨租戶、刪除或無文件 ACL 回統一 `404 DOCUMENT_NOT_FOUND`。
 
@@ -106,11 +106,11 @@
 
 `POST /documents/{id}/versions/{version_id}/publish` 接受 `{"build_id":"<uuid>","expected_publication_revision":0}`。`200` 回 `{"document_id":"<uuid>","version_id":"<uuid>","version":2,"build_id":"<uuid>","publication_revision":1}`。僅允許目前合格 Owner。找不到或不可見文件、版本回同一 `404 DOCUMENT_NOT_FOUND`。目前可見且無操作資格回 `403`。目標建置不符、未就緒或 revision 衝突回 `409`，無法確認結果回 `503`，先用相同身分核對目前發布再重試。交易及重播細節見 [M2-04 I/O](../development/M2-04-IO-CONTRACT.md)。
 
-### M2-04 知識查詢（待實作）
+### M2-04 知識查詢（`/knowledge/search`、`/knowledge/ask` 已實作）
 
 兩支 API 均要求 `X-Tenant-ID` 與既有登入，Cookie 請求另帶 `X-Session-Request: 1`。`top_k` 為整數 `1–20`，預設 `5`。`query`／`question` 去首尾空白後為 1–1000 字元，另須通過固定模型輸入 token 上限，超出回 `422`。
 
-`POST /knowledge/search` 請求 `{"query":"缺貨時如何處理？","top_k":5}`，`200` 回 `{"items":[{"document_id":"<uuid>","version_id":"<uuid>","version":2,"chunk_index":7,"page_start":3,"page_end":4,"excerpt":"應先確認現有庫存。","score":0.12}],"trace_id":"trace-example"}`。未找到可用授權來源時 `items: []`。
+`POST /knowledge/search` 請求 `{"query":"缺貨時如何處理？","top_k":5}`，`200` 回 `{"items":[{"document_id":"<uuid>","version_id":"<uuid>","version":2,"chunk_index":7,"page_start":3,"page_end":4,"excerpt":"應先確認現有庫存。","score":0.12}],"trace_id":"trace-example"}`。未找到可用授權來源時 `items: []`。Qdrant Token Broker（唯讀權杖簽發行程）不可用，或其 socket、UID 與帳號分離等端點查核失敗時，回 `503 KNOWLEDGE_SERVICE_UNAVAILABLE`，訊息不含路徑或 UID；設定與信任邊界見 [SECURITY.md 第 4 節「Qdrant 主密鑰隔離與 Token Broker」](../security/SECURITY.md)。
 
 `POST /knowledge/ask` 請求：
 
@@ -140,6 +140,8 @@ Response（回應）200：
 ```
 
 資料不足回 `200`，`evidence_status: "insufficient"`、`citations: []`，回答為「目前知識庫沒有足夠資料可以確認。」Search 分數僅作排序用途。Ask 完成最終授權後一次回傳。兩支 API 均用統一錯誤格式。身分失效 `401`，無功能權限 `403`，依既有租戶上下文規則隱藏不可見租戶；輸入不符 `422`。放行的來源或發布版本於處理中失效回 `409 KNOWLEDGE_CONTEXT_CHANGED`，不揭露文件資訊。依賴、輸出或驗權結果無法確認回 `503`，不得附已生成文字。
+
+Ask 實作細節（M2-04-C，[設計](../development/M2-04-C-DESIGN.md)）：請求只接受 `question` 與 `top_k`，帶 `model`、`endpoint` 等其他欄位回 `422`；模型、端點、模型 digest 與 Ollama 版本只來自部署設定。`citations` 的全部欄位與 `quote`（來源 Chunk 壓縮空白後前 200 字元）由伺服器從已授權資料組裝，模型只能挑選本次請求的來源標籤；`supported` 一定附至少一筆引用。`answer` 為模型產生的不可信文字，前端須以純文字呈現。進入模型的全部來源（含未被引用者）在回傳前以新交易重驗，任一失效即回 `409` 並丟棄答案；工作階段失效回 `401`。模型逾時、斷線、輸出不符 JSON 契約、偽造或未知標籤、輸入超出 context、併發名額已滿或設定無效，一律 `503 KNOWLEDGE_SERVICE_UNAVAILABLE`，且不自動重送。
 
 ## 3. Agent Run（執行）API
 

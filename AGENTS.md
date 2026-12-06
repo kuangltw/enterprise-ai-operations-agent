@@ -45,18 +45,23 @@
 
 ## 多代理調度（Codex / AGY 雙環境）
 
-依目前執行的代理環境自動採用對應模型與啟動方式；Codex Desktop 沿用 `.codex/config.toml` 與 `.codex/agents/*.toml`，AGY（Antigravity）則由主代理透過 `define_subagent` 與 `invoke_subagent` 動態建立並指派 `Model` 等級（`pro` / `inherit` / `flash` / `flash_lite`）。
+Codex 與 AGY（Antigravity）的代理委派統一透過 Herdr Core（`hc`）。禁止使用 Codex 內建子代理、AGY 的 `define_subagent`、`invoke_subagent`、內建 `research` 或其他內建代理工具執行委派。
+
+1. 用 `hc --skill` 確認操作方式，並用 `hc ls`、`hc get <terminal>` 核對代理身分與工作目錄。涉及指定窗格時，先用 `herdr-app ls` 對照終端識別碼。跨 Windows／WSL 時明確指定執行環境及儲存庫路徑。
+2. 已有符合角色、模型與權限的終端時，以 `hc send <terminal> "<任務>"` 指派。需要新終端時先用 `hc templates` 檢查角色範本，再以 `hc run --bg --name <role> --cwd <repo> <template> "<任務>"` 啟動。沒有範本時，可依對應 CLI 已驗證的啟動方式直接建立互動終端，確認就緒後再用 `hc send`。
+3. 指派內容包含目標、檔案範圍、驗收條件、權限與回報方式。用 `hc get`、`hc read` 核對送達及執行狀態，用 `hc wait <terminal>` 等待回報。記錄終端識別碼、實際模型／推理等級、唯讀限制、審查範圍與結論。
+4. 先驗證代理所在環境能強制執行所需的唯讀限制，並確認實際模型／推理等級。`hc` 負責啟動、傳訊與觀察狀態，唯讀由代理執行環境強制。缺少 `hc`、合格終端、模型或必要權限證據時，回報主代理並暫停受影響的委派或審查。
 
 | 角色 / 職責 | Codex Desktop (GPT) | AGY / Antigravity (Gemini) | 權限與分工說明 |
 | :--- | :--- | :--- | :--- |
 | **主代理** | `gpt-6.1-terra` (`medium`) | 目前主對話模型（如 Gemini Medium 等級） | 負責規劃、分工、整合、風險評分與最終驗收；簡單工作直接處理。 |
-| `architect`、`security-reviewer` | `gpt-6.1-sol` (`high`) | `Model: "pro"`（`define_subagent` 須設 `EnableWriteTools: false`、`EnableSubagentTools: false`） | 達升級門檻時執行前置設計、差異審查與修正重驗；強制唯讀。 |
+| `architect`、`security-reviewer` | `gpt-6.1-sol` (`high`) | `Model: "pro"`（透過受限的唯讀執行環境啟動） | 達升級門檻時執行前置設計、差異審查與修正重驗；強制唯讀。 |
 | `implementer`、`tester` | `gpt-6.1-terra` (`medium`) | 依複雜度選 `"flash"`（單純實作／測試，省 Token）或 `"inherit"`（標準中階任務） | 規格明確的 API、資料處理、一般修正與測試；簡單工作由主代理直接處理，避免不必要派發。 |
-| `explorer`、`docs` | `gpt-6-luna` (`low`) | 優先 `"flash_lite"`（簡單搜尋／文件），跨多檔或需較長上下文整理時改用 `"flash"` | 唯讀搜尋、呼叫鏈整理（AGY 亦可用內建 `research`）與文件／註解／進度更新。 |
+| `explorer`、`docs` | `gpt-6-luna` (`low`) | 優先 `"flash_lite"`（簡單搜尋／文件），跨多檔或需較長上下文整理時改用 `"flash"` | 唯讀搜尋、呼叫鏈整理與文件／註解／進度更新。 |
 
 - **模型與 Token 最佳化原則**：高階模型（Codex `gpt-6.1-sol / high`；AGY `pro`）嚴格保留給達風險門檻的設計與審查；能由主代理直接完成的小改動不額外啟動子代理，避免重複上下文與 Token 消耗。
 
-- 每個對話同時最多開啟兩個子代理。等候結果並在工具支援時關閉已完成的子代理，再使用釋出的名額。子代理不得再分派，且同一檔案同時只分配給一位寫入者。Explorer、Architect、Security Reviewer 須維持唯讀；Codex 依角色指令唯讀（必要時以唯讀主對話執行審查），AGY 則以 `EnableWriteTools: false` 在工具層級強制唯讀。
+- 每個對話同時最多開啟兩個子代理。等候結果並在工具支援時關閉已完成的子代理，再使用釋出的名額。子代理不得再分派，且同一檔案同時只分配給一位寫入者。Explorer、Architect、Security Reviewer 須維持唯讀；兩種代理均須由執行環境強制唯讀。
 - 指派時提供目標、必要檔案與驗收條件。避免讓子代理重讀整個程式庫或傳送完整原始碼及大量 Log。子代理只回報必要發現、檔案路徑、測試結果與風險。高階模型（Codex `gpt-6.1-sol / high`；AGY `pro`）保留給高風險設計及審查。
 - 子代理不得自行 Git Commit 或 Push；主代理負責最終測試、審查、暫存區 Gitleaks 掃描及 Commit。只有在能可靠取得按模型歸屬的實際用量時才記錄 Token；沿用自主開發循環的額度與停止條件。
 
@@ -80,7 +85,7 @@
 
 1. **選擇角色。** 升級時，身分驗證、授權、隔離或其他安全風險交給 `security-reviewer` 獨立審查，交易、一致性、Migration 與其他達門檻的工程風險交給 `architect` 做前置設計或獨立審查。兩類皆涉及時分開指定審查範圍。初評已命中者，先取得對應高階模型（Codex：`gpt-6.1-sol / high`；AGY：`pro`）結果，再實作。同一工作包內，若已核准的設計範圍、威脅模型、信任邊界與驗收契約均未變更，可沿用具可追溯紀錄的前置審查；新增或超出範圍的風險必須先重新審查。每個切片仍須檢查差異是否落在已核准範圍。低於門檻且無強制條件時，依複雜度由中階模型（Codex：`gpt-6.1-terra / medium`；AGY：`inherit`／`flash`）執行工程工作，或由輕量模型（Codex：`gpt-6-luna / low`；AGY：`flash_lite`／`flash`）處理適合獨立進行的探索與文件工作。
 2. **依差異重評。** 實作後、提交前，對照本任務的 Git Diff，納入新增檔案和預計提交的完整差異，重算強制條件、分數及所需角色。若新觸發升級，或高風險差異超出已審範圍，交由對應高階審查角色（Codex：`gpt-6.1-sol / high`；AGY：`pro`）獨立審查該差異。實作期間發現新高風險時，先暫停受影響部分並重新分流。
-3. **核對執行證據。** 主代理依子代理啟動事件或執行紀錄確認角色實際使用對應的高階模型與唯讀設定（Codex 確認 `gpt-6.1-sol` 與 `high`；AGY 確認 `Model: pro` 與 `EnableWriteTools: false`），並記錄已完成的審查範圍與結果。設定檔與代理自述只能作為參考。模型、推理強度或唯讀設定無法確認、角色無法使用，或審查未完成時，標記待驗並暫停受影響的高風險實作或提交。
+3. **核對執行證據。** 主代理依 `hc` 終端啟動與執行紀錄確認角色實際使用對應的高階模型與唯讀設定（Codex 確認 `gpt-6.1-sol` 與 `high`；AGY 確認實際使用 `pro` 等級模型，兩者皆須驗證唯讀限制），並記錄已完成的審查範圍與結果。設定檔與代理自述只能作為參考。模型、推理強度或唯讀設定無法確認、角色無法使用，或審查未完成時，標記待驗並暫停受影響的高風險實作或提交。
 4. **處理重大發現。** 修復後重跑受影響的測試，交回對應高階審查角色重驗修正及相關差異，再決定是否提交。已審範圍與證據皆相同時沿用結果；最終完整高風險差異必須有獨立審查覆蓋，不得以設計審查代替實作審查。審查持續失敗且沒有新證據或環境變化時停止重試，記錄阻礙並繼續可獨立完成的低風險工作。
 
 ## 開發流程與完成條件

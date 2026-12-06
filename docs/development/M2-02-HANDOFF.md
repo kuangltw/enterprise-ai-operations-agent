@@ -55,7 +55,7 @@
 
 ## 恢復後先檢查
 
-1. 檢查五小時官方額度、Git HEAD／Status、可用 Docker／WSL 與 [PROGRESS.md](PROGRESS.md)。依主人當前指示，五小時剩餘 ≤15% 時停止新工作。
+1. 檢查五小時官方額度、Git HEAD／Status、可用 Docker／WSL 與 [PROGRESS.md](PROGRESS.md)。依使用者當前指示，五小時剩餘 ≤15% 時停止新工作。
 2. 讀取 [授權 ADR](../architecture/ADR-M2-02-INDEX-AUTHORIZATION.md)、0012、0013／epoch／grant 草稿及現有測試；沿用已有設計，不建立第二套 Worker。
 3. 初評命中租戶／ACL、交易與鎖、並行及復原，Migration／約束 +2、跨模組 +2，共 4 分。先核對 Sol High Architect 與 Security Reviewer 的實際模型及推理強度；高風險重大修正須獨立重驗。
 

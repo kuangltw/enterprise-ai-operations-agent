@@ -57,6 +57,8 @@ class _RecordingEngine:
             dimensions=spec.dimensions,
             input_policy=spec.input_policy,
             normalization=spec.normalization,
+            profile_version=spec.profile_version,
+            vocab_size=spec.vocab_size,
         )
 
     @contextmanager
@@ -93,6 +95,8 @@ class _RecordingEngine:
                         content_hash=c.content_hash,
                         point_id=c.point_id,
                         vector_f32=c.vector_bytes,
+                        sparse_indices=c.sparse_indices,
+                        sparse_values_f32=c.sparse_values_bytes,
                     )
                     for c in self.manifest.chunks
                 ]
@@ -365,5 +369,58 @@ def test_upsert_malformed_2xx_triggers_reconcile_without_permanent_error(tmp_pat
     assert state_mis == "mismatch"
     assert len(upsert_calls) == 1 and len(reconcile_calls) == 1
     assert any("reconcile_qdrant_operation" in sql and p["oid"] == op_id and p["st"] == "mismatch" for sql, p in engine.calls)
+    assert any("retry_job" in sql and p["ek"] == "permanent_error" for sql, p in engine.calls)
+    assert not any("complete_build" in sql for sql, _ in engine.calls)
+
+
+def test_worker_float32_readback_overflow_records_point_mismatch(tmp_path, monkeypatch):
+    """P3 溢位修正回歸：Qdrant 讀回 1e40 時，Worker 於同一 operation 記 mismatch(point_mismatch)、零重送且不完成 Build。"""
+    from src.qdrant_vector_store import expected_point_payload
+
+    worker, engine, store, manifest, _ = _make_worker(tmp_path)
+    j, tok, bld, gen = uuid4(), uuid4(), manifest.build_id, uuid4()
+    permit_id, op_id = uuid4(), uuid4()
+
+    upsert_calls = []
+
+    def _req(method, path, body=None):
+        if method == "PUT" and "/points" in path:
+            upsert_calls.append(path)
+            return {"status": "ok", "result": {"status": "completed"}}
+        if method == "GET":
+            return {
+                "status": "ok",
+                "result": {"config": {"params": {"vectors": {"size": 4, "distance": "Dot"}}}},
+            }
+        if method == "POST" and "/points" in path:
+            c0, c1 = manifest.chunks[0], manifest.chunks[1]
+            return {
+                "status": "ok",
+                "result": [
+                    {
+                        "id": str(c0.point_id),
+                        "payload": expected_point_payload(manifest, c0),
+                        "vector": [1e40, 0.0, 0.0, 0.0],
+                    },
+                    {
+                        "id": str(c1.point_id),
+                        "payload": expected_point_payload(manifest, c1),
+                        "vector": [0.0, 1.0, 0.0, 0.0],
+                    },
+                ],
+            }
+        raise AssertionError(f"unexpected {method} {path}")
+
+    monkeypatch.setattr(store, "_request", _req)
+    _, state = worker._execute_prepared_qdrant_write(
+        job_id=j, lease_token=tok, build_id=bld, source_generation=gen,
+        manifest=manifest, q_permit_id=permit_id, operation_id=op_id, batch_start=0, resolved_end=1,
+    )
+    assert state == "mismatch"
+    assert len(upsert_calls) == 1
+    assert any(
+        "reconcile_qdrant_operation" in sql and p["oid"] == op_id and p["st"] == "mismatch" and p["ro"] == "point_mismatch"
+        for sql, p in engine.calls
+    )
     assert any("retry_job" in sql and p["ek"] == "permanent_error" for sql, p in engine.calls)
     assert not any("complete_build" in sql for sql, _ in engine.calls)
