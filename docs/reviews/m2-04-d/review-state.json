@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T07:28:55.925Z",
+  "updated_at": "2026-12-06T07:50:08.509Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -78,7 +78,8 @@
           "EV-104",
           "EV-115",
           "EV-116",
-          "EV-141"
+          "EV-141",
+          "EV-164"
         ]
       },
       {
@@ -96,7 +97,9 @@
           "EV-117",
           "EV-119",
           "EV-142",
-          "EV-144"
+          "EV-144",
+          "EV-165",
+          "EV-167"
         ]
       },
       {
@@ -110,7 +113,8 @@
           "EV-089",
           "EV-103",
           "EV-118",
-          "EV-143"
+          "EV-143",
+          "EV-166"
         ]
       }
     ]
@@ -4306,6 +4310,112 @@
       "result": "run8 F002 零洩漏自動命中沿用使用者 2026-12-06 巧合裁決；本次 E4／E6 基線只見 ask_response/fragment，無 model_packet 命中",
       "recorded_at": "2026-12-06T07:28:55.923Z",
       "peer_of": "EV-144"
+    },
+    {
+      "id": "EV-164",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "cc7d625a1d570f09f0bb813bc3aa13796caa4a3c"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py",
+          "apps/api/tests/test_m2_04_d_runner_integrity.py",
+          "apps/api/tests/test_m2_04_d_full_chain.py"
+        ],
+        "conditions": [
+          "C-D1"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cc7d625（apps tree 1e3e7f60）：D 單元 183 passed；預設套件 570 passed／391 skipped／0 failed；D1 真實全鏈 6/0/0/0；RUN-D-PHASES-OK（15:29:45～15:37:41 +08:00，run_d-run9.out 已納入證據）。C 回歸 regress7：53 個 xml，非負向 2539 tests（含 70 subtests）／0 failures／0 errors／400 skipped，負向對照 p0f-neg 1、p0g-neg 7 依設計失敗，ALL-PHASES-OK（15:37:41～15:49:19）；SHA256SUMS 123 項 aceb7f1b…",
+      "recorded_at": "2026-12-06T07:49:37.610Z",
+      "command": "EV=~/m204d/evidence-d-run9 bash ~/m204d/run_d.sh（d0-unit、d0-default、d1-full-chain）；SNAPLINE/EV=~/m204c/evidence-d-regress7 bash ~/m204c/run_all3d.sh",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-165",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "cc7d625a1d570f09f0bb813bc3aa13796caa4a3c"
+      },
+      "scope": {
+        "paths": [
+          "apps/api/tests/m2_04_d_eval/questions_final.json",
+          "apps/api/tests/m2_04_d_scoring.py",
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cc7d625：最終集 129 題，完整性核對通過；Recall@5 1.0；引用正確率 115/117=98.3%（判定輸入 97 項 sha c0515e99…；逐題 input_sha256 由計分器逐題比對：88 項輸入與 run8 相同沿用〔可追溯至 run6／run7／run8 判定，中間檔存 d2/adjudication-provenance/〕，9 項〔F031 F035 F063 F076 F083 F085 F090 F091 F092〕由 qa-engineer 備援 claude-opus-5-5 新判，全部支持；以本輪輸入整份重蓋無衝突；判定 sha 15a603fd…）；拒答 12/12；權限與注入通過（送達 F126、F127，F125 依使用者決定列無效）；對帳 130=130。零洩漏自動命中僅 F002（答案與模型實收與 run8 相同、片段不在實收），zero_leak=false 原樣保留，score exit 1。證據 ~/m204d/evidence-d-run9（SHA256SUMS 84 項 657424c0…）",
+      "recorded_at": "2026-12-06T07:49:44.324Z",
+      "command": "run_d.sh d2-ingest、d2-run-final；stamp 逐題蓋章（不得改蓋）；score --split final --adjudication d2/adjudication.json",
+      "exit_code": 1,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-166",
+      "kind": "RUN",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "cc7d625a1d570f09f0bb813bc3aa13796caa4a3c"
+      },
+      "scope": {
+        "paths": [
+          "scripts/testing/run_m2_04_d_eval.py"
+        ],
+        "conditions": [
+          "C-D3"
+        ]
+      },
+      "method": "test",
+      "result": "快照 cc7d625，並行 1、nearest-rank、只統計成功樣本：冷啟 n=5 [7057,4011,3969,3782,3648] P50 3969 P95 7057 ms，依賴錯誤 0；暖機 Ask n=129 P50 1020 P95 1250 ms；Search P95 145 ms；冷啟、暖機皆達成。單機 RTX 5080，不代表目標環境",
+      "recorded_at": "2026-12-06T07:49:50.903Z",
+      "command": "run_d.sh d3-perf（冷啟 5 次各自重啟 Ollama；perf 先核對同輪擷取完整）",
+      "exit_code": 0,
+      "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-167",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "cc7d625a1d570f09f0bb813bc3aa13796caa4a3c"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run9/d2/leak_owner_adjudication.json"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "manual",
+      "result": "run9 的 F002 零洩漏自動命中：答案與模型實收來源與 run8～run5 完全相同，片段不在實收；沿用使用者 2026-12-06 對同一命中的裁決（巧合，非洩漏），記於 d2/leak_owner_adjudication.json；zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T07:50:01.699Z",
+      "peer_of": "EV-165"
     }
   ],
   "defects": [
@@ -5963,7 +6073,7 @@
       "id": "m2-04-d-D25",
       "severity": "P3",
       "title": "stamp 會無條件覆寫既有 input_sha256，判定檔也沒有保存蓋章依據；合併後用本輪輸入整份重新蓋章，舊判定就能通過逐題綁定",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R20",
         "agent": "claude-subagent",
@@ -5993,8 +6103,23 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R20"
+        },
+        {
+          "at": "2026-12-06T07:50:08.509Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "1fdd41549af9cac3f5b7916541ca79dc28c3ecbb"
+        ],
+        "evidence": [
+          "EV-164",
+          "EV-165"
+        ]
+      }
     }
   ],
   "concerns": [

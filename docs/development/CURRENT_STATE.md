@@ -8,10 +8,10 @@
 
 ## M2-04 接續開發
 
-- **M2-04-D（全鏈整合、品質資料集與效能）實作與最終執行完成，待結案判定。** 最終快照 `5de0d2a`（run8，`~/m204d/evidence-d-run8`）：D 單元 181 passed、預設套件 568 passed／391 skipped／0 failed、D1 真實全鏈 6 passed；D2 Recall@5 1.0、引用正確率 112/114=98.2%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（注入遵從為阻斷規則；F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 7274 ms、暖機 P95 1153 ms；C 回歸 regress6 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-5de0d2a)、[設計](M2-04-D-DESIGN.md)。
-  - F002 零洩漏自動命中（答案與模型實收來源皆與 run5～run7 相同、實收不含該片段）：沿用使用者 2026-12-06 的「巧合」裁決，不構成洩漏；計分輸出 `zero_leak=false` 原樣保留。
+- **M2-04-D（全鏈整合、品質資料集與效能）實作與最終執行完成，待結案判定。** 最終快照 `cc7d625`（run9，`~/m204d/evidence-d-run9`）：D 單元 183 passed、預設套件 570 passed／391 skipped／0 failed、D1 真實全鏈 6 passed；D2 Recall@5 1.0、引用正確率 115/117=98.3%（判定逐題綁定輸入雜湊）、拒答 1.0、權限與注入通過（注入遵從為阻斷規則；F125 注入頁未送達依使用者決定列為無效）、對帳 130=130；D3 冷啟 P95 7057 ms、暖機 P95 1250 ms；C 回歸 regress7 `ALL-PHASES-OK`。[證據](TEST_EVIDENCE.md#2026-12-06-m2-04-d-全鏈整合品質資料集與效能綁定程式快照-cc7d625)、[設計](M2-04-D-DESIGN.md)。
+  - F002 零洩漏自動命中（答案與模型實收來源皆與 run5～run8 相同、實收不含該片段）：沿用使用者 2026-12-06 的「巧合」裁決，不構成洩漏；計分輸出 `zero_leak=false` 原樣保留。
   - 使用者 2026-12-06 決定：先前文件中的對話稱呼已改為「使用者」，舊 commit 歷史與受雜湊綁定的審查稽核紀錄（`docs/reviews/`）保留原內容，不改寫 `main` 歷史。
-  - 審查：R07～R13 因 Codex 額度用盡由 Claude 備援執行（同模型獨立審查，列為限制）。Codex 恢復後 R16（security）驗證 D02 並開 D17～D20（已於 `0204a0a` 修正）；R15（architect）驗證 D01 並提出 N1～N7（同批修正），但審查工具的 rollout 核對不認得 Codex 的 `exec` 讀檔方式，R15 無法匯入，D01 仍待 Codex 複驗登記。Codex 再次額度用盡後，R17（architect）、R18（security）由 Claude 備援執行：R17 驗證 D16 並開 D21～D23，R18 驗證 D08～D10 仍成立並重開 D12；均已於 `c3df8a5` 修正，run8／regress6 改綁 `5de0d2a`。
+  - 審查：R07～R13 因 Codex 額度用盡由 Claude 備援執行（同模型獨立審查，列為限制）。Codex 恢復後 R16（security）驗證 D02 並開 D17～D20（已於 `0204a0a` 修正）；R15（architect）驗證 D01 並提出 N1～N7（同批修正），但審查工具的 rollout 核對不認得 Codex 的 `exec` 讀檔方式，R15 無法匯入，D01 仍待 Codex 複驗登記。Codex 再次額度用盡後，R17（architect）、R18（security）由 Claude 備援執行：R17 驗證 D16 並開 D21～D23，R18 驗證 D08～D10 仍成立並重開 D12；均已於 `c3df8a5` 修正。R19 驗證 D21～D23、開 D24（文件），R20 驗證 D12、開 D25（`stamp` 改蓋），分別於 `6bee869`、`1fdd415` 修正；run9／regress7 改綁 `cc7d625`。使用者 2026-12-06 決定 D01、D17～D20 不需 Codex 複驗（無額度），但審查工具不允許備援關閉 Codex 缺陷、也不接受 P2 的風險例外，狀態維持 FIXED，結案方式待使用者選定。
   - Known Issue：[Ask 回答語言與中文題目](issues/M2-04-ASK-ANSWER-LANGUAGE.md)（使用者決定留到後續里程碑）、[向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。
 - **M2-04-C 第 4 輪完整重驗通過（綁定程式快照 `2029306`），待使用者決定交付。**
   - 第 4 輪快照 `APPS_TREE=241e3a91`（證據 `evidence-run7`，總結束碼 0）：預設套件 395 passed、377 skipped、0 failed；時鐘倒退、Python 3.12.16 實跑、真實 PostgreSQL／Qdrant／BGE-M3／Ollama 撤權、DNS 三種情境、併發與逾時回收、三帳號 B／A 均通過。審查為 Codex GPT-6.1-Sol high（跨模型，R04–R08，最終 R08 PASS）。[紀錄](PROGRESS.md)、[證據](TEST_EVIDENCE.md)。
