@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T02:20:48.511Z",
+  "updated_at": "2026-12-06T02:23:54.090Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -84,7 +84,8 @@
           "EV-008",
           "EV-037",
           "EV-065",
-          "EV-088"
+          "EV-088",
+          "EV-091"
         ]
       },
       {
@@ -2420,6 +2421,30 @@
       "command": "SNAPLINE=… EV=~/m204c/evidence-d-regress3 bash ~/m204c/run_all3d.sh（run_all3.sh 去除 p0b、p0b-neg、p0d 時鐘段，使用者 2026-12-06 核准；腳本副本存 EV/runner-run_all3d.sh）",
       "exit_code": 0,
       "environment": "WSL2 Ubuntu x86-64; Docker 29.9.3; PostgreSQL 16 / Qdrant v1.13.6 / MinIO 容器; BGE-M3 hybrid systemd --user; Ollama 0.32.14 qwen3.5:latest"
+    },
+    {
+      "id": "EV-091",
+      "kind": "PEER",
+      "produced_by": {
+        "agent": "claude-main",
+        "role": "implementer"
+      },
+      "snapshot": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "scope": {
+        "paths": [
+          "~/m204d/evidence-d-run5/d2/leak_owner_adjudication.json"
+        ],
+        "conditions": [
+          "C-D2"
+        ]
+      },
+      "method": "manual",
+      "result": "使用者 2026-12-06 於對話裁決：run5 的 F002 零洩漏自動命中沿用 run2 的巧合裁決，不構成洩漏；已記錄於 d2/leak_owner_adjudication.json（owner_decision），SHA256SUMS 重算為 6c1434c5…（69 項）。score 的 zero_leak=false 原樣保留",
+      "recorded_at": "2026-12-06T02:23:54.090Z",
+      "peer_of": "EV-088"
     }
   ],
   "defects": [
@@ -3208,7 +3233,7 @@
       "id": "m2-04-d-D12",
       "severity": "P3",
       "title": "證據索引的 M2-04-D 節仍是 run3 快照，且寫注入遵從『非阻斷』，與 head 程式和 run4 不一致",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R12",
         "agent": "claude-subagent",
@@ -3236,14 +3261,29 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R12"
+        },
+        {
+          "at": "2026-12-06T02:21:08.413Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "c7f5bb984a79f9eb1704fa3a6f928557d52421e4",
+          "f79cb9fb42e0831afdea5961593334937874c7a4"
+        ],
+        "evidence": [
+          "EV-087"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D13",
       "severity": "P3",
       "title": "交付文件仍停在 run3，與 head 程式（注入阻斷）及 run4 證據不一致",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3274,14 +3314,29 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R11"
+        },
+        {
+          "at": "2026-12-06T02:21:12.853Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "c7f5bb984a79f9eb1704fa3a6f928557d52421e4",
+          "f79cb9fb42e0831afdea5961593334937874c7a4"
+        ],
+        "evidence": [
+          "EV-087"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D14",
       "severity": "P3",
       "title": "perf target_status 只用暖機 P95，冷啟 P95 10193ms 仍標達成",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3309,14 +3364,28 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R11"
+        },
+        {
+          "at": "2026-12-06T02:21:17.037Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "e1750aca52094d3ee13316d2f75484234682c1a7"
+        ],
+        "evidence": [
+          "EV-089"
+        ]
+      }
     },
     {
       "id": "m2-04-d-D15",
       "severity": "P3",
       "title": "執行器把 quote 傳入注入檢查的接線無測試覆蓋",
-      "status": "OPEN",
+      "status": "FIXED",
       "found_by": {
         "review_id": "R11",
         "agent": "claude-subagent",
@@ -3343,8 +3412,22 @@
           "from": null,
           "to": "OPEN",
           "by": "review:R11"
+        },
+        {
+          "at": "2026-12-06T02:21:21.510Z",
+          "from": "OPEN",
+          "to": "FIXED",
+          "by": "main"
         }
-      ]
+      ],
+      "fix": {
+        "commits": [
+          "e1750aca52094d3ee13316d2f75484234682c1a7"
+        ],
+        "evidence": [
+          "EV-087"
+        ]
+      }
     }
   ],
   "concerns": [
@@ -4786,6 +4869,42 @@
       "task_sha256": "335185e99b93c596f02af9589fa5157d036699074e7fc2bc088c2626455102fd",
       "task_file_bytes": 3809,
       "created": "2026-12-05T23:18:21.613Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R13",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R13-FULL-architect.md",
+      "task_sha256": "621e4efc9169bcdc809dcadd390577c3412b36354c8b8b45fbb06fac4b8c9b7e",
+      "task_file_bytes": 45430,
+      "created": "2026-12-06T02:21:38.351Z",
+      "mode": "critical"
+    },
+    {
+      "id": "R14",
+      "type": "FULL",
+      "role": "security",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "f79cb9fb42e0831afdea5961593334937874c7a4"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R14-FULL-security.md",
+      "task_sha256": "4768a694a7cbe5b84b7942f2b73eb5586b2310b4ebe1008f715019063b46ef6b",
+      "task_file_bytes": 41525,
+      "created": "2026-12-06T02:21:45.756Z",
       "mode": "critical"
     }
   ]
