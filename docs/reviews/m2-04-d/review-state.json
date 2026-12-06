@@ -6,7 +6,7 @@
   "review_root": "docs/reviews",
   "mode": "critical",
   "base": "3f04246d245de94ff28bcbd495783b2b9e70bf9d",
-  "updated_at": "2026-12-06T13:48:16.827Z",
+  "updated_at": "2026-12-06T13:49:19.434Z",
   "config": {
     "global_paths": [
       "**/package-lock.json",
@@ -12526,64 +12526,7 @@
       "date": "2026-12-06T13:46:56.580Z"
     }
   ],
-  "pending_reviews": [
-    {
-      "id": "R01",
-      "type": "FULL",
-      "role": "architect",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "tree",
-        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
-        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R01-FULL-architect.md",
-      "task_sha256": "55b774c8b38a370f329573eadc27ab9d577d5c2b5ac2207d871ba6d3821a7982",
-      "task_file_bytes": 3812,
-      "created": "2026-12-05T23:09:41.474Z",
-      "mode": "critical"
-    },
-    {
-      "id": "R03",
-      "type": "FULL",
-      "role": "architect",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "tree",
-        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
-        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R03-FULL-architect.md",
-      "task_sha256": "652defb7949563d77372ef0e18e340d237e7108710baf13dd8057731982fdf89",
-      "task_file_bytes": 3812,
-      "created": "2026-12-05T23:18:19.753Z",
-      "mode": "critical"
-    },
-    {
-      "id": "R15",
-      "type": "FULL",
-      "role": "architect",
-      "base": {
-        "type": "commit",
-        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
-      },
-      "head": {
-        "type": "commit",
-        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
-      },
-      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R15-FULL-architect.md",
-      "task_sha256": "c4538ca5f99d2c5cc679e75c2ebc3014c68f579d6a3fc3d99405df1e0381be2c",
-      "task_file_bytes": 56526,
-      "created": "2026-12-06T05:53:17.418Z",
-      "mode": "critical"
-    }
-  ],
+  "pending_reviews": [],
   "retired_reviews": [
     {
       "id": "R14",
@@ -12731,6 +12674,224 @@
             "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R04-codex-final.md",
             "sha256": "a801f4a24893deb625b280b883a3e47e8de627f2f0421ce9c107ed63b6383aff",
             "bytes": 12878
+          }
+        ]
+      }
+    },
+    {
+      "id": "R01",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "26a7ffab68e0ea8a37af3461c6c9a31d4527463b",
+        "ref": "refs/snapshots/m2-04-d/26a7ffab68e0ea8a37af3461c6c9a31d4527463b"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R01-FULL-architect.md",
+      "task_sha256": "55b774c8b38a370f329573eadc27ab9d577d5c2b5ac2207d871ba6d3821a7982",
+      "task_file_bytes": 3812,
+      "created": "2026-12-05T23:09:41.474Z",
+      "mode": "critical",
+      "status": "SUPERSEDED",
+      "retirement": {
+        "at": "2026-12-06T13:48:59.619Z",
+        "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：Codex 結論因 rollout 核對無法匯入，發現由 R25 逐條對應並開立缺陷",
+        "approved_by": "owner",
+        "superseded_by": "R25",
+        "final": {
+          "verdict": "FAIL",
+          "counts": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 2,
+            "P3": 0
+          }
+        },
+        "mapping": {
+          "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/map-R01.md",
+          "sha256": "14ed97b057c6b1bae1c41479e45bc5911dcf382266df1166fa58ac967991426a",
+          "rows": [
+            {
+              "finding": "N1 解析與 Hybrid Worker 之間缺少向量工作登錄",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D27"
+              ]
+            },
+            {
+              "finding": "N2 引用評分未驗證來源是否支持實際回答",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D28"
+              ]
+            }
+          ]
+        },
+        "sources": [
+          {
+            "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R01-codex-final.md",
+            "sha256": "5ecb53f6496b49bb4d9b1bc56f3d7f9a131945f96e2c38fe44b0cb92a28880f5",
+            "bytes": 11245
+          }
+        ],
+        "task_modified": true
+      }
+    },
+    {
+      "id": "R03",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "tree",
+        "sha": "27de6955b71d8633f2fddd49ce1361fda6136e08",
+        "ref": "refs/snapshots/m2-04-d/27de6955b71d8633f2fddd49ce1361fda6136e08"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R03-FULL-architect.md",
+      "task_sha256": "652defb7949563d77372ef0e18e340d237e7108710baf13dd8057731982fdf89",
+      "task_file_bytes": 3812,
+      "created": "2026-12-05T23:18:19.753Z",
+      "mode": "critical",
+      "status": "SUPERSEDED",
+      "retirement": {
+        "at": "2026-12-06T13:49:09.543Z",
+        "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：Codex 結論因 rollout 核對無法匯入，發現由 R25 逐條對應並開立缺陷",
+        "approved_by": "owner",
+        "superseded_by": "R25",
+        "final": {
+          "verdict": "FAIL",
+          "counts": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 1,
+            "P3": 0
+          }
+        },
+        "mapping": {
+          "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/map-R03.md",
+          "sha256": "abbf7d6981893d1c9192daf392c29f789f2cebd9558b7529410157539b580df5",
+          "rows": [
+            {
+              "finding": "N1 事實值出現不等於支持答案",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D28"
+              ]
+            }
+          ]
+        },
+        "sources": [
+          {
+            "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R03-codex-final.md",
+            "sha256": "bf1ae01a0f83f0a695ddfb230f5514f97a26961ffc9d2671cdda4085a97d6062",
+            "bytes": 9466
+          }
+        ]
+      }
+    },
+    {
+      "id": "R15",
+      "type": "FULL",
+      "role": "architect",
+      "base": {
+        "type": "commit",
+        "sha": "3f04246d245de94ff28bcbd495783b2b9e70bf9d"
+      },
+      "head": {
+        "type": "commit",
+        "sha": "3117218bcd70c8c05de6a565c39e34bbfee445b0"
+      },
+      "task_file": "C:/Users/kuang/.claude/engineering-state/tasks/82972c9118-m2-04-d-R15-FULL-architect.md",
+      "task_sha256": "c4538ca5f99d2c5cc679e75c2ebc3014c68f579d6a3fc3d99405df1e0381be2c",
+      "task_file_bytes": 56526,
+      "created": "2026-12-06T05:53:17.418Z",
+      "mode": "critical",
+      "status": "SUPERSEDED",
+      "retirement": {
+        "at": "2026-12-06T13:49:19.434Z",
+        "reason": "使用者 2026-12-06 核准 M2-04-D 收尾：Codex 結論因 rollout 核對無法匯入，發現由 R25 逐條對應並開立缺陷",
+        "approved_by": "owner",
+        "superseded_by": "R25",
+        "final": {
+          "verdict": "FAIL",
+          "counts": {
+            "P0": 0,
+            "P1": 0,
+            "P2": 6,
+            "P3": 2
+          }
+        },
+        "mapping": {
+          "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/map-R15.md",
+          "sha256": "ed550ca114f4c9638f94b2896b2bbe654999fb750d98daf2c5de0f56cae2dde0",
+          "rows": [
+            {
+              "finding": "N1 計分接受不完整且未對帳的紀錄",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D17"
+              ]
+            },
+            {
+              "finding": "N2 舊判定可套到不同答案",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D21"
+              ]
+            },
+            {
+              "finding": "N3 模型實收漏查不可見文件與版本 ID",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D18"
+              ]
+            },
+            {
+              "finding": "N4 拒答及注入題接受不合規回應",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D20",
+                "m2-04-d-D29"
+              ]
+            },
+            {
+              "finding": "N5 第六名與未知文件引用得分",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D30"
+              ]
+            },
+            {
+              "finding": "N6 備援關閉的文件與工具不一致",
+              "severity": "P2",
+              "defects": [
+                "m2-04-d-D31"
+              ]
+            },
+            {
+              "finding": "N7 效能數列失敗樣本口徑不一致",
+              "severity": "P3",
+              "defects": []
+            },
+            {
+              "finding": "D13 重開",
+              "severity": "P3",
+              "defects": []
+            }
+          ]
+        },
+        "sources": [
+          {
+            "file": "C:/Users/kuang/AppData/Local/Temp/claude/s/099941230936/scratchpad/R15-codex-final.md",
+            "sha256": "38e03652a71d5c35e132d61b458617d4244b30cf7e8629030aa683e9202fe743",
+            "bytes": 15918
           }
         ]
       }
