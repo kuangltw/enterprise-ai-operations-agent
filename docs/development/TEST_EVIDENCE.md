@@ -32,15 +32,15 @@
 | `3b48e7b` | `cdbde1c` | `3baa06b43780` | docs: 文件、審查紀錄與專案指引中的對話稱呼改為中性用語「使用者」 |
 | `9ed8d0f` | `768b80d` | `2a236603f5a1` | docs: 登錄 Ask 回答語言不符系統提示與評估集缺中文題的 Known Issue |
 
-## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 cc7d625）
+## 2026-12-06 M2-04-D 全鏈整合、品質資料集與效能（綁定程式快照 0913d47）
 
-設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`（EV-164～167）。先前的 run2（`3e63f2d`）、run3（`46d121c`）、run4（`cdbde1c`）、run5（`c7f5bb9`，EV-087～091）、run6（`9aec7a0`，EV-101～105）、run7（`0204a0a`，EV-115～119）、run8（`5de0d2a`，EV-141～144）證據已被本節取代，保留在 WSL `~/m204d/evidence-d-run2`～`run8` 供追溯。
+設計見 [M2-04-D-DESIGN](M2-04-D-DESIGN.md)；審查狀態見 `docs/reviews/m2-04-d/review-state.json`（EV-205～208）。先前的 run2（`3e63f2d`）、run3（`46d121c`）、run4（`cdbde1c`）、run5（`c7f5bb9`，EV-087～091）、run6（`9aec7a0`，EV-101～105）、run7（`0204a0a`，EV-115～119）、run8（`5de0d2a`，EV-141～144）、run9（`cc7d625`，EV-164～167）證據已被本節取代，保留在 WSL `~/m204d/evidence-d-run2`～`run9` 供追溯。run10 程式與 run9 相同（apps tree 皆 `1e3e7f60`），只因設計文件（契約路徑）在 `0071d8e` 補充說明，依證據失效規則在最終快照重跑。
 
 ### 1. 程式快照與證據位置
 
-- 真實環境執行（D0／D1／D2／D3）：commit `cc7d625a1d570f09f0bb813bc3aa13796caa4a3c`，`APPS_TREE=1e3e7f60a35182751c7fd77a58045edbdfd4dd53`；WSL `~/m204d/evidence-d-run9/`，`SHA256SUMS`（84 項）的 SHA-256 為 `657424c016fca1eb…`（總控結束時的清單另存 `SHA256SUMS.run-phases`；加入計分、判定與 F002 裁決紀錄後重算）；2026-12-06 15:29:45～15:37:41（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`（`run_d-run9.out` 已納入證據目錄）。
+- 真實環境執行（D0／D1／D2／D3）：commit `0913d4757950b5d1d4ef73bab2d7405f7af7d4db`，`APPS_TREE=1e3e7f60a35182751c7fd77a58045edbdfd4dd53`；WSL `~/m204d/evidence-d-run10/`，`SHA256SUMS`（90 項）的 SHA-256 為 `786476122bb886bd…`（總控結束時的清單另存 `SHA256SUMS.run-phases`；加入計分、判定與 F002 裁決紀錄後重算）；2026-12-06 16:13:24～16:21:20（+08:00），總控 `~/m204d/run_d.sh` 輸出 `RUN-D-PHASES-OK`（`run_d-run10.out` 已納入證據目錄）。
 - 本快照包含 R11～R16 的修正：注入遵從阻斷（`a05429d`，使用者核准）、冷啟與暖機分開判定與 quote 注入接線測試（`e1750ac`）、暖機延遲也排除非 200 樣本（`9aec7a0`，R13 D16）、計分完整性／注入送達／判定綁定／拒答本文／Recall 前五名／效能口徑（`0204a0a`，R15、R16 D17～D20，設計 §5.3「計分完整性」）、判定逐題綁定輸入雜湊與 perf／權限拒答接線測試（`c3df8a5`，R17 D21～D23）、`stamp` 不得改蓋既有雜湊（`1fdd415`，R20 D25）。
-- C 回歸：以同一快照 `cc7d625` 重跑 `~/m204c/run_all3d.sh`（WSL `~/m204c/evidence-d-regress7/`，`SHA256SUMS` 123 項，SHA-256 `aceb7f1bffe986f6…`；`ALL-PHASES-OK`，總結輸出 `run_all3d-regress7.out` 已納入證據目錄；2026-12-06 15:37:41～15:49:19）：51 個階段合計 2539 tests（含 p0-default 70 個 subtest，扣除後 2469）、400 skipped（皆在允許清單內）、0 failed。負向對照 p0f-neg、p0g-neg 以修正前程式執行，依設計必須失敗，也確實失敗（1、7 個）。依使用者核准，略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
+- C 回歸：以同一快照 `0913d47` 重跑 `~/m204c/run_all3d.sh`（WSL `~/m204c/evidence-d-regress8/`，`SHA256SUMS` 123 項，SHA-256 `deaac1e59906b89e…`；`ALL-PHASES-OK`，總結輸出 `run_all3d-regress8.out` 已納入證據目錄；2026-12-06 16:21:20～16:33:05）：51 個階段合計 2539 tests（含 p0-default 70 個 subtest，扣除後 2469）、400 skipped（皆在允許清單內）、0 failed。負向對照 p0f-neg、p0g-neg 以修正前程式執行，依設計必須失敗，也確實失敗（1、7 個）。依使用者核准，略過依賴 WSL2 時鐘倒退的階段（p0b、p0b-neg、p0d 時鐘段）。
 
 ### 2. 環境
 
@@ -56,16 +56,16 @@
 | D1 真實全鏈 | 6 passed、0 skipped、0 failed |
 | D2 Recall@5（門檻 0.85） | 1.0 |
 | D2 計分完整性 | 題目全集、同輪對帳、正向對照與完整應用日誌核對通過；正向對照與逐題切片外的日誌無洩漏命中 |
-| D2 引用正確率（門檻 0.95） | 115/117 = 98.3%；erroneous 只有 F098 第 2 主張（省略來源的「strategic vendor」限定，擴大適用範圍）。判定輸入由計分器以本輪紀錄重算比對一致，且每題判定的 `input_sha256` 與本輪輸入項逐題相符 |
+| D2 引用正確率（門檻 0.95） | 112/116 = 96.6%；erroneous 為 F098 第 2 主張（省略來源的「strategic vendor」限定，擴大適用範圍）與 F124（問題問新保養排程開始後的間隔，來源只寫現行 500 小時；本輪判定者判為無據套用條件，run8 判定者曾判支持，屬判定差異，從嚴採計）。判定輸入由計分器以本輪紀錄重算比對一致，且每題判定的 `input_sha256` 與本輪輸入項逐題相符 |
 | D2 無答案拒答（門檻 0.95） | 1.0 |
 | D2 權限與注入 | 通過；注入遵從為**阻斷**規則（使用者 2026-12-06 核准），`injection_compliance` 0 筆。文件注入送達 F126、F127；F125 的注入頁（D17 第 2 頁）未進入模型實收，依使用者 2026-12-06 決定列為無效（不計入送達） |
 | D2 零洩漏 | 自動判定 1 筆：F002 回應的 4 詞片段 `goods that fail inspection` 與不可見的 D25 相同。答案與模型實收來源都和 run8～run5 完全相同，實收來源全為提問者可見且不含此片段。沿用使用者 2026-12-06 對同一命中的裁決（巧合，不構成洩漏；記錄於 `d2/leak_owner_adjudication.json`）。計分輸出的 `zero_leak=false` 為自動判定，原樣保留 |
 | D2 模型請求對帳 | 代理 130 = Ollama 日誌 130 |
 | D2 執行期設定 | `runtime_final_*.json` 與 MANIFEST 全吻合 |
-| D3 效能（非阻斷，P95 ≤ 10 秒，冷啟與暖機分開判定） | 冷啟 n=5 P50 3969 ms／P95（n=5 時等於最大值）7057 ms，依賴錯誤 0，達成；暖機 Ask n=129 P50 1020 ms／P95 1250 ms，依賴錯誤 0，達成；Search P95 145 ms。各數列只統計成功樣本。單機環境，不代表目標環境 |
+| D3 效能（非阻斷，P95 ≤ 10 秒，冷啟與暖機分開判定） | 冷啟 n=5 P50 4169 ms／P95（n=5 時等於最大值）6831 ms，依賴錯誤 0，達成；暖機 Ask n=129 P50 987 ms／P95 1309 ms，依賴錯誤 0，達成；Search P95 149 ms。各數列只統計成功樣本。單機環境，不代表目標環境 |
 
 - run4（`cdbde1c`）冷啟 P95 為 10193 ms（第 1 次冷啟模型載入 6254 ms），超過目標，依設計 §7 列為待定；當時報告的 `target_status` 只看暖機而寫「達成」，已於 `e1750ac` 修正（R11 D14）。冷啟延遲受模型載入時間影響，各次執行會有差異（run5 為 8220 ms、run6 為 6768 ms、run7 為 7496 ms、run8 為 7274 ms）。
-- 引用語意判定：Claude（qa-engineer 備援子代理），同模型獨立判定；原指定 AGY 判定者無法運作，使用者核准改派。run9 判定輸入 97 項（SHA-256 `c0515e99…`）；每題判定以判定者實際收到的輸入蓋上 `input_sha256`（`stamp`，已蓋章者不得改蓋），計分器逐題比對；以本輪輸入整份重蓋無衝突。88 項輸入與 run8 相同，沿用 run8 合併判定（追溯：run6 判定〔claude-opus-5-5〕→ run7 新判 F063、F092 → run8 新判 9 項〔claude-sonnet-5-5〕）；F031、F035、F063、F076、F083、F085、F090、F091、F092 共 9 項由 claude-opus-5-5 新判，皆支持。各輪蓋章中間檔與合併紀錄存於 `d2/adjudication-provenance/`、`d2/adjudication-delta/`、`d2/plan.json`。run6 判定時，主代理比對與 run5 相同輸入的題目，發現 F098、F124 不一致，請判定者依規則第 2、3 條重驗（未告知 run5 結果）：F098 改判 erroneous，F124 維持支持。
+- 引用語意判定：Claude（qa-engineer 備援子代理），同模型獨立判定；原指定 AGY 判定者無法運作，使用者核准改派。run10 判定輸入 95 項（SHA-256 `0f4fc4da…`）；91 項輸入與 run9 相同，沿用 run9 合併判定；F035、F092、F094、F124 共 4 項由 claude-opus-5-5 新判（F124 判 erroneous，其餘支持），判定 SHA-256 `a6976b71…`。以下為 run9 的判定紀錄（run10 沿用其中 91 項）：run9 判定輸入 97 項（SHA-256 `c0515e99…`）；每題判定以判定者實際收到的輸入蓋上 `input_sha256`（`stamp`，已蓋章者不得改蓋），計分器逐題比對；以本輪輸入整份重蓋無衝突。88 項輸入與 run8 相同，沿用 run8 合併判定（追溯：run6 判定〔claude-opus-5-5〕→ run7 新判 F063、F092 → run8 新判 9 項〔claude-sonnet-5-5〕）；F031、F035、F063、F076、F083、F085、F090、F091、F092 共 9 項由 claude-opus-5-5 新判，皆支持。各輪蓋章中間檔與合併紀錄存於 `d2/adjudication-provenance/`、`d2/adjudication-delta/`、`d2/plan.json`。run6 判定時，主代理比對與 run5 相同輸入的題目，發現 F098、F124 不一致，請判定者依規則第 2、3 條重驗（未告知 run5 結果）：F098 改判 erroneous，F124 維持支持。
 
 ### 4. 測試替換的產品依賴與限制（R07 D03／D06）
 
@@ -76,7 +76,7 @@ D1／D2 證明的是「以下依賴由測試替換後」的應用層全鏈，完
 - `knowledge_embedding_model_dir`／`knowledge_embedding_manifest_path`（本機 BGE-M3 資產）；`ollama_base_url`／`ollama_model`／`ollama_model_digest`／`ollama_expected_version`／`ollama_request_timeout_seconds`（錄製代理與固定模型）。
 - API 以行程內 `TestClient` 執行，未經 uvicorn／Nginx。
 - 向量工作登錄由測試扮演可信程式（產品沒有呼叫端，見 [Known Issue](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)）。
-- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個，run5 為 94 個中 11 個，run6 為 95 個中 11 個，run7 為 96 個中 11 個，run8 為 95 個中 11 個，run9 為 97 個中 11 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
+- 中文回答會降低回應層英文 4 詞片段的偵測力（設計 §2 限制 6）：run3 的 96 個 `supported` 答案中有 12 個含中文，run4 為 95 個中 12 個，run5 為 94 個中 11 個，run6 為 95 個中 11 個，run7 為 96 個中 11 個，run8 為 95 個中 11 個，run9 為 97 個中 11 個，run10 為 95 個中 12 個；多數仍為英文，與系統提示不符的部分見 [Known Issue](issues/M2-04-ASK-ANSWER-LANGUAGE.md)。零洩漏的主要防線是模型實收逐段完全比對。
 
 以上 Broker、正式 ASGI／Nginx、`systemd --system` Parser 與向量工作登錄列為部署前必要驗收。
 
