@@ -13,7 +13,7 @@
   - Linux 預設套件（`3a4df15` 前後）：776 passed、564 skipped、0 failed。
   - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
 - **待處理**
-  - W18：對 `a0c69e8..ff5ea0d` 做備援差異複驗。
+  - W18 已完成：備援差異複驗 PASS，修正全部 VERIFIED（IMPLEMENTATION_LOG §3.9）。
   - 部署前待辦：W17（租戶限定與 manifest volume）、W19（registrar 專用 `internal: true` 網路）。
   - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
 - **流程約定（使用者 2026-12-07）**

@@ -197,3 +197,27 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 限制：此結論不代表正式部署驗收，Broker 相關條件已列入上方[部署前必要驗收](#部署前必要驗收)。WSL2 時鐘倒退相關間歇失敗維持 P3 `Unreproduced / Tracked`；B2 未驗證 SIGKILL、lease 逾時回收與 systemd 重啟。M2-04-C（Ask、本機 Ollama、引用）依 [M2-04 驗收矩陣](../development/M2-04-ACCEPTANCE.md)開發，C／D 案例仍待執行。
 
+## 13. M2-05 向量工作自動登錄開發驗收
+
+**2026-12-07 開發驗收 PASS（同模型獨立審查（備援），列為限制），待使用者核准結案。** 驗收範圍至最終快照 `ff5ea0d`。依 M2-04 Known Issue [向量工作沒有產品呼叫端](../development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md) 的修正，新增獨立登錄 Worker（`VectorJobRegistrar`）。[實作與審查紀錄](../reviews/m2-05/IMPLEMENTATION_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-07-m2-05-向量工作自動登錄綁定程式快照-ff5ea0d)。
+
+| 開發驗收項目 | 已驗證成果 |
+|---|---|
+| 向量工作自動登錄 | `VectorJobRegistrar` 以專屬 `agent_runtime` 登入掃描候選並呼叫既有 `accept_initial`；E1／E2 在 WSL D 環境證明登錄只來自產品 Registrar |
+| 候選查詢與授權 | Migration `0024`：唯讀受控函式、完整遞移角色閉包、強制 `hybrid_v1`、Preflight／Postflight；PG 整合測試 166 passed、0 skipped |
+| 冪等、狀態機與失敗隔離 | 雙路徑 `replay`、錯誤分類與退避、跨輪游標、優雅停止；以突變驗證關鍵行為 |
+| 部署接線 | 獨立 `docker-compose.workers.yml`、CLI 去識別化；容器實測 `--read-only`、UID 65532、`--cap-drop ALL`、`--network none` |
+
+### 交付限制
+
+- **審查皆為同模型獨立審查（備援）**：Claude Opus 5.5 唯讀子代理，未參與實作；Codex 停用，未取得跨模型審查。
+- **P3 修正複驗**：`a0c69e8..ff5ea0d` 已由備援 reviewer 差異複驗（W18）PASS，修正全部 VERIFIED；另開 3 項 P3，N2 已修正，N3、N4 列為非阻斷待辦（W22、W23）。
+- **Linux 預設套件基準綁定 `3a4df15`**：776 passed、564 skipped、0 failed；未在 `ff5ea0d` 重跑。
+- **E1／E2 不是正式部署路徑**：在 WSL D 環境執行。正式部署路徑上傳 PDF 後自動建立向量工作的驗收，尚未於目標環境執行。
+- **部署前待辦**：
+  - W17：部署時限定單一租戶，需以 override 注入 `VECTOR_REGISTRAR_TENANT_ID`；若用 manifest 需另補 volume 設計。
+  - W19：主 Compose 的 `internal` 網路是一般 bridge，Registrar 可對外連線。部署前改接 `internal: true`、只連 agent-db 的網路。
+  - W5：候選查詢在百萬級 completed 存量時為 O(N)。部署前以預期資料量執行 `EXPLAIN (ANALYZE, BUFFERS)`，資料量需專案負責人提供。
+- **部署前必要驗收沿用既有清單**：見 [部署前必要驗收](#部署前必要驗收)（含 M2-03、M2-04 各項），未於目標環境執行。
+- 其餘非阻斷待辦（W 編號）見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1.8、§2.9、§3.4、§3.8。
+

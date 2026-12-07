@@ -581,7 +581,7 @@ class VectorJobRegistrar:
 
         Raises:
             UnsafeWorkerConfiguration: 任何失敗（含 DB 不可達），訊息固定；詳細類別與 SQLSTATE
-                只寫入日誌。呼叫端應非零退出交以非零碼退出，由部署者處理（Compose 刻意不設 restart）。
+                只寫入日誌。呼叫端應以非零碼退出，由部署者處理（Compose 刻意不設 restart）。
         """
         try:
             _assert_safe_engine(self._engine)

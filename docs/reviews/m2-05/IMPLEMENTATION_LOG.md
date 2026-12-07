@@ -305,3 +305,17 @@ S1～S3 在同一次隔離執行中同時套用，共 3 failed、38 passed；結
 - **W19**（資安 Q1）：主 Compose 的 `internal` 網路是一般 bridge，Registrar 可以對外連線。部署前改接一個 `internal: true`、只連 agent-db 的網路。
 - **W20**（架構 Q01、資安 Q2）：E1／E2 建立的測試登入角色沒有 DROP，密碼寫在 DDL 中。這只用於每次重建的一次性 D 環境（`up.sh` 使用 tmpfs 與 `--rm`）；若日後改成持久環境，就要補上清理。
 - **W21**：`Thread.start()` 內部仍會取 `_active_limbo_lock`，在建立執行緒的瞬間被訊號打斷時仍有極低機率卡住。若要完全不取鎖，需要改用 `signal.set_wakeup_fd` 或 self-pipe。
+
+### 3.9 W18：P3 修正差異複驗（`a0c69e8..ff5ea0d`）
+
+- 審查者：Claude 唯讀備援 reviewer（Opus 5.5），標示「同模型獨立審查（備援）」，沒有參與修正。
+- HEAD 核對：`8868656`；`ff5ea0d` 為 HEAD 的祖先，兩者之間只有一個 docs commit。
+- 結論：**PASS**，P0～P2 = 0。
+- 判定：N1、D01、D02、D03、D04 全部 **VERIFIED**。
+  - N1：以探測腳本實測，函式庫日誌只剩 logger 名稱、等級與類別名，本模組日誌原樣保留；重複設定日誌也不會重複掛 Filter。
+  - D01：容器使用的 Python 3.12 中，`_active_limbo_lock` 是 RLock，連續收到 SIGTERM 也不會自鎖。
+  - D04：未開任何旗標時實際執行並通過；import 不會把 matrix 檔的 skip 標記帶進來。
+- 新開 P3：
+  - **N2**：`vector_job_registrar.py:584` 的 docstring 有替換殘字。主代理已修正，與結案文件同一個 commit。
+  - **N3**（待辦 **W22**）：去識別化 Filter 只掛在設定當下已存在的 root handler 上。之後新增的 handler、不往上傳播的 logger、`warnings`、`threading.excepthook` 都不會經過這個 Filter。目前程式碼中沒有這些路徑。
+  - **N4**（待辦 **W23**）：訊號處理常式中的 `Thread.start()` 在資源耗盡時可能拋出 `RuntimeError`。這個例外會被 `main` 接住並回傳 1，屬於 Fail-Closed，可以接受。

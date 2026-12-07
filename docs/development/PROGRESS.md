@@ -1322,3 +1322,32 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - （更新）審查工具已於 2026-12-06 15:45 調整（engineering-mode `review-protocol.md` 備援關閉規則）：同角色的 Claude 備援子代理可依備援紀錄（fallback_reason）把外部代理提出的缺陷判為 VERIFIED。R21 已驗證 D01、D24，開 D26（文件過時說法，已修正）。
 - 未完成：D25、D17～D20 備援複驗；最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
 - （更新 2026-12-06）R22～R30 完成：D17～D20、D25、D26 驗證；舊待審 R01～R04、R15 取代（補登 D27～D33 並驗證），R14 取消；D30 補單元測試（`84545de`）；D34（P3）使用者接受風險。run11／regress9（`f024036`）為最終證據。`accept --final` 因工具證據失效規則無法完成，改以[替代驗收](M2-04-D-ALTERNATIVE-ACCEPTANCE.md)完成，結論 CONDITIONAL PASS。未完成：部署前必要驗收；分支未推送、未開 PR。
+
+## 2026-12-07 M2-05 向量工作自動登錄（開發與審查完成，待使用者核准結案）
+
+- **狀態：開發與審查完成，待使用者核准結案。** 尚未推送、未開 PR、未合併、未部署。依 CLAUDE.md，結案核准後才由 Claude Code 推送 `dev/m2-05` 並建立指向 `main` 的正式 PR。
+- **範圍**：解決 [M2-04 向量工作登錄沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。採獨立登錄 Worker 方案（選項 B）：`VectorJobRegistrar`（`apps/api/src/vector_job_registrar.py`）以專屬 `agent_runtime` 登入掃描「解析完成、無向量工作」的版本，再呼叫既有 `vector_index.accept_initial`。新增 Migration `0024_vector_initial_candidates`（唯讀受控函式 `vector_index.list_initial_candidates` 與 3 個查詢索引）與獨立的 `docker-compose.workers.yml`。不修改主 `docker-compose.yml`、既有 Worker 隔離邊界與既有授權函式。設計見 [M2-05-DESIGN](M2-05-DESIGN.md)，規劃見 [M2-05-PLAN](M2-05-PLAN.md)。
+- **工作包與提交**：
+
+| 提交 | 工作包 | 內容 |
+|---|---|---|
+| `e90ee6e` | M2-05-1 | 新增 0024 候選查詢函式與 `VectorJobRegistrar` 核心（亦為 M2-05-2 審查基準起點） |
+| `9e7a954` | M2-05-2 | 0024 強化與 `test_m2_05_matrix_postgres.py` |
+| `c89f8c7` | M2-05-2 | Registrar 狀態機與測試 |
+| `6cb40be` | M2-05-2 審查 P3 修正 | 掃描交易逾時、批數驗證、閉包回歸測試（IMPLEMENTATION_LOG §2.7） |
+| `b271435` | M2-05-3 | E1／E2 全鏈測試 `test_m2_05_full_chain.py` |
+| `3a4df15` | M2-05-3 | CLI、`docker-compose.workers.yml`、`.env.example`、U5 測試 |
+| `8262230` | M2-05-3 P3 修正 | E2 全域輪次改斷言，容許共用 D 環境的殘留候選 |
+| `ff5ea0d` | M2-05-3 P3 修正 | 日誌去識別化、訊號不自鎖、`--once` 退出語意、清單一致性測試 |
+
+- **審查結果**（皆為同模型獨立審查（備援），Claude Opus 5.5 唯讀；Codex 停用）：
+  - M2-05-1：`architect` 首審 FAIL（僅驗收證據；P0～P2 為 0）；D1（P2）處置後複驗 **PASS**。`security-auditor` 首審 **PASS**（P3 S01、S02 已修正，未見獨立複驗紀錄）。
+  - M2-05-2：`architect` **PASS**、`security-reviewer` **PASS**，P0～P2 為 0；P3 由主代理以 TDD 紅綠證據處置。
+  - M2-05-3：最終差異 `a5e1d48..a0c69e8`，`architect` **PASS**、`security-reviewer` **PASS**，P0～P2 為 0；P3 由主代理處置。
+  - **P3 修正複驗**：M2-05-3 的 P3 修正（`a0c69e8..ff5ea0d`）已由備援 reviewer 差異複驗（W18），PASS，N1、D01～D04 全部 VERIFIED，另開 P3 N2～N4（N2 已修正，N3、N4 列為待辦 W22、W23）。M2-05-2 的架構 P3 已由 M2-05-3 最終審查 VERIFIED；資安 D01～D03 修正經資安審查逐項核對成立。
+- **最終證據**（綁定程式快照 `ff5ea0d`，詳見 [TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-07-m2-05-向量工作自動登錄綁定程式快照-ff5ea0d)）：
+  - PG 隔離：Linux 單元 193 passed、seed 1 passed、PG 主階段 166 passed、0 skipped，結束碼 0。
+  - Windows 單元加 CLI：212 passed、2 skipped（既有 symlink 與平台案例）。
+  - WSL D 環境：D1 6 項加 E1／E2，共 8 passed。
+  - Linux 預設套件：776 passed、564 skipped、0 failed，**此數字綁定 `3a4df15` 階段**，未在 `ff5ea0d` 重跑。
+- **待辦位置**：W 編號清單（W1～W21）見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1.8、§2.9、§3.4、§3.8。W1、W2 已關閉；W3 已由 S01 關閉。部署前待辦為 W17、W19（另見 [ACCEPTANCE §13](../testing/ACCEPTANCE.md#13-m2-05-向量工作自動登錄開發驗收)）；W18 為結案前建議項目。
