@@ -73,7 +73,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 ```
 
 - **權限**：擁有者為 `agent_vector_owner`；先 `REVOKE ALL FROM PUBLIC, agent_vector_worker`，再只 `GRANT EXECUTE TO agent_runtime`。
-- **鎖**：函式內 `SET LOCAL lock_timeout='2000ms'`、`statement_timeout='5000ms'`；只取 `pg_advisory_xact_lock_shared(1201201)`（與維護視窗序列化），**不取任何列鎖**。
+- **鎖與逾時**：函式內的 `SET LOCAL statement_timeout` 對**當次呼叫不生效**（只作縱深防禦），有效上限由呼叫端保證：Registrar 在掃描交易開頭 `SET LOCAL lock_timeout='2000ms'`、`statement_timeout='5000ms'`，正式 Engine 另以連線 options 設定（M2-05-2 審查 D01 修訂）；`lock_timeout` 在取鎖時讀取，函式內設定有效。只取 `pg_advisory_xact_lock_shared(1201201)`（與維護視窗序列化），**不取任何列鎖**。
 - **呼叫者閉包檢查**（比照 `0021`／`0022`／`0023 scope()` 既有模式；任一不符即 `42501`）：
   1. 會話前提：`READ COMMITTED`、`session_replication_role='origin'`、`role='none'`；`session_user` 可登入且不具高權屬性；屬於 `agent_runtime` 且具 `accept_initial` 的 `EXECUTE`。
   2. 除 `agent_runtime` 外，不得歸屬其他 9 個核心角色。
@@ -176,11 +176,11 @@ SQLSTATE 萃取沿用 `vector_index_worker.py`（沿因果鏈取 `sqlstate`／`p
 
 ### 4.3 輪次狀態機
 
-- **職責**：`run_once(stop_event)` 負責單輪有界排空與 Keyset 翻頁，回傳 `RegistrationBatchReport`；`run_forever(stop_event)` 負責外層輪詢、退避、訊號處理與優雅停止。
+- **職責**：`run_once(stop_event)` 負責單輪有界排空與 Keyset 翻頁，回傳 `RegistrationBatchReport`；`run_forever(stop_event)` 負責外層輪詢、退避與優雅停止；**訊號處理（SIGTERM／SIGINT → `stop_event`）屬 M2-05-3 的 CLI**。`max_drain_batches` 必須介於 1 到 1000，否則建構時拒絕。
 - **參數**：輪詢間隔 2.0s（0.5..300，±15% 抖動）；退避為 `min(max, 1.0·2^(n-1))·U(0.8,1.2)`，預設上限 30s（≤300）；任一輪掃描成功且未觸發提早退避，就把 `consecutive_errors` 歸零；單輪最多 `max_drain_batches=10` 批。
 - **單筆冷卻表**（記憶體內，重啟即清空）：鍵為 `(tenant_id, source_parse_job_id)`，冷卻時間 `min(60, 2·2^(k-1))` 秒，上限 10,000 筆（先淘汰已過期的，仍超過上限時再淘汰最早的條目）。冷卻中的項目在本輪跳過，不阻塞其他項目。
 - **Keyset 翻頁（防錯峰冷卻造成 HoLB）**：每輪從游標 `(NULL, NULL)` 開始。本批滿批、未達批數上限、無系統錯誤、未觸發連續 3 筆 `55P03`、未收到停止訊號，且 `accepted + replayed > 0 OR cooldown_skipped > 0` 時，**游標單調推進到本批最後一筆**並繼續下一批，同一輪內不重頭掃。若 `accepted + replayed == 0 AND cooldown_skipped == 0`，就提早結束本輪。
-- **跨輪游標（M2-05-2 修訂，Q1）**：本輪因達到 `max_drain_batches` 而結束時，游標**保留到下一輪**續掃，避免前方超過 `batch_size × max_drain_batches` 筆冷卻中的候選使後方永遠排不到。以下情況重置為 `(NULL, NULL)`：掃到尾端（非滿批）、整批新失敗、提早退避、收到停止訊號、任何例外。限制：排在最前面、持續 `55P03` 的候選會因「連續 3 筆提早退避」而重置游標；這屬於鎖爭用退避的既定語意，冷卻到期後自然重試。
+- **跨輪游標（M2-05-2 修訂，Q1）**：本輪因達到 `max_drain_batches` 而結束時，游標**保留到下一輪**續掃，避免前方超過 `batch_size × max_drain_batches` 筆冷卻中的候選使後方永遠排不到。以下情況重置為 `(NULL, NULL)`：掃到尾端（非滿批）、整批新失敗、提早退避、收到停止訊號、任何例外。限制：排在最前面、持續 `55P03` 的候選會因「連續 3 筆提早退避」而重置游標；這屬於鎖爭用退避的既定語意，冷卻到期後自然重試。另有兩種**只影響延遲、不影響正確性**的情況（M2-05-2 審查 D03，接受並記錄）：(1) 新候選持續以高於每輪處理量（預設 500 筆／約 2 秒）的速度進入時，游標長期走不到尾端，游標前方冷卻到期的候選要等積壓消化後才重試；(2) `parse_created_at` 早於游標、但交易較晚提交才可見的候選，也要等游標重置後才會被看到。若實務上出現長延遲，再加「連續 N 輪保留後強制從頭掃」（待辦 W14）。
 
 ---
 
