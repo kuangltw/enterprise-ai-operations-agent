@@ -848,6 +848,75 @@ class VectorJobRegistrar:
         finally:
             self._engine.dispose()
 
-    # TODO(M2-05-3): 模組 CLI ``python -m src.vector_job_registrar [--once]`` 與最外層例外脫敏。
-    #   CLI 設定日誌時須把 ``sqlalchemy`` logger 明確設為 WARNING，否則 root 為 INFO 時
-    #   ``_assert_safe_engine`` 會依 §1.3 拒絕啟動。
+
+# ---------------------------------------------------------------------------
+# CLI（M2-05-3）
+# ---------------------------------------------------------------------------
+
+_QUIET_LOGGERS = ("sqlalchemy", "sqlalchemy.engine", "sqlalchemy.pool")
+
+
+def _quiet_sqlalchemy_loggers() -> None:
+    """把 SQLAlchemy logger 壓到 WARNING：INFO 會記錄 SQL 文字，且 ``_assert_safe_engine`` 會拒絕。"""
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def _log_fatal(exc: BaseException) -> None:
+    """只記錄類別名（與 ``RegistrarFatalError`` 的 stage／sqlstate）；不得輸出 ``str(exc)`` 或 traceback。"""
+    if isinstance(exc, RegistrarFatalError):
+        _log(logging.CRITICAL, "registrar_fatal", cause=type(exc).__name__, stage=exc.stage, sqlstate=exc.sqlstate)
+    else:
+        _log(logging.CRITICAL, "registrar_fatal", cause=type(exc).__name__)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI 入口：``python -m src.vector_job_registrar [--once]``。
+
+    流程：讀環境設定、建安全 Engine、``verify_ready``，之後單輪（``--once``）或常駐。
+    失敗語意：Fail-Closed。除 ``SystemExit`` 外所有例外都只記 CRITICAL 與例外類別名並回傳非零碼，
+    因為驅動例外訊息可能內嵌連線字串；``KeyboardInterrupt`` 視為正常停止（0）。
+    不變條件：訊號處理常式只 ``set`` 停止事件（可重入安全）；Engine 一律在離開前 ``dispose``；
+    離開時還原原本的訊號處理常式。
+    """
+    import argparse
+    import signal
+
+    parser = argparse.ArgumentParser(prog="python -m src.vector_job_registrar")
+    parser.add_argument("--once", action="store_true", help="只執行一輪後結束")
+    args = parser.parse_args(argv)  # 參數錯誤由 argparse 以 SystemExit 結束
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    _quiet_sqlalchemy_loggers()
+
+    db_engine: Engine | None = None
+    previous: dict[int, Any] = {}
+    try:
+        config = load_registrar_config_from_env()
+        db_engine = build_registrar_engine(config)
+        registrar = VectorJobRegistrar(db_engine, config)
+        registrar.verify_ready()
+        if args.once:
+            registrar.run_once()
+            return 0
+        stop_event = threading.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, lambda _s, _f: stop_event.set())
+        registrar.run_forever(stop_event)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    except Exception as exc:  # noqa: BLE001 - 最外層：去識別化後以非零碼退出
+        _log_fatal(exc)
+        return 1
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        if db_engine is not None:
+            db_engine.dispose()
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())
