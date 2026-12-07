@@ -612,3 +612,398 @@ def test_logs_never_contain_exception_message(caplog):
     r = _FakeRegistrar([[_row(1)]], {UUID(int=1): _sqlstate_exc(DBAPIError, "22023")})
     r.run_once()
     assert caplog.records and all("boom secret" not in rec.getMessage() for rec in caplog.records)
+
+
+# ================================================================ M2-05-2：U3 補齊（§4.2 逐列）
+#
+# 以下以 _FakeRegistrar 腳本化單筆結果，只驗證狀態機；真實資料庫語意見 test_m2_05_registrar_postgres.py。
+
+LOCK = _sqlstate_exc(OperationalError, "55P03")
+_NON_RESET_STATES = ["42501", "22023", "55000", "40001", "40P01", "57014"]
+
+
+@pytest.mark.parametrize("state", ["42501", "22023", "28P01", "3D000", "3F000", "42883", "42P01"])
+@pytest.mark.parametrize("cls", [OperationalError, DBAPIError])
+def test_scan_fatal_sqlstates_fail_closed_without_message_leak(state, cls):
+    class Scan(_FakeRegistrar):
+        def _scan(self, cursor):
+            raise _sqlstate_exc(cls, state)
+
+    with pytest.raises(reg.RegistrarFatalError) as info:
+        Scan([], {}).run_once()
+    assert (info.value.stage, info.value.sqlstate) == ("scan", state)
+    assert "boom secret" not in str(info.value)
+
+
+@pytest.mark.parametrize("state", ["28P01", "3D000", "3F000", "42883", "42P01"])
+def test_item_fatal_sqlstates_fail_closed(state):
+    r = _FakeRegistrar([[_row(1)]], {UUID(int=1): _sqlstate_exc(OperationalError, state)})
+    with pytest.raises(reg.RegistrarFatalError) as info:
+        r.run_once()
+    assert (info.value.stage, info.value.sqlstate) == ("register", state)
+
+
+@pytest.mark.parametrize("state", ["57P01", "08006", "53300", None])
+def test_scan_transient_errors_back_off_and_next_round_restarts(state):
+    class Scan(_FakeRegistrar):
+        def _scan(self, cursor):
+            self.cursors.append(cursor)
+            raise _sqlstate_exc(OperationalError, state)
+
+    r = Scan([], {})
+    rep = r.run_once()
+    assert (rep.early_backoff_triggered, rep.transient_errors, rep.batches_executed) == (True, 1, 0)
+
+
+def test_scan_operational_error_with_permanent_sqlstate_is_not_transient():
+    """帶永久 SQLSTATE（23505）的 OperationalError 不是暫時性：分類為 unexpected，且不得被當成可重試的連線錯誤。"""
+    assert reg.classify_scan_error(_sqlstate_exc(OperationalError, "23505")) == "unexpected"
+    assert reg.classify_item_error(_sqlstate_exc(OperationalError, "23505")) == "unexpected"
+    r = _FakeRegistrar([[_row(1), _row(2)]], {UUID(int=1): _sqlstate_exc(OperationalError, "23505")})
+    rep = r.run_once()
+    assert rep.early_backoff_triggered and rep.accepted == 0 and not r._cooldowns  # 中止本輪、不寫冷卻
+
+
+def test_unexpected_exception_is_logged_by_class_only_and_backs_off(caplog):
+    caplog.set_level(logging.DEBUG, logger="vector_job_registrar")
+    r = _FakeRegistrar([[_row(1)]], {UUID(int=1): RuntimeError("boom secret")})
+    rep = r.run_once()
+    assert rep.early_backoff_triggered and rep.transient_errors == 1
+    assert all("boom secret" not in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "state,attr",
+    [("42501", "skipped_authorization"), ("22023", "skipped_conflict"), ("55000", "skipped_anomaly"),
+     ("40001", "skipped_transient"), ("40P01", "skipped_transient"), ("57014", "skipped_transient")],
+)
+def test_item_skip_classes_count_and_write_cooldown(state, attr):
+    r = _FakeRegistrar([[_row(1)]], {UUID(int=1): _sqlstate_exc(DBAPIError, state)})
+    rep = r.run_once()
+    assert getattr(rep, attr) == 1 and (TENANT, UUID(int=1)) in r._cooldowns and not rep.early_backoff_triggered
+
+
+@pytest.mark.parametrize("status", ["accepted", "replay"])
+def test_accepted_and_replay_reset_consecutive_lock_timeouts(status):
+    out = {UUID(int=1): LOCK, UUID(int=2): LOCK, UUID(int=3): status, UUID(int=4): LOCK, UUID(int=5): LOCK}
+    r = _FakeRegistrar([[_row(i) for i in range(1, 6)]], out, batch_size=5)
+    rep = r.run_once()
+    assert not rep.early_backoff_triggered and rep.skipped_transient == 4
+
+
+@pytest.mark.parametrize("state", _NON_RESET_STATES)
+def test_other_item_errors_neither_reset_nor_increment_lock_timeout_count(state):
+    """55P03、X、55P03、55P03：X 不歸零也不累加，故第三筆 55P03 提早退避（若 X 誤歸零則不會觸發）。"""
+    out = {UUID(int=1): LOCK, UUID(int=2): _sqlstate_exc(DBAPIError, state), UUID(int=3): LOCK, UUID(int=4): LOCK}
+    r = _FakeRegistrar([[_row(i) for i in range(1, 5)]], out, batch_size=4)
+    rep = r.run_once()
+    assert rep.early_backoff_triggered and rep.skipped_transient >= 3
+    assert rep.accepted == 0
+
+
+def test_non_lock_errors_do_not_increment_lock_timeout_count():
+    """四筆 22023 不得被算成連續 55P03：不提早退避。"""
+    boom = _sqlstate_exc(DBAPIError, "22023")
+    r = _FakeRegistrar([[_row(i) for i in range(1, 5)]], {UUID(int=i): boom for i in range(1, 5)}, batch_size=4)
+    assert not r.run_once().early_backoff_triggered
+
+
+def test_cooldown_skip_neither_resets_nor_increments_lock_timeout_count():
+    r = _FakeRegistrar(
+        [[_row(i) for i in range(1, 5)]], {UUID(int=i): LOCK for i in (1, 2, 4)}, batch_size=4, clock=lambda: 0.0
+    )
+    r._start_cooldown((TENANT, UUID(int=3)))
+    rep = r.run_once()
+    assert rep.cooldown_skipped == 1 and rep.early_backoff_triggered and rep.skipped_transient == 3
+
+
+def test_three_consecutive_lock_timeouts_stop_before_processing_remaining_rows():
+    registered = []
+
+    class Track(_FakeRegistrar):
+        def _register_one(self, t, j):
+            registered.append(j)
+            return super()._register_one(t, j)
+
+    r = Track([[_row(i) for i in range(1, 6)]], {UUID(int=i): LOCK for i in (1, 2, 3)}, batch_size=5)
+    rep = r.run_once()
+    assert rep.early_backoff_triggered and registered == [UUID(int=1), UUID(int=2), UUID(int=3)]
+
+
+# ================================================================ M2-05-2：U4 補齊（Keyset 狀態機與停止）
+
+
+def test_staggered_batch_49_in_cooldown_plus_1_expired_failure_still_pages():
+    """49 筆仍在冷卻、1 筆冷卻到期後再失敗：整批 accepted+replayed==0 但 cooldown_skipped>0，必須翻頁。"""
+    now = [0.0]
+    boom = _sqlstate_exc(DBAPIError, "22023")
+    first = [_row(i) for i in range(1, 51)]
+    r = _FakeRegistrar([first, [_row(51)]], {UUID(int=50): boom}, batch_size=50, clock=lambda: now[0])
+    r._start_cooldown((TENANT, UUID(int=50)))  # t=0 起算 2s，將先到期
+    now[0] = 1.5
+    for i in range(1, 50):
+        r._start_cooldown((TENANT, UUID(int=i)))  # 1.5+2=3.5 才到期
+    now[0] = 2.5
+    rep = r.run_once()
+    assert rep.cooldown_skipped == 49 and rep.skipped_conflict == 1
+    assert rep.batches_executed == 2 and rep.accepted == 1  # 後方一筆被處理
+
+
+def test_whole_batch_of_new_failures_stops_round_and_next_round_resets_cursor():
+    boom = _sqlstate_exc(DBAPIError, "42501")
+    r = _FakeRegistrar(
+        [[_row(1), _row(2)], [_row(3), _row(4)], [_row(5), _row(6)]],
+        {UUID(int=1): boom, UUID(int=2): boom}, clock=lambda: 100.0,
+    )
+    first = r.run_once()
+    assert first.batches_executed == 1 and r.cursors == [(None, None)]
+    r.run_once()
+    assert r.cursors[1] == (None, None)  # 下一輪重置游標，不沿用
+
+
+def test_cursor_resets_after_reaching_tail():
+    r = _FakeRegistrar([[_row(1), _row(2)], [_row(3)], [_row(4)]], {})
+    r.run_once()
+    r.run_once()
+    assert r.cursors == [(None, None), (_row(2)[2], UUID(int=2)), (None, None)]
+
+
+def test_stop_event_set_before_round_prevents_any_scan():
+    stop = threading.Event()
+    stop.set()
+    r = _FakeRegistrar([[_row(1)]], {})
+    rep = r.run_once(stop)
+    assert r.cursors == [] and rep.batches_executed == 0
+
+
+def test_stop_event_takes_effect_between_every_item_and_blocks_next_batch():
+    stop = threading.Event()
+    registered = []
+
+    class Stopper(_FakeRegistrar):
+        def _register_one(self, t, j):
+            registered.append(j)
+            if len(registered) == 2:
+                stop.set()
+            return "accepted"
+
+    r = Stopper([[_row(i) for i in range(1, 5)], [_row(5)]], {}, batch_size=4)
+    rep = r.run_once(stop)
+    assert registered == [UUID(int=1), UUID(int=2)] and rep.accepted == 2 and len(r.cursors) == 1
+
+
+def test_stop_event_set_during_cooldown_skips_stops_immediately():
+    stop = threading.Event()
+    registered = []
+
+    class Stopper(_FakeRegistrar):
+        def _in_cooldown(self, key):
+            hit = super()._in_cooldown(key)
+            if key[1] == UUID(int=1):
+                stop.set()
+            return hit
+
+        def _register_one(self, t, j):
+            registered.append(j)
+            return "accepted"
+
+    r = Stopper([[_row(1), _row(2)]], {}, clock=lambda: 0.0)
+    r._start_cooldown((TENANT, UUID(int=1)))
+    r.run_once(stop)
+    assert registered == []
+
+
+# ================================================================ M2-05-2：Q1 游標跨輪保留
+
+
+class _PagedRegistrar(_FakeRegistrar):
+    """依 (created_at, job_id) 排序的真實 Keyset 語意假資料庫：已登錄者不再出現。"""
+
+    def __init__(self, count, **kw):
+        super().__init__([], {}, **kw)
+        self.rows = [_row(i) for i in range(1, count + 1)]
+        self.registered = []
+
+    def _scan(self, cursor):
+        self.cursors.append(cursor)
+        live = [x for x in self.rows if x[1] not in self.registered]
+        if cursor[0] is not None:
+            live = [x for x in live if (x[2], x[1]) > cursor]
+        return live[: self._config.batch_size]
+
+    def _register_one(self, tenant_id, source_job_id):
+        self.registered.append(source_job_id)
+        return "accepted"
+
+
+def test_cursor_is_kept_across_rounds_when_drain_budget_is_exhausted():
+    """排序最前面 501 筆持續失敗並在冷卻中：每輪 10 批 x 50 = 500 筆耗盡預算，
+    若下一輪又重置游標，後方合法候選永遠到不了；游標必須保留到下一輪。"""
+    r = _PagedRegistrar(502, batch_size=50, max_drain_batches=10, clock=lambda: 0.0)
+    for i in range(1, 502):
+        r._start_cooldown((TENANT, UUID(int=i)))
+    rounds = 0
+    while UUID(int=502) not in r.registered and rounds < 4:
+        r.run_once()
+        rounds += 1
+    assert UUID(int=502) in r.registered and rounds <= 2
+    assert r.cursors[10] == (_row(500)[2], UUID(int=500))  # 第二輪自第 500 筆之後續掃
+
+
+def test_cursor_resets_after_tail_following_budget_exhaustion():
+    r = _PagedRegistrar(502, batch_size=50, max_drain_batches=10, clock=lambda: 0.0)
+    for i in range(1, 502):
+        r._start_cooldown((TENANT, UUID(int=i)))
+    r.run_once()
+    r.run_once()  # 掃到尾端（非滿批）
+    n = len(r.cursors)
+    r.run_once()
+    assert r.cursors[n] == (None, None)
+
+
+def test_cursor_resets_after_abort_or_scan_error_even_if_budget_was_reached():
+    class Abort(_PagedRegistrar):
+        def _scan(self, cursor):
+            if len(self.cursors) == 2:  # 第三輪的第一次掃描失敗
+                self.cursors.append(cursor)
+                raise _sqlstate_exc(OperationalError, None)
+            return super()._scan(cursor)
+
+    r = Abort(502, batch_size=50, max_drain_batches=1, clock=lambda: 0.0)
+    for i in range(1, 503):
+        r._start_cooldown((TENANT, UUID(int=i)))
+    r.run_once()  # 第 1 輪預算耗盡 -> 保留游標
+    r.run_once()  # 第 2 輪自保留游標續掃
+    r.run_once()  # 第 3 輪掃描錯誤 -> 重置
+    assert r.cursors[2] != (None, None)  # 前提：第 3 輪確實帶著保留的游標
+    r.run_once()
+    assert r.cursors[-1] == (None, None)
+
+
+# ================================================================ M2-05-2：run_forever（§4.3）
+#
+# 時鐘、亂數與等待都由注入的假物件取代，完全不真的休眠。
+
+
+class _HiRng:
+    """uniform 一律回傳上界，讓延遲可精確斷言；同時記錄抖動範圍是否符合設計。"""
+
+    def __init__(self):
+        self.ranges = []
+
+    def uniform(self, lo, hi):
+        self.ranges.append((lo, hi))
+        return hi
+
+
+class _ScriptedStop:
+    """可記錄 wait 逾時參數的假 stop_event；第 stop_after 次 wait 之後視為已停止。"""
+
+    def __init__(self, stop_after):
+        self.waits, self.stop_after = [], stop_after
+
+    def is_set(self):
+        return len(self.waits) >= self.stop_after
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        return self.is_set()
+
+
+class _LoopRegistrar(_FakeRegistrar):
+    """run_once 依腳本回傳報告或拋出例外；腳本耗盡後回傳成功報告。"""
+
+    def __init__(self, script, *, poll=2.0, max_backoff=30.0, **kw):
+        super().__init__([], {}, **kw)
+        self._config = reg.RegistrarConfig(
+            database_url=URL, model_spec_hash=VECTOR_HASH, poll_interval_seconds=poll, max_backoff_seconds=max_backoff
+        )
+        self.script, self.calls, self.disposed = list(script), 0, 0
+        self._engine = SimpleNamespace(dispose=self._dispose)
+
+    def _dispose(self):
+        self.disposed += 1
+
+    def run_once(self, stop_event=None):
+        self.calls += 1
+        item = self.script.pop(0) if self.script else reg.RegistrationBatchReport()
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+def _bad():
+    return reg.RegistrationBatchReport(early_backoff_triggered=True, transient_errors=1)
+
+
+def test_run_forever_polls_with_plus_minus_15_percent_jitter():
+    rng, stop = _HiRng(), _ScriptedStop(2)
+    _LoopRegistrar([], poll=2.0, rng=rng).run_forever(stop)
+    assert rng.ranges == [(0.85, 1.15)] * 2
+    assert stop.waits == [pytest.approx(2.0 * 1.15)] * 2
+
+
+def test_run_forever_exponential_backoff_is_capped_with_jitter():
+    rng, stop = _HiRng(), _ScriptedStop(7)
+    _LoopRegistrar([_bad()] * 7, max_backoff=30.0, rng=rng).run_forever(stop)
+    expected = [min(30.0, 1.0 * 2 ** (n - 1)) * 1.2 for n in range(1, 8)]
+    assert stop.waits == [pytest.approx(x) for x in expected]
+    assert set(rng.ranges) == {(0.8, 1.2)}
+
+
+def test_run_forever_successful_round_resets_consecutive_errors():
+    stop = _ScriptedStop(4)
+    _LoopRegistrar([_bad(), _bad(), reg.RegistrationBatchReport(), _bad()], rng=_HiRng()).run_forever(stop)
+    assert stop.waits == [pytest.approx(x) for x in (1.2, 2.4, 2.0 * 1.15, 1.2)]
+
+
+def test_run_forever_backoff_exponent_cannot_overflow():
+    stop = _ScriptedStop(2000)
+    _LoopRegistrar([_bad()] * 2000, max_backoff=300.0, rng=_HiRng()).run_forever(stop)
+    assert max(stop.waits) == pytest.approx(300.0 * 1.2)
+
+
+def test_run_forever_unexpected_exception_counts_as_error_and_continues(caplog):
+    caplog.set_level(logging.DEBUG, logger="vector_job_registrar")
+    stop = _ScriptedStop(2)
+    r = _LoopRegistrar([RuntimeError("boom secret"), reg.RegistrationBatchReport()], rng=_HiRng())
+    r.run_forever(stop)
+    assert r.calls == 2 and stop.waits[0] == pytest.approx(1.2)
+    assert all("boom secret" not in rec.getMessage() for rec in caplog.records)
+
+
+def test_run_forever_fatal_error_propagates_and_disposes_engine():
+    fatal = reg.RegistrarFatalError("scan", "42501", "DBAPIError")
+    r = _LoopRegistrar([fatal], rng=_HiRng())
+    with pytest.raises(reg.RegistrarFatalError):
+        r.run_forever(_ScriptedStop(5))
+    assert r.disposed == 1
+
+
+def test_run_forever_unsafe_configuration_propagates():
+    r = _LoopRegistrar([reg.UnsafeWorkerConfiguration("x")], rng=_HiRng())
+    with pytest.raises(reg.UnsafeWorkerConfiguration):
+        r.run_forever(_ScriptedStop(5))
+    assert r.disposed == 1
+
+
+def test_run_forever_stops_cleanly_before_first_round_and_disposes_engine():
+    stop = threading.Event()
+    stop.set()
+    r = _LoopRegistrar([], rng=_HiRng())
+    r.run_forever(stop)
+    assert r.calls == 0 and r.disposed == 1
+
+
+def test_run_forever_sleep_is_interruptible_by_real_stop_event():
+    """第一輪結束時設定 stop：依 Event.wait 的語意，休眠立即返回，迴圈乾淨結束並 dispose。"""
+    stop = threading.Event()
+
+    class SetsStop(_LoopRegistrar):
+        def run_once(self, stop_event=None):
+            stop.set()
+            return super().run_once(stop_event)
+
+    r = SetsStop([], poll=300.0, rng=_HiRng())
+    r.run_forever(stop)  # 若改用 time.sleep 會卡 345 秒
+    assert r.calls == 1 and r.disposed == 1

@@ -13,9 +13,9 @@
 * 日誌、例外訊息只含固定文字、例外類別名、SQLSTATE、UUID、階段與耗時；絕不輸出 ``str(exc)``，
   避免連線字串、SQL 參數與 Chunk 內容外洩。
 
-本版範圍為 M2-05-1 核心：設定、Manifest、安全 Engine、``verify_ready``、``request_key`` 與
-``run_once``（含單筆錯誤分類、單筆冷卻與 Keyset 翻頁）。``run_forever``（外層輪詢、退避、訊號、
-優雅停止）屬 M2-05-2，CLI ``main()`` 屬 M2-05-3，於檔尾以 TODO 標示介面，目前刻意不提供半成品。
+本版範圍：M2-05-1 核心（設定、Manifest、安全 Engine、``verify_ready``、``request_key``、``run_once``）
+與 M2-05-2 狀態機（``run_once`` 游標跨輪保留、唯讀掃描交易、``run_forever`` 輪詢與退避）。
+CLI ``main()`` 與訊號處理屬 M2-05-3，於檔尾以 TODO 標示，目前刻意不提供半成品。
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import os
+import random
 import re
 import stat
 import threading
@@ -550,14 +551,19 @@ class VectorJobRegistrar:
         *,
         max_drain_batches: int = DEFAULT_MAX_DRAIN_BATCHES,
         clock: Callable[[], float] = time.monotonic,
+        rng: Any = None,
     ) -> None:
         _assert_safe_engine(db_engine)
         self._engine = db_engine
         self._config = config
         self._max_drain_batches = max_drain_batches
         self._clock = clock
+        # 抖動用亂數源（需有 uniform(a, b)）；抖動只用於分散負載，不具安全用途，故不需密碼學亂數。
+        self._rng = rng if rng is not None else random.Random()
         # (tenant, source job) -> (到期時間, 連續失敗次數)；記憶體內，重啟即清空。
         self._cooldowns: dict[tuple[UUID, UUID], tuple[float, int]] = {}
+        # 跨輪續掃游標：只在上一輪因 max_drain_batches 耗盡而結束時才非 (None, None)（見 run_once）。
+        self._resume_cursor: _Cursor = (None, None)
 
     # -- 啟動探活 ------------------------------------------------------------
 
@@ -611,7 +617,14 @@ class VectorJobRegistrar:
         return [(r[0], r[1], r[2]) for r in rows]
 
     def _scan(self, cursor: _Cursor):
+        """掃描：唯讀交易（縱深防禦，W4）。
+
+        ``SET TRANSACTION READ ONLY`` 必須是交易的第一個語句；``list_initial_candidates`` 只取共享
+        advisory lock 與讀取，唯讀交易允許，故即使函式或日後的修改誤含寫入，也會被資料庫以
+        ``25006`` 拒絕，而不是悄悄改動資料。寫入只發生在 ``_register_one`` 的獨立短交易。
+        """
         with self._engine.begin() as db:
+            db.exec_driver_sql("SET TRANSACTION READ ONLY")
             return self._call_list_candidates(db, self._config.batch_size, cursor[0], cursor[1])
 
     # -- 單筆登錄 ------------------------------------------------------------
@@ -670,6 +683,13 @@ class VectorJobRegistrar:
         且本批 ``accepted+replayed>0`` 或有冷卻跳過時，游標單調推進到本批最後一筆；
         否則提早結束，下輪游標重置。每處理一筆就檢查 ``stop_event``。
 
+        游標跨輪保留（M2-05-2 對設計 §4.3 的小幅修正，Q1）：若本輪是因 ``max_drain_batches``
+        耗盡而結束，游標保留到下一輪續掃；只有掃到尾端（非滿批）、整批新失敗、提早退避、
+        停止訊號或任何例外才重置為 ``(NULL, NULL)``。理由：排序最前面若有超過
+        ``max_drain_batches * batch_size`` 筆持續失敗並處於冷卻的候選，每輪都從頭重掃會把預算
+        全花在冷卻跳過上，後方合法候選永遠無法登錄（隊頭阻塞跨輪化）。重置條件仍保守：
+        被 skip 的前段候選會在下次掃到尾端後重置游標時重新被檢視。
+
         Returns:
             ``RegistrationBatchReport``。掃描或單筆遇連線層暫時性／未預期錯誤時，記錄後
             設 ``early_backoff_triggered`` 並結束本輪，交外層輪詢做指數退避。
@@ -680,7 +700,9 @@ class VectorJobRegistrar:
         """
         _assert_safe_engine(self._engine)
         report = RegistrationBatchReport()
-        cursor: _Cursor = (None, None)
+        # 先取出並立刻重置：此後任何例外或提早結束都自然回到 (None, None)（Fail-Closed 預設）。
+        cursor: _Cursor = self._resume_cursor
+        self._resume_cursor = (None, None)
         consecutive_lock_timeouts = 0
 
         while report.batches_executed < self._max_drain_batches:
@@ -769,11 +791,55 @@ class VectorJobRegistrar:
             if batch_progress == 0 and batch_cooldown == 0:
                 break
             cursor = (rows[-1][2], rows[-1][1])  # 單調推進，避免冷卻項目造成隊頭阻塞
+        else:
+            # while 條件自然結束 = max_drain_batches 耗盡（任何 break 都不會走到這裡）。
+            self._resume_cursor = cursor
 
         return report
 
-    # TODO(M2-05-2): run_forever(stop_event)：外層輪詢（±15% 抖動）、指數退避
-    #   min(max, 1.0*2^(n-1))*U(0.8,1.2)、consecutive_errors 歸零規則、訊號處理與優雅停止。
+    # -- 常駐輪詢 -------------------------------------------------------------
+
+    def _next_delay(self, consecutive_errors: int) -> float:
+        """計算下一次休眠秒數：成功為輪詢間隔 ±15%；失敗為 ``min(max, 2^(n-1))`` 的 ±20% 指數退避。
+
+        指數部分先截斷在 2^30，避免長時間失敗時 float 溢位；上限仍由 ``max_backoff_seconds`` 約束
+        （抖動後最多超出上限 20%，與設計 §4.3 公式一致）。
+        """
+        if consecutive_errors <= 0:
+            return self._config.poll_interval_seconds * self._rng.uniform(0.85, 1.15)
+        base = min(self._config.max_backoff_seconds, 1.0 * 2 ** min(consecutive_errors - 1, 30))
+        return base * self._rng.uniform(0.8, 1.2)
+
+    def run_forever(self, stop_event: threading.Event) -> None:
+        """外層常駐輪詢：反覆 ``run_once``，輪間以 ``stop_event.wait`` 做可中斷休眠。
+
+        ``consecutive_errors`` 規則：任一輪未觸發提早退避就歸零；觸發（暫時性掃描／連線錯誤、
+        連續 3 筆 ``55P03``、未預期例外）則加 1 並指數退避。``RegistrarFatalError`` 與
+        ``UnsafeWorkerConfiguration`` 不重試，直接向外拋出由外部監管重啟。無論正常停止或例外，
+        離開前都 ``dispose`` Engine，確保連線池被釋放。
+
+        訊號處理（SIGINT／SIGTERM 設定 ``stop_event``）屬 CLI（M2-05-3），本方法只觀察事件。
+
+        Raises:
+            RegistrarFatalError: 系統性錯誤。
+            UnsafeWorkerConfiguration: Engine 不再安全。
+        """
+        consecutive_errors = 0
+        try:
+            while not stop_event.is_set():
+                try:
+                    report = self.run_once(stop_event)
+                except (RegistrarFatalError, UnsafeWorkerConfiguration):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - 只記類別名，計入連續錯誤
+                    _log(logging.ERROR, "round_failed", cause=type(exc).__name__, sqlstate=extract_sqlstate(exc))
+                    consecutive_errors += 1
+                else:
+                    consecutive_errors = consecutive_errors + 1 if report.early_backoff_triggered else 0
+                stop_event.wait(self._next_delay(consecutive_errors))
+        finally:
+            self._engine.dispose()
+
     # TODO(M2-05-3): 模組 CLI ``python -m src.vector_job_registrar [--once]`` 與最外層例外脫敏。
     #   CLI 設定日誌時須把 ``sqlalchemy`` logger 明確設為 WARNING，否則 root 為 INFO 時
     #   ``_assert_safe_engine`` 會依 §1.3 拒絕啟動。
