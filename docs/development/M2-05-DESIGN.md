@@ -179,7 +179,8 @@ SQLSTATE 萃取沿用 `vector_index_worker.py`（沿因果鏈取 `sqlstate`／`p
 - **職責**：`run_once(stop_event)` 負責單輪有界排空與 Keyset 翻頁，回傳 `RegistrationBatchReport`；`run_forever(stop_event)` 負責外層輪詢、退避、訊號處理與優雅停止。
 - **參數**：輪詢間隔 2.0s（0.5..300，±15% 抖動）；退避為 `min(max, 1.0·2^(n-1))·U(0.8,1.2)`，預設上限 30s（≤300）；任一輪掃描成功且未觸發提早退避，就把 `consecutive_errors` 歸零；單輪最多 `max_drain_batches=10` 批。
 - **單筆冷卻表**（記憶體內，重啟即清空）：鍵為 `(tenant_id, source_parse_job_id)`，冷卻時間 `min(60, 2·2^(k-1))` 秒，上限 10,000 筆（先淘汰已過期的，仍超過上限時再淘汰最早的條目）。冷卻中的項目在本輪跳過，不阻塞其他項目。
-- **Keyset 翻頁（防錯峰冷卻造成 HoLB）**：每輪從游標 `(NULL, NULL)` 開始。本批滿批、未達批數上限、無系統錯誤、未觸發連續 3 筆 `55P03`、未收到停止訊號，且 `accepted + replayed > 0 OR cooldown_skipped > 0` 時，**游標單調推進到本批最後一筆**並繼續下一批，同一輪內不重頭掃。若 `accepted + replayed == 0 AND cooldown_skipped == 0`，就提早結束本輪。下一輪重置游標。
+- **Keyset 翻頁（防錯峰冷卻造成 HoLB）**：每輪從游標 `(NULL, NULL)` 開始。本批滿批、未達批數上限、無系統錯誤、未觸發連續 3 筆 `55P03`、未收到停止訊號，且 `accepted + replayed > 0 OR cooldown_skipped > 0` 時，**游標單調推進到本批最後一筆**並繼續下一批，同一輪內不重頭掃。若 `accepted + replayed == 0 AND cooldown_skipped == 0`，就提早結束本輪。
+- **跨輪游標（M2-05-2 修訂，Q1）**：本輪因達到 `max_drain_batches` 而結束時，游標**保留到下一輪**續掃，避免前方超過 `batch_size × max_drain_batches` 筆冷卻中的候選使後方永遠排不到。以下情況重置為 `(NULL, NULL)`：掃到尾端（非滿批）、整批新失敗、提早退避、收到停止訊號、任何例外。限制：排在最前面、持續 `55P03` 的候選會因「連續 3 筆提早退避」而重置游標；這屬於鎖爭用退避的既定語意，冷卻到期後自然重試。
 
 ---
 

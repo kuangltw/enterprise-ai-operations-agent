@@ -124,3 +124,52 @@ S1～S3 在同一次隔離執行中同時套用，共 3 failed、38 passed；結
 | W9（資安疑慮 3～5） | POSIX manifest 未加 `O_NONBLOCK`（遇到 FIFO 會卡住）；`pg_monitor`／`pg_signal_backend` 不在禁止清單；`sslmode` 未強制 | 設計層與部署審查（M2-05-3） |
 | W10 | 既有隔離腳本的 argv 也含拋棄式密碼 | 獨立衛生改善，不屬 M2-05 範圍 |
 | W11 | 角色閉包尚無完整矩陣測試；「不強制 `hybrid_v1`」的突變未被抓到 | M2-05-2 的 P2（完整）、P4，先寫紅燈測試 |
+
+## 2. M2-05-2 冪等、狀態機、失敗與隔離
+
+### 2.1 流程與分工
+
+- 依使用者指示照 TDD（`agent-skills:test-driven-development`）：新行為先寫測試確認紅燈，再實作轉綠；對已實作行為新增的測試，以突變確認有鑑別力。
+- 派工時要求子代理載入 `using-agent-skills`，但被全域設定 `deny: Skill(agent-skills:using-agent-skills)` 擋下。使用者於 2026-12-07 決定**維持 deny**，之後派工改為直接指定要載入的技能。
+- 修改 0024 的決策：0024 尚未合併也未部署，在同一功能分支修改不違反「不修改已套用版本」的規則；合併到 `main` 之後即凍結。
+
+| 角色 | 執行者 | 產出（commit） |
+|---|---|---|
+| implementer C | Claude 子代理（Sonnet 5.5） | 0024 強化與 `test_m2_05_matrix_postgres.py`（`9e7a954`） |
+| implementer D | Claude 子代理（Sonnet 5.5） | Registrar 狀態機與測試（`c89f8c7`） |
+| 主代理 | Claude Code（Opus 5.5） | 合併後完整驗證、設計 §4.3 修訂、紀錄 |
+
+### 2.2 紅燈與綠燈證據摘要
+
+| 項目 | 紅燈 | 綠燈 |
+|---|---|---|
+| P4 active `dense_v1` 拒絕（關閉 W11 缺口） | 移除 hybrid 條件後 `DID NOT RAISE` | 通過 |
+| W7 Postflight 物件數 | 6 個測試失敗：改名後 Postflight 直接通過，沒有攔下 | 通過 |
+| W8 鎖序 | 被拒呼叫者得到 `('55P03', 2.009)`，期望 42501 且 1 秒內 | 通過；原本的 `pg_locks` 斷言不可行（錯誤時 PostgreSQL 會立即釋放鎖），改為驗證可觀察行為 |
+| P2 完整閉包（92 項） | 屬特徵化測試，首跑即綠；中和閉包 `EXISTS` 後 69 項失敗，其餘 23 項由其他獨立檢查擋下 | 通過 |
+| Q1 跨輪游標 | 4 輪後第 502 筆仍未登錄 | 2 輪內登錄 |
+| W4 唯讀掃描 | `['off'] == {'on'}` | 通過 |
+| `run_forever` | 尚未實作，9 個測試失敗 | 通過 |
+| U3／U4／P7／P8 | 已實作，以突變驗證：計數歸零、上限、永久 SQLSTATE、fatal 集合、翻頁條件、stop_event、游標重置、lock_timeout 30s、`uuid4` request_key 等皆會轉紅 | 通過 |
+
+### 2.3 合併後完整驗證（主代理）
+
+- 執行 `python scripts/testing/run_m2_05_postgres_isolated.py`，結束碼 0。
+  - Linux 單元：**188 passed，0 skipped**
+  - seed：1 passed
+  - PG 主階段：**164 passed**，0 skipped
+- 實作者 C 先前在執行時看到 2 個失敗，原因是當時 Registrar 檔案正由另一位實作者修改；合併後的最終版本已不再出現。
+
+### 2.4 設計變更
+
+- 設計 §4.3 新增「跨輪游標」（Q1）：本輪因達到批數上限而結束時，游標保留到下一輪；其他情況重置。
+- 已知限制：排在最前面、持續 `55P03` 的候選會因「連續 3 筆提早退避」而重置游標，屬於既定的退避語意。
+
+### 2.5 新增待辦
+
+- **W12**：P8 的「≤3 秒」是牆鐘時間斷言，實測約 2 秒多；在很慢的 CI 上可能偶發失敗，若出現再放寬餘裕並記錄。
+- **W13**：`vector_index.jobs` 有保護 trigger，P4「各種 job 狀態的既有 grant 不入列」只測了 pending；其他狀態需要經由正式 Worker 流程產生，留待 E 系列全鏈測試涵蓋。
+
+### 2.6 實作後差異審查
+
+- 審查基準：`e90ee6e..`（本紀錄所在 commit）。結果見下一節。
