@@ -57,6 +57,7 @@ MAX_MANIFEST_BYTES = 65536
 LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '2000ms'"
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '5000ms'"
 DEFAULT_MAX_DRAIN_BATCHES = 10
+MAX_DRAIN_BATCHES_LIMIT = 1000
 COOLDOWN_MAX_ENTRIES = 10_000
 COOLDOWN_MAX_SECONDS = 60.0
 CONSECUTIVE_LOCK_TIMEOUT_LIMIT = 3
@@ -554,6 +555,9 @@ class VectorJobRegistrar:
         rng: Any = None,
     ) -> None:
         _assert_safe_engine(db_engine)
+        # <=0 會讓 run_once 不掃描也不報錯而悄悄空轉；上限避免單輪無界排空。
+        if type(max_drain_batches) is not int or not 1 <= max_drain_batches <= MAX_DRAIN_BATCHES_LIMIT:
+            raise UnsafeWorkerConfiguration("max_drain_batches out of range")
         self._engine = db_engine
         self._config = config
         self._max_drain_batches = max_drain_batches
@@ -625,6 +629,10 @@ class VectorJobRegistrar:
         """
         with self._engine.begin() as db:
             db.exec_driver_sql("SET TRANSACTION READ ONLY")
+            # 函式內的 SET LOCAL statement_timeout 對當次呼叫不生效（0024 註解），上限必須由呼叫端
+            # 在交易開頭設定；即使外部注入的 Engine 沒帶 connect_args.options 也受 2s／5s 約束。
+            db.exec_driver_sql(LOCK_TIMEOUT_SQL)
+            db.exec_driver_sql(STATEMENT_TIMEOUT_SQL)
             return self._call_list_candidates(db, self._config.batch_size, cursor[0], cursor[1])
 
     # -- 單筆登錄 ------------------------------------------------------------

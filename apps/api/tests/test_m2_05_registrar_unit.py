@@ -1007,3 +1007,62 @@ def test_run_forever_sleep_is_interruptible_by_real_stop_event():
     r = SetsStop([], poll=300.0, rng=_HiRng())
     r.run_forever(stop)  # 若改用 time.sleep 會卡 345 秒
     assert r.calls == 1 and r.disposed == 1
+
+
+# ---------------------------------------------------------------- M2-05-2 審查補正（TDD）
+
+
+class _RecordingDb:
+    """只記錄語句的假連線：驗證交易內實際送出的 SQL 順序，不需資料庫。"""
+
+    def __init__(self, log):
+        self._log = log
+
+    def exec_driver_sql(self, sql, *a, **kw):
+        self._log.append(sql)
+
+    def execute(self, statement, *a, **kw):
+        self._log.append(str(statement))
+        return SimpleNamespace(all=lambda: [])
+
+
+class _RecordingEngine:
+    def __init__(self):
+        self.statements = []
+
+    def begin(self):
+        log = self.statements
+
+        class _Tx:
+            def __enter__(self_inner):
+                return _RecordingDb(log)
+
+            def __exit__(self_inner, *exc):
+                return False
+
+        return _Tx()
+
+
+def test_scan_transaction_sets_per_transaction_lock_and_statement_timeouts():
+    """審查 M2-05-D01（資安）：掃描交易與登錄交易一樣需要每交易逾時（設計 §1.3 雙層逾時）。
+
+    函式內的 SET LOCAL statement_timeout 對當次呼叫不生效（0024 W6 註解），外部注入、沒帶
+    connect_args.options 的 Engine 在掃描時就沒有語句上限，且全程持有共享 advisory lock。
+    """
+    cfg = reg.RegistrarConfig(database_url=URL, model_spec_hash=VECTOR_HASH)
+    registrar = reg.VectorJobRegistrar(_engine(), cfg)
+    recorder = _RecordingEngine()
+    registrar._engine = recorder
+    registrar._scan((None, None))
+    assert recorder.statements[0] == "SET TRANSACTION READ ONLY"
+    assert reg.LOCK_TIMEOUT_SQL in recorder.statements[1:3]
+    assert reg.STATEMENT_TIMEOUT_SQL in recorder.statements[1:3]
+    assert "list_initial_candidates" in recorder.statements[3]
+
+
+@pytest.mark.parametrize("value", [0, -1, 1001])
+def test_constructor_rejects_out_of_range_max_drain_batches(value):
+    """審查 M2-05-2-D04（架構）：<=0 會讓 run_once 不掃描也不報錯而悄悄空轉，必須在建構時拒絕。"""
+    cfg = reg.RegistrarConfig(database_url=URL, model_spec_hash=VECTOR_HASH)
+    with pytest.raises(reg.UnsafeWorkerConfiguration):
+        reg.VectorJobRegistrar(_engine(), cfg, max_drain_batches=value)

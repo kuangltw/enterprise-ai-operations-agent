@@ -9,10 +9,12 @@ test_m2_05_candidates_postgres.py 重用，不在此重複定義。
 """
 
 import os
+import re
 import secrets
 import threading
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -114,6 +116,52 @@ def test_a1_closure_violation_is_denied_while_clean_registrar_passes(logins, nam
 
 def test_a1_protected_table_list_has_26_distinct_entries():
     assert len(set(PROTECTED_TABLES)) == 26
+
+
+def _protected_value_lists_in_0024():
+    """擷取 0024 SQL 中所有「連續 10 行以上以 ('schema', 'relation') 開頭」的 VALUES 清單。"""
+    sql = Path("migrations/versions/0024_vector_initial_candidates.sql").read_text(encoding="utf-8")
+    pair = re.compile(r"^\s*\('(\w+)',\s*'(\w+)'\)")  # 不錨定行尾：最後一列後可能緊接 ") AS ..."
+    runs, current = [], []
+    for line in sql.splitlines():
+        m = pair.match(line)
+        if m:
+            current.append(m.groups())
+        else:
+            if len(current) >= 10:
+                runs.append(current)
+            current = []
+    return runs
+
+
+def test_0024_protected_lists_are_identical_to_a1():
+    """審查 M2-05-2-D02／M2-05-D03：函式閉包、Postflight 計數、Postflight 零權限三份手寫清單必須一致。
+
+    W7 的計數斷言只能抓到物件改名或遺失，抓不到「三份清單內容不同」；只改其中一份會讓
+    Postflight 或函式在沒有測試失敗的情況下悄悄變弱。
+    """
+    runs = _protected_value_lists_in_0024()
+    assert len(runs) == 3
+    for run in runs:
+        assert len(run) == 26 and set(run) == set(PROTECTED_TABLES)
+
+
+@pytest.mark.parametrize("grant_to_mid", [
+    "ALTER ROLE {mid} CREATEROLE",
+    "GRANT agent_runtime TO {mid} WITH ADMIN OPTION",
+], ids=["mid_createrole", "mid_admin_option_on_agent_runtime"])
+def test_violation_on_intermediate_role_in_transitive_closure_is_denied(logins, grant_to_mid):
+    """審查 M2-05-D02（資安）：違規放在遞移閉包的中間角色上也必須被擋。
+
+    角色屬性與 admin_option 不會隨繼承顯現在登入角色本身，只有展開閉包（session_user 與其
+    MEMBER 角色）才能抓到；若閉包條件退化成只檢查 session_user，本測試必須轉紅。
+    """
+    role, engine = logins.registrar()
+    assert _list(engine, tenant_id=uuid.uuid4()) == []
+    mid, _ = logins.role(login=False)
+    logins.exec(grant_to_mid.format(mid=mid))
+    logins.exec(f"GRANT {mid} TO {role}")
+    _expect_denied(engine, "42501", tenant_id=uuid.uuid4())
 
 
 def test_caller_without_isolated_schema_usage_still_lists_without_false_denial(admin, logins, tenant):
