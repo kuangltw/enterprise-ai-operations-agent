@@ -1,0 +1,126 @@
+# M2-05 實作紀錄（決策、測試證據、流程偏差與待辦）
+
+- 工作分支：`dev/m2-05`；設計依據：[M2-05-DESIGN.md](../../development/M2-05-DESIGN.md) v3.1（第 3 輪 PASS，見 [DESIGN_REVIEW_LOG.md](DESIGN_REVIEW_LOG.md) §8）。
+- 授權：使用者於 2026-12-07 授權主代理持續推進至完成，或週額度剩 ≤41% 時停止；本地 commit 由主代理自行決定。過程需留下審查紀錄、報告與決策，供事後檢討。
+
+## 1. M2-05-1 Migration 與登錄核心
+
+### 1.1 分工
+
+| 角色 | 執行者 | 產出 |
+|---|---|---|
+| 主代理 | Claude Code（Opus 5.5） | 派工、整合測試 `test_m2_05_registrar_postgres.py`、突變紅燈驗證、紀錄 |
+| implementer A | Claude 子代理（Sonnet 5.5） | `0024_vector_initial_candidates.{py,sql}`、`test_m2_05_candidates_postgres.py`、`scripts/testing/run_m2_05_postgres_isolated.py` |
+| implementer B | Claude 子代理（Sonnet 5.5） | `src/vector_job_registrar.py`、`test_m2_05_registrar_unit.py` |
+
+兩位實作者寫入的檔案互不重疊，且皆未 commit。
+
+### 1.2 流程偏差：測試非先行（TDD）
+
+- **事實**：M2-05-1 派工時沒有要求 TDD。兩位實作者都是程式與測試一起寫，主代理補的整合測試也是首跑即綠燈，因此**沒有紅燈證據**。
+- **使用者指示（2026-12-07）**：依 `agent-skills`（`using-agent-skills`）流程使用技能並遵守 TDD；派工時要求子代理先讀 `using-agent-skills`。M2-05-2 起改為紅燈→綠燈→重構，回報須附紅燈的失敗輸出。
+- **補救**：用突變補紅燈證據，也就是故意把關鍵行為改壞，確認測試會失敗，事後還原並以內容比對確認一致。
+
+| 突變 | 對象 | 結果 |
+|---|---|---|
+| M1 request_key 命名空間改版 | Registrar | 紅燈（2 failed） |
+| M2 不檢查 `pool.echo` | Registrar | 紅燈（1 failed） |
+| M3 `TENANT_ID` 空字串視為未設 | Registrar | 紅燈（1 failed） |
+| M4 `55P03` 不歸為鎖逾時 | Registrar | 紅燈（3 failed） |
+| M5 `DBAPIError` 子類不歸單筆暫時性 | Registrar | 紅燈（3 failed） |
+| S1 已有授權仍列為候選 | 0024 SQL | 紅燈（`assert [...] == []`） |
+| S2 閉包檢查漏掉 retired View | 0024 SQL | 紅燈（`DID NOT RAISE`） |
+| S3 不強制 `hybrid_v1` | 0024 SQL | **綠燈：測試沒抓到**。缺少 active `dense_v1` 案例，於 M2-05-2 以 P4 的紅燈測試補上 |
+
+S1～S3 在同一次隔離執行中同時套用，共 3 failed、38 passed；結束後 SQL 檔的位元組比對與原檔一致。
+
+### 1.3 測試結果（候選版本，SHA-256 固定於審查任務）
+
+- `python scripts/testing/run_m2_05_postgres_isolated.py`（PostgreSQL 16 一次性容器，先升到 0023 建立存量資料，再升到 0024）：seed 階段 1 passed；主階段 **41 passed, 0 skipped**，結束碼 0。
+- `pytest tests/test_m2_05_registrar_unit.py`（Windows 本機）：**123 passed, 2 skipped**。
+  - skipped 原因：Windows 沒有建立 symlink 的權限，改以 monkeypatch 覆蓋這條分支；Windows 沒有 `O_NOFOLLOW`，POSIX 分支要在 Linux 補驗，見待辦 W1。
+- 完整預設套件在 Windows 本機有既有失敗（`fcntl` 缺模組、未設 `DATABASE_URL`），排除 M2-05 測試檔後失敗數不變，與本次無關。完整基準要在 Linux 或 CI 取得，見待辦 W2。
+
+### 1.4 實作決策與偏離（待審查判定）
+
+| 編號 | 內容 | 理由 |
+|---|---|---|
+| I1 | `_assert_safe_engine` 允許 `echo`／`pool.echo` 為 `None` | SQLAlchemy 2.1.8 未設定時就是 `None`（等同關閉）；`True` 與 `"debug"` 仍會被拒；`build_registrar_engine` 也明確傳入 `False` |
+| I2 | 0024 先檢查參數（22023），再檢查閉包（42501） | 與既有 `accept_internal` 的順序一致；沒有 EXECUTE 權限的呼叫者，仍會先被 PostgreSQL 的權限檢查擋下 |
+| I3 | 函式內的 `SET LOCAL` 逾時會延續到呼叫者的交易結束 | 符合設計與既有模式；Registrar 的掃描使用獨立交易，因此不受影響 |
+| I4 | 孤兒列以超級使用者直接 INSERT 模擬 | `accepted` 有 FK 與保護 trigger，無法用合法流程造出孤兒列 |
+| I5 | 設計 v3 提到的 `storage_key_state` 在現行 schema 不存在 | 測試改用 `upload_operation` 當作白名單以外的欄位；檢查本身由 `pg_attribute` 動態取得欄位，不受欄名影響 |
+| I6 | 單元測試只用 stub 驗證 `run_once` 控制流程，實際行為由主代理的 PG 整合測試驗證 | 經真實資料庫驗證 `verify_ready`、`run_once` 登錄 2 筆並收斂、未登錄模型與超級使用者登入都會被拒 |
+
+### 1.5 待辦（不阻斷）
+
+- **W1**：Manifest 的 POSIX 分支（`O_NOFOLLOW`）要在 Linux 實跑，M2-05-2 時在隔離容器內執行單元測試補驗。
+- **W2**：完整預設套件在 Linux 的無失敗基準。M2-05-3 最終驗收時在隔離容器內執行。
+- **W3**：隔離腳本失敗時，`CalledProcessError` 會把含拋棄式隨機密碼的 docker 指令印到輸出。嚴重度待資安審查判定。
+
+### 1.6 實作後差異審查（Claude 唯讀備援，同模型獨立審查（備援），Opus 5.5）
+
+- 候選版本：7 個未提交的新檔，以 SHA-256 固定。兩位審查者在開始與結束時都核對 7/7 OK，HEAD 為 `8b44efe`。
+- 兩位審查者都回報：`agent-skills:using-agent-skills` 被權限規則擋下（Skill execution blocked by permission rules），只改載入 `code-review-and-quality`／`security-and-hardening`。這件事會回報給使用者，主代理不自行修改權限設定。
+
+| 角色 | 首審結論 | P0/P1/P2/P3 |
+|---|---|---|
+| `architect` | FAIL（只差驗收證據，程式碼本身沒有 P0～P2） | 0 / 0 / 1（D1） / 6（D2～D7） |
+| `security-auditor` | PASS | 0 / 0 / 0 / 2（S01、S02），另有疑慮 5 項 |
+
+三項已知偏離（I1 `echo` 為 None、I3 `SET LOCAL` 延續到交易結束、I2 參數檢查先於閉包檢查）經 architect 判定全部可以接受。
+
+### 1.7 缺陷處置（TDD）
+
+| 編號 | 處置 | 紅燈與綠燈證據 |
+|---|---|---|
+| D1（P2）POSIX manifest 分支沒有在 Linux 實跑 | 隔離腳本改成先在 Linux 容器內跑單元測試 | Linux 單元測試 **128 passed，0 skipped**；seed 1 passed；PG 主階段 41 passed；結束碼 0 |
+| D2（P3）洩漏斷言恆真 | 測試改用 `_SecretOrig`，讓秘密字串真的出現在例外內容中 | 突變（在日誌寫入 `str(exc)`）後測試失敗；還原後檔案比對一致 |
+| S02（P3）INFO 等級會記錄 SQL 文字 | `_assert_safe_engine` 從 INFO 起就拒絕 | 先新增 3 個測試確認紅燈（3 failed），修正後轉綠（126 passed） |
+| S01（P3）docker argv 含密碼 | 密碼改放在 docker CLI 的環境變數中，argv 只帶變數名 | 靜態確認 argv 不再出現 `pg_pass`；完整執行成功 |
+| D4（P3）以位置取 `row[2]` | 改用 `row.outcome` 具名存取 | 屬重構；PG 整合測試 41 passed 保護 |
+| D5（P3）TODO 工作包標錯 | `run_forever` 改標 M2-05-2，CLI 標 M2-05-3；並註明 CLI 須把 sqlalchemy logger 設為 WARNING | 純註解 |
+
+### 1.7.1 architect 差異複驗：PASS（同模型獨立審查（備援））
+
+- D1、D2、D4、D5 皆 VERIFIED；S01、S02 的修正沒有新增 P0～P2；D3、D6、D7 維持 P3 待辦。
+- 複驗時的候選雜湊（SHA-256）：
+
+| 檔案 | SHA-256 |
+|---|---|
+| `0024_vector_initial_candidates.py` | `3a16423d…f546eac` |
+| `0024_vector_initial_candidates.sql` | `9b9dea8e…62be0203` |
+| `vector_job_registrar.py` | `a89e4ddc…5d873fed` |
+| `test_m2_05_candidates_postgres.py` | `f9547c55…adb9a2b9` |
+| `test_m2_05_registrar_postgres.py` | `03c1098b…5f148884` |
+| `test_m2_05_registrar_unit.py` | `f4de63c1…8459210d` |
+| `run_m2_05_postgres_isolated.py` | `5aa623d1…8904254` |
+
+- **證據對應最終版本**：審查者對日誌開頭兩個雜湊提出疑問，查證後是 docker `network create` 與 `run -d` 印出的網路 ID 和容器 ID。所有候選檔案最後修改於 12:55:24 之前，日誌寫完時間為 12:55:44；隔離執行是在最後一次修改之後才啟動，因此測試的是最終版本。
+- 證據：原始日誌 `docs/reviews/m2-05/evidence/m2-05-1-isolated-run.log` 只保留在本機（`.gitignore` 排除 `*.log`，依專案規則不提交 Log），已確認不含密碼。關鍵輸出摘錄：
+  ```text
+  128 passed in 0.49s                       # Linux 單元測試，0 skipped
+  1 passed, 38 deselected in 0.36s          # seed（0023 存量資料）
+  Running upgrade 0023_m2_04_hybrid_and_search -> 0024_vector_initial_candidates
+  41 passed, 1 deselected in 7.02s          # PG 主階段
+  ```
+  - 指令：`python scripts/testing/run_m2_05_postgres_isolated.py`
+  - 環境：Docker Engine 29.9.3、`postgres:16-alpine`、`python:3.12-slim`
+  - 結束碼 0；單元測試 128 passed，0 skipped；seed 1 passed；PG 主階段 41 passed
+  - 提交後對應的 commit 見 PROGRESS 與 CURRENT_STATE 的紀錄
+
+### 1.8 待辦（不阻斷，後續處理）
+
+| 編號 | 內容 | 預定處理 |
+|---|---|---|
+| W1 | ~~POSIX manifest 分支在 Linux 補驗~~ | 已由 D1 關閉 |
+| W2 | 完整預設套件在 Linux 的無失敗基準 | M2-05-3 最終驗收 |
+| W3 | ~~隔離腳本 argv 含密碼~~ | 已由 S01 關閉；既有的 `run_vector_e2e_isolated.py` 等腳本有同樣寫法，另列 W10 |
+| W4（D3） | 掃描交易加 `SET TRANSACTION READ ONLY` 作縱深防禦 | M2-05-2，先寫測試 |
+| W5（D6） | 候選查詢在百萬級 completed 存量時為 O(N)，可能觸發 57014 而無限退避 | 部署前以預期資料量執行 `EXPLAIN (ANALYZE, BUFFERS)`；資料量需專案負責人提供 |
+| W6（D7） | 函式內的 `SET LOCAL statement_timeout` 對當次呼叫不生效；實際上限來自連線層設定 | M2-05-2 補函式註解 |
+| W7（資安疑慮 1） | 受保護物件用 `JOIN (VALUES …)` 比對，物件不存在時會被靜默略過 | Postflight 加「解析物件數 = 26」斷言；0023 `scope()` 有同樣問題，列為跨 Migration 強化項目 |
+| W8（資安疑慮 2） | 共享 advisory lock 在閉包檢查之前就取得 | M2-05-2 改到閉包檢查之後（需新的 Migration 或在 0024 定版前調整，屆時評估） |
+| W9（資安疑慮 3～5） | POSIX manifest 未加 `O_NONBLOCK`（遇到 FIFO 會卡住）；`pg_monitor`／`pg_signal_backend` 不在禁止清單；`sslmode` 未強制 | 設計層與部署審查（M2-05-3） |
+| W10 | 既有隔離腳本的 argv 也含拋棄式密碼 | 獨立衛生改善，不屬 M2-05 範圍 |
+| W11 | 角色閉包尚無完整矩陣測試；「不強制 `hybrid_v1`」的突變未被抓到 | M2-05-2 的 P2（完整）、P4，先寫紅燈測試 |
