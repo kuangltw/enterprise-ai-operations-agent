@@ -221,3 +221,49 @@ S1～S3 在同一次隔離執行中同時套用，共 3 failed、38 passed；結
 - **W14**：持續積壓時，視需要加入「連續 N 輪保留游標後強制從頭掃」。
 - **W15**：W8 閉包檢查與取鎖之間的時間差，視需要在取鎖後再檢查一次。
 - **W16**：後續 Migration 改名或替換受保護物件時，必須重建或重新驗證 `list_initial_candidates`，並維持三份清單一致。
+
+## 3. M2-05-3 部署接線與全鏈驗證
+
+### 3.1 分工與產出
+
+| 項目 | 執行者 | commit |
+|---|---|---|
+| E1／E2 全鏈測試（`test_m2_05_full_chain.py`） | 主代理 | `b271435` |
+| CLI、`docker-compose.workers.yml`、`.env.example`、U5 測試 | implementer（Sonnet 5.5，TDD） | `3a4df15` |
+
+### 3.2 TDD 與驗證證據
+
+- **U5**
+  - 紅燈：實作前 13 個測試失敗，原因是 `main` 不存在、`.env.example` 缺鍵。
+  - 綠燈：開啟 `RUN_M2_05_COMPOSE_TESTS=1` 後 16 passed、0 skipped；加上 Registrar 單元測試共 206 passed。
+  - 突變：分別拿掉 logger 壓低、dispose、Compose `read_only`，每一種都有對應測試轉紅。
+- **容器實測（主代理）**：以 `--read-only --user 65532:65532 --cap-drop ALL --network none` 啟動實際建置的 `apps/api` 映像，執行 `python -m src.vector_job_registrar --once`。
+  - CLI 正常載入並執行。
+  - 連不到資料庫時只輸出 `CRITICAL … cause=OperationalError sqlstate=None` 與 `registrar_fatal cause=UnsafeWorkerConfiguration`。
+  - URL 中的假密碼在輸出中出現 0 次，也沒有 traceback。
+  - 探測映像已移除。
+- **E1／E2**：在 WSL D 環境執行。環境由 `~/m204d/up.sh` 建立一次性容器，Migration 升級到 `0024_vector_initial_candidates`。
+  - 結果：2 passed（E1 20.1 秒、E2 13.1 秒）。
+  - 測試把 `Pipeline.register_vector_job` 替換為立即失敗，確保登錄只來自產品 Registrar。
+  - E1 有前置斷言：解析完成後、Registrar 執行前，該版本沒有任何登錄。
+  - E2 突變：讓 Registrar 忽略 `tenant_id`（第 616 行改為 `None`）後，E2 轉紅；已還原並確認與 commit 一致。
+- **回歸（E2 要求）**
+  - `m2_04_d_pipeline.py` 與 `main` 相同（`git diff --quiet main`）。
+  - M2-04-D D1 全鏈測試 **6 passed**（同一個 D 環境，含 0024）。
+- **W2 Linux 預設套件基準**：在 WSL venv 中清除整合旗標後執行。
+  - 結果：**776 passed、564 skipped、0 failed**。
+  - skipped 都是需要旗標才會執行的整合測試。
+  - **W2 關閉。**
+
+### 3.3 決策
+
+- **I7**：`docker-compose.workers.yml` **不設 `restart`**。implementer 原本加了 `unless-stopped`，主代理移除。
+  - 理由：致命錯誤（設定錯誤、權限撤銷、未登錄的模型）以非零碼退出就是 Fail-Closed，自動重啟只會讓它反覆嘗試。
+  - 暫時性錯誤已由 `run_forever` 內部退避處理。
+- **I8**：容器只支援 `MODEL_SPEC_HASH`，不注入 `MODEL_MANIFEST_PATH`，因為目前沒有掛載 manifest 的 volume 設計。程式本身仍支援 manifest。
+- **I9**：`read_only`、`cap_drop`、`no-new-privileges` 是 implementer 主動加上的加固項目，主代理已實測容器能在這些限制下執行，予以採納。
+- **I10**：測試的假密碼常數 `leakpass-…` 被 Gitleaks 規則 `generic-api-key` 攔下。依規則改為執行時組合字串，沒有使用 `--no-verify`。
+
+### 3.4 待辦
+
+- **W17**：部署時要限定單一租戶，需要由部署者以 override 覆寫 Compose 並注入 `VECTOR_REGISTRAR_TENANT_ID`；若要用 manifest，則需要另補 volume 設計。這兩項都列入部署前待辦。
