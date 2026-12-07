@@ -183,6 +183,9 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
   - API 執行環境中 `ollama` 解析到同一私網位址；
   - 在目標環境以主機名路徑重跑 `tests/test_m2_04_c_ollama_real.py`（`OLLAMA_TEST_URL=http://ollama:11434`）通過；
   - 從私網以外的來源無法連到該埠。repo 的 Compose 目前沒有 Ollama 服務，部署方式須另行定義後再核對。
+- （M2-05，使用者 2026-12-07 決定，**正式部署阻斷條件**）W19：`vector-registrar` 改接 `internal: true`、只連 agent-db 的專用網路，於目標環境確認 Registrar 無法對外連線後才可部署。
+- （M2-05，使用者 2026-12-07 決定）W5：以預期 completed 存量執行 `vector_index.list_initial_candidates` 的 `EXPLAIN (ANALYZE, BUFFERS)`，確認單批查詢延遲在 `statement_timeout`（5 秒）內並有餘裕；資料量由專案負責人提供。
+- （M2-05，使用者 2026-12-07 決定，依部署模式處理）W17：限定單一租戶時以 Compose override 注入 `VECTOR_REGISTRAR_TENANT_ID`；採 manifest 時另補 volume 設計；全租戶加 `MODEL_SPEC_HASH` 部署則不適用。
 ## 12. M2-04-B 單一 Hybrid Build 與知識檢索開發驗收
 
 **2026-12-05 開發驗收 PASS，專案負責人正式核准結案並放行 M2-04-C。** 驗收範圍 `3983717..7f8600d`（修正提交 `cb3f03b`、`7f8600d`），由未參與修正的 Codex 獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）判定 PASS；修正期間另經 hc Architect／Security Reviewer 三輪複驗（Security PASS、Architect CONDITIONAL PASS，P3 已處理）。[驗收紀錄](../development/M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。
@@ -196,4 +199,28 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 | Qdrant 主密鑰隔離 | 主密鑰僅存於獨立 Token Broker；三帳號（維運者／Broker／API）真實整合 2 次各 12 passed、0 skipped |
 
 限制：此結論不代表正式部署驗收，Broker 相關條件已列入上方[部署前必要驗收](#部署前必要驗收)。WSL2 時鐘倒退相關間歇失敗維持 P3 `Unreproduced / Tracked`；B2 未驗證 SIGKILL、lease 逾時回收與 systemd 重啟。M2-04-C（Ask、本機 Ollama、引用）依 [M2-04 驗收矩陣](../development/M2-04-ACCEPTANCE.md)開發，C／D 案例仍待執行。
+
+## 13. M2-05 向量工作自動登錄開發驗收
+
+**2026-12-07 開發驗收 PASS（同模型獨立審查（備援），列為限制），使用者 2026-12-07 核准開發結案**；核准範圍為開發結案，**不等同正式環境部署驗收**。使用者接受本次同模型獨立備援審查結果，不等待 Codex 跨模型審查。 驗收範圍至最終快照 `ff5ea0d`。依 M2-04 Known Issue [向量工作沒有產品呼叫端](../development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md) 的修正，新增獨立登錄 Worker（`VectorJobRegistrar`）。[實作與審查紀錄](../reviews/m2-05/IMPLEMENTATION_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-07-m2-05-向量工作自動登錄綁定程式快照-ff5ea0d)。
+
+| 開發驗收項目 | 已驗證成果 |
+|---|---|
+| 向量工作自動登錄 | `VectorJobRegistrar` 以專屬 `agent_runtime` 登入掃描候選並呼叫既有 `accept_initial`；E1／E2 在 WSL D 環境證明登錄只來自產品 Registrar |
+| 候選查詢與授權 | Migration `0024`：唯讀受控函式、完整遞移角色閉包、強制 `hybrid_v1`、Preflight／Postflight；PG 整合測試 166 passed、0 skipped |
+| 冪等、狀態機與失敗隔離 | 雙路徑 `replay`、錯誤分類與退避、跨輪游標、優雅停止；以突變驗證關鍵行為 |
+| 部署接線 | 獨立 `docker-compose.workers.yml`、CLI 去識別化；容器實測 `--read-only`、UID 65532、`--cap-drop ALL`、`--network none` |
+
+### 交付限制
+
+- **審查皆為同模型獨立審查（備援）**：Claude Opus 5.5 唯讀子代理，未參與實作；Codex 停用，未取得跨模型審查。
+- **P3 修正複驗**：`a0c69e8..ff5ea0d` 已由備援 reviewer 差異複驗（W18）PASS，修正全部 VERIFIED；另開 3 項 P3，N2 已修正，N3、N4 列為非阻斷待辦（W22、W23）。
+- **Linux 預設套件基準綁定 `3a4df15`**：776 passed、564 skipped、0 failed；未在 `ff5ea0d` 重跑。
+- **E1／E2 不是正式部署路徑**：在 WSL D 環境執行。正式部署路徑上傳 PDF 後自動建立向量工作的驗收，尚未於目標環境執行。
+- **部署前項目（使用者 2026-12-07 決定，已列入下方[部署前必要驗收](#部署前必要驗收)）**：
+  - **W19（正式部署阻斷條件）**：主 Compose 的 `internal` 網路是一般 bridge，Registrar 可對外連線。正式部署前必須改接 `internal: true`、只連 agent-db 的網路，未完成不得部署。
+  - **W5（正式部署前驗證項目）**：候選查詢在百萬級 completed 存量時為 O(N)。部署前以預期資料量執行 `EXPLAIN (ANALYZE, BUFFERS)`，資料量由專案負責人提供。
+  - **W17（依部署模式處理）**：部署時若限定單一租戶，以 override 注入 `VECTOR_REGISTRAR_TENANT_ID`；若改用 manifest，需另補 volume 設計。採全租戶與 `MODEL_SPEC_HASH` 的部署則不需處理。
+- **部署前必要驗收沿用既有清單**：見 [部署前必要驗收](#部署前必要驗收)（含 M2-03、M2-04 各項），未於目標環境執行。
+- 其餘非阻斷待辦（W 編號）見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1.8、§2.9、§3.4、§3.8。
 

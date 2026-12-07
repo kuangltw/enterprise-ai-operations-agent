@@ -1,0 +1,31 @@
+# M2-05-3：向量初始登錄器（Registrar）。與主檔分離，原因是 Compose 變數插值早於 profiles 過濾，
+# 若放進主檔，M1 CI 以 .env.example 執行 `docker compose config --quiet` 會因必填鍵為空而失敗。
+# 用法：docker compose -f docker-compose.yml -f docker-compose.workers.yml --profile workers up -d vector-registrar
+services:
+  vector-registrar:
+    profiles: ["workers"]
+    build:
+      context: ./apps/api
+    command: ["python", "-m", "src.vector_job_registrar"]
+    # 非 root 固定 UID；零 ports；唯讀根檔案系統與最小權限。
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      # 必填：缺少時 Compose 層即失敗。專屬受限 LOGIN，不得使用 API 或 migrate 的連線字串。
+      VECTOR_REGISTRAR_DATABASE_URL: ${VECTOR_REGISTRAR_DATABASE_URL:?請設定 VECTOR_REGISTRAR_DATABASE_URL（專屬受限登入）}
+      # 空字串視為未提供；Registrar 啟動時若 hash 與 manifest 皆缺會自行拒絕。
+      VECTOR_REGISTRAR_MODEL_SPEC_HASH: ${VECTOR_REGISTRAR_MODEL_SPEC_HASH:-}
+      VECTOR_REGISTRAR_POLL_INTERVAL_SECONDS: ${VECTOR_REGISTRAR_POLL_INTERVAL_SECONDS:-}
+      VECTOR_REGISTRAR_BATCH_SIZE: ${VECTOR_REGISTRAR_BATCH_SIZE:-}
+      VECTOR_REGISTRAR_MAX_BACKOFF_SECONDS: ${VECTOR_REGISTRAR_MAX_BACKOFF_SECONDS:-}
+      # 刻意不注入 VECTOR_REGISTRAR_TENANT_ID：鍵存在但為空會被拒絕，預設應為「全部有效租戶」。
+    depends_on:
+      agent-migrate:
+        condition: service_completed_successfully
+      agent-db:
+        condition: service_healthy
+    # 刻意不設 restart：致命錯誤（設定錯誤、權限撤銷）以非零碼退出即為 Fail-Closed，不應自動重啟反覆嘗試。
+    networks: [internal]

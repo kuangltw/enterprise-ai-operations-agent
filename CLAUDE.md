@@ -31,7 +31,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - 由 Claude Code 主動推送功能分支，建立指向 `main` 的正式 PR，並向使用者報告。
   - PR 描述包含：範圍、驗收結論與證據位置、審查（含備援標示）、Known Issue 與部署前待辦。
   - 合併仍由使用者親自執行。
-  - 若推送被 Hook（`~/.claude/hooks/guard-git-deploy.js`）擋下，回報使用者以 `! git push -u origin <分支>` 執行，推送完成後由 Claude Code 建立 PR。
+  - 推送時 Hook（`~/.claude/hooks/guard-git-deploy.js`）會跳出授權確認，使用者核准後才執行；使用者拒絕或無法跳出確認（例如子代理）時，回報使用者自行以 `! git push -u origin <分支>` 執行，推送完成後由 Claude Code 建立 PR。強制推送一律被 Hook 禁止。
 - 開始或恢復工作時依序讀取：`docs/development/CURRENT_STATE.md`（當前交接摘要）→ `docs/development/PROGRESS.md` → 任務相關的 `M2-04-*.md` 計畫／契約文件。
 
 ## 常用指令

@@ -1,5 +1,52 @@
 # 驗收證據索引
 
+## 2026-12-07 M2-05 向量工作自動登錄（綁定程式快照 `ff5ea0d`）
+
+設計見 [M2-05-DESIGN](M2-05-DESIGN.md)，實作與審查紀錄見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1～§3。本節為 M2-05-3 提交前的最終快照（`ff5ea0d` 的工作樹）證據。
+
+### 1. 執行環境與方式
+
+- PG 隔離（`python scripts/testing/run_m2_05_postgres_isolated.py`）：Docker 一次性容器，PostgreSQL 16（`postgres:16-alpine`），先升到 `0023` 建立存量資料，再升到 `0024_vector_initial_candidates`；Linux 單元測試在隔離容器內執行。結束碼 0。
+- Windows 本機：單元測試與 CLI 測試，設定 `RUN_M2_05_COMPOSE_TESTS=1`。
+- WSL D 環境：`bash ~/m204d/up.sh` 建立一次性 tmpfs 容器（Migration head 含 `0024`），接著 `. ~/m204d/denv.sh`，再執行 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py`（同一個 session）。
+- Linux 預設套件：WSL venv 中清除整合旗標後執行；綁定 `3a4df15` 階段（見 §4）。
+
+### 2. 結果
+
+| 項目 | 結果 |
+|---|---|
+| PG 隔離 Linux 單元 | 193 passed，0 skipped |
+| PG 隔離 seed（0023 存量） | 1 passed |
+| PG 隔離主階段（0024） | 166 passed，0 skipped，結束碼 0 |
+| Windows 單元加 CLI（`RUN_M2_05_COMPOSE_TESTS=1`） | 212 passed、2 skipped（既有 symlink 與 Windows 平台案例） |
+| WSL D：M2-04-D D1 全鏈 | 6 passed |
+| WSL D：M2-05 E1、E2 全鏈 | 2 passed（E1 20.1 秒、E2 13.1 秒，依 `b271435` 階段紀錄） |
+| WSL D 同一 session 合計 | **8 passed** |
+| Linux 預設套件 | 776 passed、564 skipped、0 failed（`3a4df15` 階段） |
+
+- skipped 為需要整合旗標才會執行的測試。
+- E1 含前置斷言：解析完成後、Registrar 執行前，該版本沒有任何登錄。E2 以 `Pipeline.register_vector_job` 立即失敗的替身確保登錄只來自產品 Registrar。
+- `m2_04_d_pipeline.py` 與 `main` 相同（`git diff --quiet main`），未修改 M2-04-D 既有測試。
+
+### 3. 容器實測（主代理）
+
+- 映像：實際建置的 `apps/api`。啟動參數 `--read-only --user 65532:65532 --cap-drop ALL --network none`，執行 `python -m src.vector_job_registrar --once`。
+- 結果：CLI 正常載入並執行；連不到資料庫時只輸出 `CRITICAL … cause=OperationalError sqlstate=None` 與 `registrar_fatal cause=UnsafeWorkerConfiguration`；假密碼在輸出中出現 0 次；沒有 traceback。
+- 探測映像已移除。來源未記錄此次的結束碼，綁定 `3a4df15` 階段。
+
+### 4. 證據範圍與限制
+
+- `ff5ea0d` 快照重跑了 PG 隔離、Windows 單元加 CLI，以及 WSL D 的 8 項全鏈；Linux 預設套件的 776 passed 綁定 `3a4df15`，未在 `ff5ea0d` 重跑。
+- E1、E2 在 WSL D 環境執行，不是正式部署路徑。
+
+### 5. 突變證據摘要
+
+完整紅綠與突變表見 IMPLEMENTATION_LOG §1.2、§1.7、§2.2、§2.7、§3.2、§3.6。摘要如下：
+
+- M2-05-1：Registrar 突變 M1～M5 紅燈；0024 突變 S1、S2 紅燈；S3（不強制 `hybrid_v1`）首輪綁定未抓到，M2-05-2 以 P4 紅燈測試補上。同次隔離執行中 S1～S3 同時套用為 3 failed、38 passed，還原後 SQL 位元組比對一致。
+- M2-05-2：P4 紅燈（`DID NOT RAISE`）、W7 紅燈（6 failed）、W8 紅燈（`55P03`）、P2 閉包中和後 69 項失敗、Q1 跨輪游標紅燈、W4 紅燈、`run_forever` 首跑 9 failed；U3、U4、P7、P8 突變皆轉紅。P3 修正（D01、D04、D02、資安 D02）各有紅綠證據。
+- M2-05-3：U5 實作前 13 failed，實作後 16 passed；拿掉 logger 壓低、dispose、Compose `read_only` 各自轉紅。E2 突變（Registrar 忽略 `tenant_id`）使 E2 轉紅。N1、架構 D01、D02、D03、D04 皆有紅綠證據。
+
 ## 2026-12-06 dev/m2-04 commit 訊息改寫與雜湊對照
 
 使用者核准將分支中 commit 訊息的對話稱呼改為中性用語（`git filter-branch --msg-filter`，只改訊息）。範圍是 `0baabae` 起的 22 筆 commit；每筆的 tree、作者與時間皆不變（逐筆核對 0 筆不符），程式內容零差異。
