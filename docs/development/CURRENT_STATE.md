@@ -2,7 +2,7 @@
 
 ## M2-05 向量工作自動登錄（2026-12-07 交接，分支 `dev/m2-05`，HEAD 見 `git log`）
 
-- **進度：M2-05-0～M2-05-3 開發與審查完成，尚未結案。** 下一步是 M2-05-4：更新 PROGRESS、TEST_EVIDENCE、ACCEPTANCE，關閉 Known Issue [向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)，再由使用者核准結案。依 CLAUDE.md，結案核准後推送分支並開 PR。
+- **進度：M2-05 開發結案（使用者 2026-12-07 核准，不等同正式環境部署驗收）。** M2-05-0～M2-05-4 完成；Known Issue [向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md) 已關閉；結案文件見 [ACCEPTANCE §13](../testing/ACCEPTANCE.md#13-m2-05-向量工作自動登錄開發驗收)、PROGRESS、TEST_EVIDENCE。分支 `dev/m2-05` 推送並建立指向 `main` 的 PR，合併由使用者執行。
 - **設計與審查**：設計見 [M2-05-DESIGN.md](M2-05-DESIGN.md)（v3.1 與 M2-05-2 修訂）。審查與決策紀錄見 `docs/reviews/m2-05/DESIGN_REVIEW_LOG.md`、`docs/reviews/m2-05/IMPLEMENTATION_LOG.md`（§1～§3，含 TDD 紅綠證據、決策 I1～I10、待辦 W1～W21）。
   - 所有審查都由 Claude 唯讀備援執行，標示為「同模型獨立審查（備援）」，因為 Codex 停用。
   - 各階段 architect 與 security-reviewer 都判定 PASS，P0～P2 皆為 0。
@@ -14,7 +14,7 @@
   - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
 - **待處理**
   - W18 已完成：備援差異複驗 PASS，修正全部 VERIFIED（IMPLEMENTATION_LOG §3.9）。
-  - 部署前待辦：W17（租戶限定與 manifest volume）、W19（registrar 專用 `internal: true` 網路）。
+  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 為正式部署阻斷條件**（registrar 專用 `internal: true` 網路）；W5 為部署前驗證項目（預期資料量 EXPLAIN）；W17 依部署模式處理（租戶限定與 manifest volume）。
   - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
 - **流程約定（使用者 2026-12-07）**
   - 週額度剩下 41% 以下就停止並交接。

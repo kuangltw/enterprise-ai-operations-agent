@@ -1323,9 +1323,9 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 未完成：D25、D17～D20 備援複驗；最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
 - （更新 2026-12-06）R22～R30 完成：D17～D20、D25、D26 驗證；舊待審 R01～R04、R15 取代（補登 D27～D33 並驗證），R14 取消；D30 補單元測試（`84545de`）；D34（P3）使用者接受風險。run11／regress9（`f024036`）為最終證據。`accept --final` 因工具證據失效規則無法完成，改以[替代驗收](M2-04-D-ALTERNATIVE-ACCEPTANCE.md)完成，結論 CONDITIONAL PASS。未完成：部署前必要驗收；分支未推送、未開 PR。
 
-## 2026-12-07 M2-05 向量工作自動登錄（開發與審查完成，待使用者核准結案）
+## 2026-12-07 M2-05 向量工作自動登錄（使用者核准開發結案）
 
-- **狀態：開發與審查完成，待使用者核准結案。** 尚未推送、未開 PR、未合併、未部署。依 CLAUDE.md，結案核准後才由 Claude Code 推送 `dev/m2-05` 並建立指向 `main` 的正式 PR。
+- **狀態：使用者 2026-12-07 核准開發結案（不等同正式環境部署驗收）。** 接受同模型獨立備援審查結果，不等待 Codex。Known Issue 已關閉。依 CLAUDE.md 推送 `dev/m2-05` 並建立指向 `main` 的正式 PR，合併由使用者執行。部署前：W19 為正式部署阻斷條件、W5 為部署前驗證項目、W17 依部署模式處理；其餘非阻斷待辦保留紀錄，不擴大本次範圍。
 - **範圍**：解決 [M2-04 向量工作登錄沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。採獨立登錄 Worker 方案（選項 B）：`VectorJobRegistrar`（`apps/api/src/vector_job_registrar.py`）以專屬 `agent_runtime` 登入掃描「解析完成、無向量工作」的版本，再呼叫既有 `vector_index.accept_initial`。新增 Migration `0024_vector_initial_candidates`（唯讀受控函式 `vector_index.list_initial_candidates` 與 3 個查詢索引）與獨立的 `docker-compose.workers.yml`。不修改主 `docker-compose.yml`、既有 Worker 隔離邊界與既有授權函式。設計見 [M2-05-DESIGN](M2-05-DESIGN.md)，規劃見 [M2-05-PLAN](M2-05-PLAN.md)。
 - **工作包與提交**：
 

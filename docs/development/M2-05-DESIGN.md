@@ -3,7 +3,7 @@
 - **狀態：設計 v3.1（v3 精簡版）——第 3 輪差異覆審 architect、security 皆 PASS（同模型獨立審查（備援）），已補正審查提出的 P3；M2-05-0 設計放行，尚未實作**，工作分支 `dev/m2-05`。
 - **來源缺陷**：[M2-04 向量工作登錄沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)（部署前阻斷，建議 P2）。
 - **關聯文件**：[M2-05 規劃](M2-05-PLAN.md)、[設計審查與決議歸檔](../reviews/m2-05/DESIGN_REVIEW_LOG.md)、[M2-03 I/O 契約](M2-03-IO-CONTRACT.md)、[部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收)。
-- **實作狀態**：本文所述 Migration `0024_vector_initial_candidates`、`vector_index.list_initial_candidates`、`apps/api/src/vector_job_registrar.py`、`docker-compose.workers.yml` 與測試均為**規劃中**；`0012`–`0023`、`accept_initial`、兩支既有 Worker 為已實作現況。
+- **實作狀態**：本文所述 Migration `0024_vector_initial_candidates`、`vector_index.list_initial_candidates`、`apps/api/src/vector_job_registrar.py`、`docker-compose.workers.yml` 與測試均**已實作並測試**（M2-05-1～M2-05-3，2026-12-07 開發結案；部署前項目見 ACCEPTANCE §13）；`0012`–`0023`、`accept_initial`、兩支既有 Worker 為已實作現況。
 
 ## 0. 文件範圍與 v3.1 精簡說明
 

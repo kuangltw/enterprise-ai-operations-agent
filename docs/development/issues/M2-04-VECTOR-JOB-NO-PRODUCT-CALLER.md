@@ -1,6 +1,6 @@
 # M2-04 向量工作登錄沒有產品呼叫端
 
-- 狀態：**未解決（Known Issue）**，部署前阻斷。嚴重度依 R07 疑慮建議以 P2 追蹤；不是 M2-04-D 差異引入的缺陷。
+- 狀態：**已關閉（2026-12-07，M2-05 開發結案經使用者核准）**。原為未解決 Known Issue、部署前阻斷；正式部署驗收仍依 [ACCEPTANCE §13](../../testing/ACCEPTANCE.md#13-m2-05-向量工作自動登錄開發驗收) 的部署前項目（W19 為阻斷條件）。嚴重度依 R07 疑慮建議以 P2 追蹤；不是 M2-04-D 差異引入的缺陷。
 - 來源：M2-04-D 設計 §2 限制 4（v1 起揭露）；R07 FULL architect（同模型獨立審查，備援）疑慮 Q06 以 `grep` 確認 `apps/api/src` 沒有呼叫端。
 - 相關契約：[M2-03 I/O 契約](../M2-03-IO-CONTRACT.md)（`vector_index.accept_initial` 只授予 `agent_runtime`，由「持有 runtime DB 身分的可信程式」呼叫）。
 
@@ -33,7 +33,7 @@
 
 ## 處置（2026-12-07）
 
-- **狀態：已修正，待使用者核准結案後關閉。** 本問題尚未正式關閉，須待使用者核准 M2-05 結案。
+- **狀態：已關閉。** 使用者 2026-12-07 核准 M2-05 開發結案。開發結案不等同正式環境部署驗收。
 - **修正方式**：採獨立登錄 Worker 方案（選項 B）。`VectorJobRegistrar`（`apps/api/src/vector_job_registrar.py`）以專屬 `agent_runtime` 登入掃描「解析完成、無向量工作」的版本，呼叫既有 `vector_index.accept_initial`，冪等鍵為決定性 UUIDv5 推導的 `request_key`。候選查詢由 Migration `0024_vector_initial_candidates` 的唯讀受控函式提供。部署接線見獨立的 `docker-compose.workers.yml`。設計見 [M2-05-DESIGN](../M2-05-DESIGN.md)，結案狀態見 [M2-05 規劃](../M2-05-PLAN.md)。
 - **證據（綁定程式快照 `ff5ea0d`）**：
   - E1、E2 全鏈測試（`apps/api/tests/test_m2_05_full_chain.py`，commit `b271435`，E2 修正 `8262230`）：E1 前置斷言確認解析完成後、Registrar 執行前，該版本沒有任何登錄；測試把 `Pipeline.register_vector_job` 替換為立即失敗，確保登錄只來自產品 Registrar。
