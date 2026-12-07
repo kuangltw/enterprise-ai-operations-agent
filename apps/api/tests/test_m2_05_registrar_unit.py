@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from src import vector_job_registrar as reg
 from src.embedding_provider import ModelSpec
+from test_m2_05_matrix_postgres import PROTECTED_TABLES  # 單一來源；匯入不需 PG 旗標，只是不啟用其整合測試
 
 API_ROOT = Path(__file__).resolve().parents[1]
 URL = "postgresql+psycopg://u:p@127.0.0.1:1/x"
@@ -1066,3 +1068,38 @@ def test_constructor_rejects_out_of_range_max_drain_batches(value):
     cfg = reg.RegistrarConfig(database_url=URL, model_spec_hash=VECTOR_HASH)
     with pytest.raises(reg.UnsafeWorkerConfiguration):
         reg.VectorJobRegistrar(_engine(), cfg, max_drain_batches=value)
+
+
+# ---------------------------------------------------------------------------
+# 0024 三份手寫受保護清單一致性（靜態，不需任何旗標；路徑不依賴 cwd）
+# ---------------------------------------------------------------------------
+
+_SQL_0024 = Path(__file__).resolve().parents[1] / "migrations/versions/0024_vector_initial_candidates.sql"
+
+
+def _protected_value_lists_in_0024():
+    """擷取 0024 SQL 中所有「連續 10 行以上以 ('schema', 'relation') 開頭」的 VALUES 清單。"""
+    sql = _SQL_0024.read_text(encoding="utf-8")
+    pair = re.compile(r"^\s*\('(\w+)',\s*'(\w+)'\)")  # 不錨定行尾：最後一列後可能緊接 ") AS ..."
+    runs, current = [], []
+    for line in sql.splitlines():
+        m = pair.match(line)
+        if m:
+            current.append(m.groups())
+        else:
+            if len(current) >= 10:
+                runs.append(current)
+            current = []
+    return runs
+
+
+def test_0024_protected_lists_are_identical_to_a1():
+    """審查 M2-05-2-D02／M2-05-D03：函式閉包、Postflight 計數、Postflight 零權限三份手寫清單必須一致。
+
+    W7 的計數斷言只能抓到物件改名或遺失，抓不到「三份清單內容不同」；只改其中一份會讓
+    Postflight 或函式在沒有測試失敗的情況下悄悄變弱。
+    """
+    runs = _protected_value_lists_in_0024()
+    assert len(runs) == 3
+    for run in runs:
+        assert len(run) == 26 and set(run) == set(PROTECTED_TABLES)

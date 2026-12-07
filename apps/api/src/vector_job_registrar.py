@@ -81,7 +81,7 @@ class UnsafeWorkerConfiguration(RuntimeError):
 
 
 class RegistrarFatalError(RuntimeError):
-    """執行期遇到不可重試的系統性錯誤（權限、結構、認證）；``run_once`` 以此中止並由外部監管重啟。
+    """執行期遇到不可重試的系統性錯誤（權限、結構、認證）；``run_once`` 以此中止並以非零碼退出，由部署者處理（Compose 刻意不設 restart）。
 
     Attributes:
         stage: ``scan`` 或 ``register``。
@@ -581,7 +581,7 @@ class VectorJobRegistrar:
 
         Raises:
             UnsafeWorkerConfiguration: 任何失敗（含 DB 不可達），訊息固定；詳細類別與 SQLSTATE
-                只寫入日誌。呼叫端應非零退出交由外部監管重啟。
+                只寫入日誌。呼叫端應非零退出交以非零碼退出，由部署者處理（Compose 刻意不設 restart）。
         """
         try:
             _assert_safe_engine(self._engine)
@@ -823,7 +823,7 @@ class VectorJobRegistrar:
 
         ``consecutive_errors`` 規則：任一輪未觸發提早退避就歸零；觸發（暫時性掃描／連線錯誤、
         連續 3 筆 ``55P03``、未預期例外）則加 1 並指數退避。``RegistrarFatalError`` 與
-        ``UnsafeWorkerConfiguration`` 不重試，直接向外拋出由外部監管重啟。無論正常停止或例外，
+        ``UnsafeWorkerConfiguration`` 不重試，直接向外拋出以非零碼退出，由部署者處理（Compose 刻意不設 restart）。無論正常停止或例外，
         離開前都 ``dispose`` Engine，確保連線池被釋放。
 
         訊號處理（SIGINT／SIGTERM 設定 ``stop_event``）屬 CLI（M2-05-3），本方法只觀察事件。
@@ -862,6 +862,43 @@ def _quiet_sqlalchemy_loggers() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+class _RedactingFilter(logging.Filter):
+    """去識別化 Filter：掛在 root handler 上，擋住函式庫以 ``exc_info`` 附帶的例外原文與 traceback。
+
+    設計理由：SQLAlchemy pool 在 reset／close 失敗時會以 ``logger.error(..., exc_info=True)`` 輸出驅動
+    例外原文，其中可能內嵌連線字串。logger 等級無法區分這類記錄，只能在 handler 端統一處理。
+    語意：一律清除 ``exc_info``／``exc_text``／``stack_info``；非本模組的 logger 其訊息改為固定文字，
+    只留 logger 名稱、等級與例外類別名，且低於 WARNING 的函式庫記錄直接丟棄。
+    """
+
+    _OWN = "vector_job_registrar"
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        record.exc_info = None
+        record.exc_text = None
+        record.stack_info = None
+        if record.name == self._OWN or record.name.startswith(self._OWN + "."):
+            return True
+        if record.levelno < logging.WARNING:
+            return False
+        record.msg = (
+            f"redacted library log logger={record.name} level={record.levelname} "
+            f"cause={type(exc).__name__ if exc is not None else 'none'}"
+        )
+        record.args = ()
+        return True
+
+
+def _configure_logging() -> None:
+    """設定日誌輸出並讓所有 root handler 套用 ``_RedactingFilter``（已掛過不重複）。"""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for handler in logging.getLogger().handlers:
+        if not any(isinstance(f, _RedactingFilter) for f in handler.filters):
+            handler.addFilter(_RedactingFilter())
+    _quiet_sqlalchemy_loggers()
+
+
 def _log_fatal(exc: BaseException) -> None:
     """只記錄類別名（與 ``RegistrarFatalError`` 的 stage／sqlstate）；不得輸出 ``str(exc)`` 或 traceback。"""
     if isinstance(exc, RegistrarFatalError):
@@ -876,8 +913,12 @@ def main(argv: list[str] | None = None) -> int:
     流程：讀環境設定、建安全 Engine、``verify_ready``，之後單輪（``--once``）或常駐。
     失敗語意：Fail-Closed。除 ``SystemExit`` 外所有例外都只記 CRITICAL 與例外類別名並回傳非零碼，
     因為驅動例外訊息可能內嵌連線字串；``KeyboardInterrupt`` 視為正常停止（0）。
-    不變條件：訊號處理常式只 ``set`` 停止事件（可重入安全）；Engine 一律在離開前 ``dispose``；
-    離開時還原原本的訊號處理常式。
+    退出碼：0 正常；1 失敗；75（EX_TEMPFAIL）表示 ``--once`` 該輪觸發提早退避（暫時性失敗），
+    由部署者決定是否重跑。
+    不變條件：訊號處理常式不得取任何鎖（``Event.set`` 內部取 ``Condition`` 鎖，在主執行緒持鎖時
+    收到訊號會自鎖），故只啟動 daemon 執行緒去 ``set`` 停止事件；``--once`` 與常駐模式都在
+    ``verify_ready`` 之前安裝處理常式（容器內 PID 1 預設會忽略 SIGTERM）；Engine 一律在離開前
+    ``dispose``；離開時還原原本的訊號處理常式。
     """
     import argparse
     import signal
@@ -886,8 +927,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="只執行一輪後結束")
     args = parser.parse_args(argv)  # 參數錯誤由 argparse 以 SystemExit 結束
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    _quiet_sqlalchemy_loggers()
+    _configure_logging()
 
     db_engine: Engine | None = None
     previous: dict[int, Any] = {}
@@ -895,13 +935,22 @@ def main(argv: list[str] | None = None) -> int:
         config = load_registrar_config_from_env()
         db_engine = build_registrar_engine(config)
         registrar = VectorJobRegistrar(db_engine, config)
+        stop_event = threading.Event()
+
+        def _request_stop(_signum: int, _frame: Any) -> None:
+            threading.Thread(target=stop_event.set, daemon=True).start()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, _request_stop)
         registrar.verify_ready()
         if args.once:
-            registrar.run_once()
-            return 0
-        stop_event = threading.Event()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            previous[sig] = signal.signal(sig, lambda _s, _f: stop_event.set())
+            report = registrar.run_once(stop_event)
+            _log(
+                logging.INFO,
+                "once_done",
+                **{k: int(v) for k, v in vars(report).items() if isinstance(v, (int, bool))},
+            )
+            return 75 if report.early_backoff_triggered else 0
         registrar.run_forever(stop_event)
         return 0
     except KeyboardInterrupt:

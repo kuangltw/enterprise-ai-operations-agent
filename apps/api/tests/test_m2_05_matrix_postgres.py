@@ -9,12 +9,10 @@ test_m2_05_candidates_postgres.py 重用，不在此重複定義。
 """
 
 import os
-import re
 import secrets
 import threading
 import time
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -116,34 +114,6 @@ def test_a1_closure_violation_is_denied_while_clean_registrar_passes(logins, nam
 
 def test_a1_protected_table_list_has_26_distinct_entries():
     assert len(set(PROTECTED_TABLES)) == 26
-
-
-def _protected_value_lists_in_0024():
-    """擷取 0024 SQL 中所有「連續 10 行以上以 ('schema', 'relation') 開頭」的 VALUES 清單。"""
-    sql = Path("migrations/versions/0024_vector_initial_candidates.sql").read_text(encoding="utf-8")
-    pair = re.compile(r"^\s*\('(\w+)',\s*'(\w+)'\)")  # 不錨定行尾：最後一列後可能緊接 ") AS ..."
-    runs, current = [], []
-    for line in sql.splitlines():
-        m = pair.match(line)
-        if m:
-            current.append(m.groups())
-        else:
-            if len(current) >= 10:
-                runs.append(current)
-            current = []
-    return runs
-
-
-def test_0024_protected_lists_are_identical_to_a1():
-    """審查 M2-05-2-D02／M2-05-D03：函式閉包、Postflight 計數、Postflight 零權限三份手寫清單必須一致。
-
-    W7 的計數斷言只能抓到物件改名或遺失，抓不到「三份清單內容不同」；只改其中一份會讓
-    Postflight 或函式在沒有測試失敗的情況下悄悄變弱。
-    """
-    runs = _protected_value_lists_in_0024()
-    assert len(runs) == 3
-    for run in runs:
-        assert len(run) == 26 and set(run) == set(PROTECTED_TABLES)
 
 
 @pytest.mark.parametrize("grant_to_mid", [

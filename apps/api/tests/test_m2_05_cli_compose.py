@@ -48,9 +48,13 @@ class FakeRegistrar:
         self.calls.append("verify_ready")
         self._maybe("verify_ready")
 
+    report = None  # 測試可覆寫；預設回傳正常輪次報告
+
     def run_once(self, stop_event=None):
         self.calls.append("run_once")
+        self.stop_event = stop_event
         self._maybe("run_once")
+        return self.report if self.report is not None else reg.RegistrationBatchReport()
 
     def run_forever(self, stop_event):
         self.calls.append("run_forever")
@@ -73,6 +77,7 @@ def cli(monkeypatch):
     monkeypatch.setattr(reg, "load_registrar_config_from_env", lambda environ=None: object())
     monkeypatch.setattr(reg, "build_registrar_engine", lambda config: engine)
     monkeypatch.setattr(reg, "VectorJobRegistrar", FakeRegistrar)
+    FakeRegistrar.report = None
     saved = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
     names = ("sqlalchemy", "sqlalchemy.engine", "sqlalchemy.pool")
     levels = {n: logging.getLogger(n).level for n in names}
@@ -107,7 +112,8 @@ def test_sigterm_handler_only_sets_stop_event(cli, monkeypatch):
         assert callable(handler)
         assert not stop_event.is_set()
         handler(signal.SIGTERM, None)
-        holder["set"] = stop_event.is_set()
+        # 處理常式改由輔助執行緒 set（D01），事件非同步生效，需有限等待。
+        holder["set"] = stop_event.wait(2)
 
     monkeypatch.setattr(FakeRegistrar, "run_forever", fake_forever)
     assert reg.main([]) == 0
@@ -284,3 +290,87 @@ def test_env_example_lists_empty_registrar_keys_without_tenant_id():
     assert "VECTOR_REGISTRAR_MODEL_SPEC_HASH" in assigned
     assert "VECTOR_REGISTRAR_TENANT_ID" not in assigned
     assert all(v == "" for v in assigned.values())
+
+
+# ---------------------------------------------------------------------------
+# 審查 P3 補正：N1（函式庫 traceback）、D01（訊號不可重入）、D02（--once 訊號與退出碼）
+# ---------------------------------------------------------------------------
+
+LIB_MARKER = "LIBMARKER-7c1e"
+
+
+def test_library_error_with_exc_info_is_redacted_to_class_name_only(cli, monkeypatch, capsys):
+    """N1：SQLAlchemy pool 以 ``exc_info=True`` 記 ERROR 時，不得輸出 traceback、例外原文或密碼。"""
+    root = logging.getLogger()
+    saved_level = root.level
+    monkeypatch.setattr(root, "handlers", [])  # 讓 basicConfig 真的安裝 main 自己的 stderr handler
+
+    def run_once(self, stop_event=None):
+        try:
+            raise RuntimeError(f"reset failed {LIB_MARKER} {SECRET_URL}")
+        except RuntimeError:
+            logging.getLogger("sqlalchemy.pool").error("Exception during reset: %s", SECRET_URL, exc_info=True)
+        return reg.RegistrationBatchReport()
+
+    monkeypatch.setattr(FakeRegistrar, "run_once", run_once)
+    try:
+        assert reg.main(["--once"]) == 0
+    finally:
+        root.setLevel(saved_level)
+    err = capsys.readouterr().err
+    assert "sqlalchemy.pool" in err and "RuntimeError" in err  # 仍保留可診斷的最小資訊
+    assert "Traceback" not in err
+    assert LIB_MARKER not in err
+    assert SECRET not in err
+
+
+def test_signal_handler_does_not_block_when_stop_event_lock_is_held(cli, monkeypatch):
+    """D01：主執行緒正持有 Event 內部鎖時收到訊號，處理常式不得取同一把鎖而自鎖。"""
+    box = {}
+
+    def fake_forever(self, stop_event):
+        handler = signal.getsignal(signal.SIGTERM)
+        done = threading.Event()
+        stop_event._cond.acquire()  # 模擬 wait() 取鎖期間被訊號打斷
+        try:
+            t = threading.Thread(target=lambda: (handler(signal.SIGTERM, None), done.set()), daemon=True)
+            t.start()
+            box["returned_in_time"] = done.wait(1)
+        finally:
+            stop_event._cond.release()
+        box["eventually_set"] = stop_event.wait(2)
+
+    monkeypatch.setattr(FakeRegistrar, "run_forever", fake_forever)
+    assert reg.main([]) == 0
+    assert box["returned_in_time"] is True
+    assert box["eventually_set"] is True
+
+
+def test_once_installs_signal_handler_before_verify_ready_and_passes_stop_event(cli, monkeypatch):
+    seen = {}
+
+    def verify(self):
+        h = signal.getsignal(signal.SIGTERM)
+        seen["installed_before_verify"] = callable(h) and h is not signal.SIG_DFL
+        seen["handler"] = h
+
+    monkeypatch.setattr(FakeRegistrar, "verify_ready", verify)
+    assert reg.main(["--once"]) == 0
+    assert seen["installed_before_verify"] is True
+    ev = FakeRegistrar.instances[0].stop_event
+    assert isinstance(ev, threading.Event)
+    seen["handler"](signal.SIGTERM, None)  # main 結束後處理常式已還原，這裡直接呼叫舊的
+    assert ev.wait(2) is True
+
+
+def test_once_returns_75_when_early_backoff_triggered(cli, caplog):
+    FakeRegistrar.report = reg.RegistrationBatchReport(accepted=2, early_backoff_triggered=True)
+    with caplog.at_level(logging.INFO):
+        assert reg.main(["--once"]) == 75
+    assert "accepted=2" in caplog.text
+    assert cli.disposed >= 1
+
+
+def test_once_returns_zero_for_normal_round(cli):
+    FakeRegistrar.report = reg.RegistrationBatchReport(accepted=1)
+    assert reg.main(["--once"]) == 0
