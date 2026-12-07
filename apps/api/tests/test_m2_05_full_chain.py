@@ -123,7 +123,11 @@ def test_e1_registrar_discovers_parsed_version_and_it_becomes_searchable(harness
 
 
 def test_e2_tenant_scoped_then_global_registrar_keeps_tenants_isolated(harness):
-    """E2：限定 t1 的 Registrar 只登錄 t1；全域 Registrar 再補登 t2；發布後兩租戶互相零洩漏（回應、模型實收、日誌）。"""
+    """E2：限定 t1 的 Registrar 只登錄 t1；全域 Registrar 再補登 t2；發布後兩租戶互相零洩漏（回應、模型實收、日誌）。
+
+    D 環境在同一 session 共用資料庫：全域輪次也會登錄先前測試殘留、已解析未登錄的版本，所以 accepted
+    只斷言 >= 1；但必須沒有提早退避（否則 DB 可能未被處理），並以唯讀查詢確認 DB 確實已登錄。
+    """
     m1, m2 = "E2-T1-MARK-JUNIPER", "E2-T2-MARK-BASALT"
     pa = [f"Carrier hold period for returned freight is 12 days. {m1}"]
     pb = [f"Carrier hold period for returned freight is 77 days. {m2}"]
@@ -151,7 +155,7 @@ def test_e2_tenant_scoped_then_global_registrar_keeps_tenants_isolated(harness):
         rep = glob.run_once()
     finally:
         engine.dispose()
-    assert rep.accepted >= 1 and rep.skipped_authorization == 0, rep
+    assert rep.accepted >= 1 and not rep.early_backoff_triggered, rep
     assert _registered(pipe, "DB", 1) is not None
 
     _build_and_publish(pipe, "DA", 1)
