@@ -92,7 +92,10 @@ SET LOCAL statement_timeout = '5000ms';
 --   * 結果僅為提示，不是授權線性化點：五維 epoch、唯一性與 admission 收據一律由後續
 --     accept_initial 在共同鎖序下權威處理；
 --   * NOT EXISTS grants 刻意不以 model hash 限定（DEC-2：模型切換不重登）；
---   * 靜態 plpgsql、無 EXECUTE 動態 SQL；2x2 分支皆無 OR，避免 generic plan 放棄局部索引。
+--   * 靜態 plpgsql、無 EXECUTE 動態 SQL；2x2 分支皆無 OR，避免 generic plan 放棄局部索引；
+--   * 函式內的 SET LOCAL statement_timeout 對「當次呼叫」不生效（逾時在語句開始時就已決定），
+--     只影響同交易之後的語句；實際上限來自呼叫端：連線層 options（-c statement_timeout=…）或
+--     交易開頭的 SET LOCAL。lock_timeout 則因取鎖時才讀取，函式內設定對本次呼叫有效。
 CREATE FUNCTION vector_index.list_initial_candidates(
   p_model_spec_hash text,
   p_limit integer DEFAULT 50,
@@ -111,8 +114,6 @@ BEGIN
      OR (p_after_created_at IS NULL) <> (p_after_job_id IS NULL) THEN
     RAISE EXCEPTION '向量候選查詢參數無效' USING ERRCODE = '22023';
   END IF;
-
-  PERFORM pg_advisory_xact_lock_shared(1201201);
 
   -- 呼叫者閉包檢查（比照 0021 accept_internal、0022、0023 scope）：任一不符即 42501。
   -- 物件一律以 c.oid 查詢，避免呼叫者沒有 Schema USAGE 時文字解析失敗而誤報。
@@ -186,6 +187,10 @@ BEGIN
                       AND has_column_privilege(r.oid, c.oid, a.attnum, 'INSERT,UPDATE,REFERENCES')))))) THEN
     RAISE EXCEPTION '向量候選查詢登入無權' USING ERRCODE = '42501';
   END IF;
+
+  -- 與維護視窗序列化的共享 advisory lock 必須在閉包檢查之後才取得：被拒的呼叫者不得排隊等這把鎖
+  -- （否則無權者也能在維護視窗期間佔用等待位置，且錯誤碼會從 42501 變成 55P03）。
+  PERFORM pg_advisory_xact_lock_shared(1201201);
 
   -- 硬性 hybrid_v1：M2-04 發布契約只為 hybrid_v1 寫入 hybrid_build_evidence。
   IF NOT EXISTS (SELECT 1 FROM vector_index.model_registry mr
@@ -355,6 +360,43 @@ BEGIN
 
   IF EXISTS (SELECT FROM pg_default_acl WHERE defaclrole IN (current_user::regrole, 'agent_vector_owner'::regrole)) THEN
     RAISE EXCEPTION '0024 Postflight：存在 pg_default_acl';
+  END IF;
+
+  -- 受保護物件以 JOIN (VALUES …) 比對，物件改名或遺失時會被靜默略過而讓下方零權限檢查空過；
+  -- 因此先斷言清單 26 筆全部解析得到（含序列、document_versions 與 7 個 Schema）。
+  IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN (VALUES
+         ('vector_index', 'grants'),
+         ('vector_index', 'jobs'),
+         ('vector_index', 'admission'),
+         ('vector_index', 'worker_login_identities'),
+         ('vector_index', 'worker_bindings'),
+         ('vector_index', 'builds'),
+         ('vector_index', 'leases'),
+         ('vector_index', 'execution_blocks'),
+         ('vector_index', 'stage_permits'),
+         ('vector_index', 'manifests'),
+         ('vector_index', 'manifest_chunks'),
+         ('vector_index', 'model_registry'),
+         ('vector_index', 'operations'),
+         ('vector_index', 'candidate_heads'),
+         ('document_publication', 'current_publications'),
+         ('document_publication', 'hybrid_build_evidence'),
+         ('public', 'document_index_jobs'),
+         ('public', 'document_chunks'),
+         ('public', 'document_storage_keys'),
+         ('public', 'document_upload_retired_keys'),
+         ('index_auth_grant', 'accepted'),
+         ('upload_recovery', 'attempts'),
+         ('index_auth_epoch', 'history'),
+         ('index_worker', 'broker_bindings'),
+         ('index_worker', 'broker_login_identities'),
+         ('index_worker', 'stage_permits')) AS pt(nsp, rel) ON (pt.nsp, pt.rel) = (n.nspname, c.relname)) <> 26
+     OR to_regclass('index_auth_epoch.values_seq') IS NULL
+     OR to_regclass('public.document_versions') IS NULL
+     OR (SELECT count(*) FROM pg_namespace WHERE nspname IN ('vector_index', 'document_publication', 'public',
+         'upload_recovery', 'index_worker', 'index_auth_grant', 'index_auth_epoch')) <> 7 THEN
+    RAISE EXCEPTION '0024 Postflight：受保護物件解析數量不符（物件改名或遺失）';
   END IF;
 
   -- agent_runtime 零權限閉包不退化；agent_vector_owner 對 vector_index 不得有 CREATE。
