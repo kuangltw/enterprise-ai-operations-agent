@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-12-06）。M2-04 SOP 檢索與問答已結案（A～C PASS，D CONDITIONAL PASS），PR #4 已合併至 `main`；目標環境部署前必要驗收待執行。** [當前交接](docs/development/CURRENT_STATE.md) · [M2-04 驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [M2-04-D 替代驗收紀錄](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md)
+> **目前階段（2026-12-07）：M2-05 向量工作自動登錄開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併至 `main`。M2-04 SOP 檢索與問答已結案（A～C PASS，D CONDITIONAL PASS）；正式部署前必要驗收尚未執行。** [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -8,12 +8,12 @@
 
 | 模組 | 規劃功能 | 狀態 |
 |---|---|---|
-| SOP 知識問答 | 文件上傳、Hybrid Retrieval（混合檢索）、引用來源、ACL（存取控制清單） | **開發驗收完成。** 上傳、授權、隔離解析、切分、向量索引、Hybrid 檢索、本機問答與來源引用已有開發驗收證據；目標環境部署前驗收待執行。 |
+| SOP 知識問答 | 文件上傳、Hybrid Retrieval（混合檢索）、引用來源、ACL（存取控制清單） | **開發驗收完成。** 上傳、授權、隔離解析、切分、自動登錄向量工作、向量索引、Hybrid 檢索、本機問答與來源引用已有開發驗收證據；目標環境部署前驗收待執行。 |
 | 庫存與銷售分析 | 呼叫受控 ERP API、確定性庫存與銷售計算 | 規劃中 |
 | 採購與人工核准 | 建議草稿、審核、重新驗證、冪等 ERP 寫入 | 規劃中 |
 | Agent 執行監控 | Run 歷程、Trace（追蹤）、延遲、Token 與成本 | 規劃中 |
 
-## 實作進度與下一里程碑（2026-12-06）
+## 實作進度與下一里程碑（2026-12-07）
 
 > 本表區分「功能已實作」與「正式環境已驗收」。已完成核心不代表全部部署或產品驗收通過。
 
@@ -23,12 +23,24 @@
 | **M2-01：文件上傳** | PDF 上傳至 MinIO、文件版本、ACL、Idempotency（冪等性）、Storage Key Registry（儲存鍵登錄）、持久化 Upload Attempt（上傳嘗試）、同版本安全換鍵與索引工作登錄已實作 | 正式部署角色／憑證切換及故障還原驗證；Cleaner DELETE 尚未放行 |
 | **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成，PR #2 已合併**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 驗證目標部署環境 |
 | **M2-03：Embedding 與向量索引** | **開發驗收 PASS**。固定版本 BGE-M3、Qdrant 寫入、對帳與重建已驗證。[開發驗收](docs/testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收) | 目標環境部署前必要驗收 |
-| **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；Known Issue：[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)、[向量工作產品呼叫端](docs/development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md) |
+| **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；Known Issue：[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)；向量工作產品呼叫端已由 M2-05 解決 |
+| **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 部署前專用網路隔離（W19）、預期資料量效能驗證（W5）、依部署模式處理租戶限定與 manifest 掛載（W17） |
 | **M3～M6：ERP Agent、採購核准、監控與公開 Demo** | **依里程碑持續開發** | 端到端業務整合、治理及產品驗收 |
 
 隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12）。正式環境部署前驗收尚未執行。
 
-**目前驗證證據：** [M2-01 上傳恢復 Commit](https://github.com/kuangltw/enterprise-ai-operations-agent/commit/7087240a510d3bea0b68159ce41fcf2971af832d)；隔離 Key Registry／上傳恢復專項測試 **51 passed**、Playwright 回歸 **5 passed**（見[開發進度](docs/development/PROGRESS.md)）。該 Commit 的 [M1 CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901479)、[Key Registry CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901490) 與 [Gitleaks](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901536) 均已通過。獨立安全審查結論仍為 **CONDITIONAL PASS（有條件通過）**。
+### M2-05 驗收證據
+
+- 最終程式快照 `ff5ea0d`：Linux 單元 193 passed、PostgreSQL seed 1 passed、整合 166 passed，均無跳過；Windows 單元與 CLI 212 passed、2 skipped；WSL 真實全鏈與回歸 8 passed。
+- Linux 預設套件快照 `3a4df15`：776 passed、564 skipped、0 failed（未於 `ff5ea0d` 重跑）。
+- 架構與資安最終審查 PASS，P0～P2 = 0；同模型獨立備援審查，未執行跨模型審查。
+- 已關閉 [向量工作缺乏產品呼叫端](docs/development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。正式部署仍須完成必要驗收。
+
+完整證據：[驗收紀錄](docs/testing/ACCEPTANCE.md) · [測試證據](docs/development/TEST_EVIDENCE.md) · [PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5)。
+
+### 歷史驗證證據
+
+**M2-01：** [M2-01 上傳恢復 Commit](https://github.com/kuangltw/enterprise-ai-operations-agent/commit/7087240a510d3bea0b68159ce41fcf2971af832d)；隔離 Key Registry／上傳恢復專項測試 **51 passed**、Playwright 回歸 **5 passed**（見[開發進度](docs/development/PROGRESS.md)）。該 Commit 的 [M1 CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901479)、[Key Registry CI](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901490) 與 [Gitleaks](https://github.com/kuangltw/enterprise-ai-operations-agent/actions/runs/43690901536) 均已通過。獨立安全審查結論仍為 **CONDITIONAL PASS（有條件通過）**。
 
 M2-02 最終覆核的完整 systemd 隔離 E2E **19 項通過**，其中管理查核失聯與 Broker 逾期主動終止也先單獨驗證。0016 租約取消專項 **29 項通過**，Linux 核心期限測試 **3 項通過**。[M2-02 驗收紀錄](docs/testing/ACCEPTANCE.md#10-m2-02-索引-worker-與-pdf-解析驗收2026-11-29)
 
@@ -57,6 +69,21 @@ flowchart TD
 - **Demo ERP：C# + ASP.NET Core Web API**，透過 OpenAPI（開放 API 規格）與 AI 核心整合；使用獨立 PostgreSQL Schema／資料庫帳號，首選獨立資料庫。
 - LLM（大型語言模型）負責語意理解與說明；庫存計算、授權、審核及交易寫入由確定性程式負責。
 - PostgreSQL 為業務資料的 Source of Truth（權威資料來源）；Qdrant 是可重建的檢索索引。
+
+## 已實作 RAG 文件處理流程
+
+```mermaid
+flowchart LR
+  UP["文件上傳與版本管理"] --> PAR["隔離 PDF 解析與切分"]
+  PAR --> REG["VectorJobRegistrar（自動登錄）"]
+  REG --> IDX["Embedding 與向量索引 Worker"]
+  IDX --> QD["Qdrant"]
+  QD --> SEARCH["Hybrid Retrieval（混合檢索）"]
+  PG["PostgreSQL：版本與 ACL"] --> SEARCH
+  SEARCH --> ASK["Ollama 問答與來源引用"]
+```
+
+此流程已於隔離環境取得端對端驗證證據；正式部署仍須完成網路、帳號與效能驗收。
 
 ## 技術文件
 
@@ -107,4 +134,4 @@ python scripts/security/check_staged_secrets.py
 - 本專案採用 Apache License 2.0（Apache 2.0 開源授權），詳見 [LICENSE](LICENSE)；第三方套件與整合服務仍須依各自授權條款評估。
 - 測試門檻為**預設驗收目標**，並非已取得的測試結果。
 
-**設計基準 v0.1，實作進度更新於 2026-12-03。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
+**設計基準 v0.1，實作進度更新於 2026-12-07。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
