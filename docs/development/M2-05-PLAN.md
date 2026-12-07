@@ -1,6 +1,6 @@
 # M2-05 規劃：向量工作自動登錄（上傳到可檢索）
 
-- 狀態：**規劃已定案（設計草案 v3 已依雙角色第 1 輪與第 2 輪審查意見修訂，待第 3 輪覆審，尚未實作）**，2026-12-07 由使用者授權規劃並由主管拍板關鍵決策。
+- 狀態：**規劃已定案（設計草案 v3.1：v3 精簡版，待第 3 輪差異覆審，尚未實作）**，2026-12-07 由使用者授權規劃並由主管拍板關鍵決策。第 3 輪審查範圍、門檻與輪數上限見[審查歸檔 §7](../reviews/m2-05/DESIGN_REVIEW_LOG.md)。
 - 來源：[M2-04 向量工作登錄沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)（部署前阻斷，建議 P2）。
 - 設計規格：[M2-05-DESIGN.md](M2-05-DESIGN.md)（設計草案 v3，規劃中、待第 3 輪覆審、尚未實作）。
 - 審查歸檔：[M2-05 設計審查與決議歸檔](../reviews/m2-05/DESIGN_REVIEW_LOG.md)（完整記錄第 1 輪與第 2 輪審查結論、缺陷與主管裁決）。
@@ -30,7 +30,7 @@
 
 | 工作包 | 內容 | 驗收 |
 |---|---|---|
-| M2-05-0 前置設計與審查 | 完成選項 B 詳細設計：`request_key` 決定性 UUIDv5 推導、候選查詢受控 SQL 函式（Migration `0024`，含完整遞移角色閉包、`pg_attribute` 動態白名單與 `public.document_upload_retired_keys` View 閉包、硬性 `hybrid_v1` 強制、2×2 無 `OR` 靜態分支與 3 個查詢索引）、SQLAlchemy 2.x 安全 Engine 與雙層交易逾時、獨立設定與 Manifest 安全、單輪 Keyset 單調翻頁防錯峰 HoLB 狀態機、並行安全、獨立 `docker-compose.workers.yml`、TCB 威脅模型與測試矩陣（見 [M2-05-DESIGN.md](M2-05-DESIGN.md) 與 [DESIGN_REVIEW_LOG.md](../reviews/m2-05/DESIGN_REVIEW_LOG.md)） | Architect＋Security Reviewer（高階唯讀，經 `hc` 核對模型與唯讀證據）PASS |
+| M2-05-0 前置設計與審查 | 完成選項 B 詳細設計：`request_key` 決定性 UUIDv5 推導、候選查詢受控 SQL 函式（Migration `0024`，含完整遞移角色閉包、`pg_attribute` 動態白名單與 `public.document_upload_retired_keys` View 閉包、硬性 `hybrid_v1` 強制、2×2 無 `OR` 靜態分支與 3 個查詢索引）、SQLAlchemy 2.x 安全 Engine 與雙層交易逾時、獨立設定與 Manifest 安全、單輪 Keyset 單調翻頁防錯峰 HoLB 狀態機、並行安全、獨立 `docker-compose.workers.yml`、TCB 威脅模型與測試矩陣（見 [M2-05-DESIGN.md](M2-05-DESIGN.md) 與 [DESIGN_REVIEW_LOG.md](../reviews/m2-05/DESIGN_REVIEW_LOG.md)） | Architect＋Security Reviewer（Codex sol high 經 `hc` 唯讀；不可用時由 Claude 唯讀備援）第 3 輪差異覆審 PASS（範圍與門檻見審查歸檔 §7，最多 2 輪） |
 | M2-05-1 Migration 與登錄核心 | 新增 `0024_vector_initial_candidates`（唯讀受控函式 `vector_index.list_initial_candidates`＋3 個查詢索引＋完整 Preflight/Postflight）與 `apps/api/src/vector_job_registrar.py` 核心（嚴禁匯入 `src.settings`/`src.db`、獨立環境與 Manifest 安全載入、SQLAlchemy 2.x 安全 Engine 與每筆 `SET LOCAL` 逾時、`verify_ready` 連線期實證、基礎 `run_once`）；不直接寫表 | 單元測試（U1、U2、U5 環境與 Manifest）＋真實 PostgreSQL 整合測試（P1、P2 基礎、P3），0 skipped |
 | M2-05-2 冪等、狀態機、失敗與隔離測試 | 補齊完整錯誤分類／退避／冷卻（含 `42501`/`22023`/`55000`/`55P03` 與非 `55P03` 不歸零之連續 3 筆 `55P03` 提早退避）／單輪 Keyset 單調翻頁（防錯峰冷卻 HoLB）／優雅停止狀態機與完整 PG 整合測試：雙路徑 `replay`、無 grant 孤兒列、active `dense_v1` 拒絕、完整遞移角色閉包（含 `document_upload_retired_keys` 與 `document_versions` 動態白名單）、跨租戶隔離、2 秒內 `55P03` 與錯峰冷卻無 HoLB、雙 Registrar 真實並行 | 測試 U3、U4、P2（完整）、P4、P5、P6、P7、P8 全過，0 skipped |
 | M2-05-3 部署接線與全鏈驗證 | CLI 入口（最外層去識別化例外防護）、**獨立 `docker-compose.workers.yml`（不動主 `docker-compose.yml`；保留 `${VECTOR_REGISTRAR_DATABASE_URL:?...}` Fail-Closed、`profiles: ["workers"]`、零 `ports`、`user: "65532:65532"`、`build: { context: ./apps/api }`、`PYTHONDONTWRITEBYTECODE: "1"`、僅注 `VECTOR_REGISTRAR_*`）**與 `.env.example` 留空鍵；新增**獨立全鏈測試檔**（不修改 `apps/api/tests/m2_04_d_pipeline.py`）以真實 PDF 走完「上傳→解析→登錄→Build→Owner 發布→Search／Ask」，不由測試代為登錄 | U5（CLI、預設 `docker compose config --quiet` 與 `-f docker-compose.yml -f docker-compose.workers.yml --profile workers config`）、E1、E2 全鏈測試通過；既有 M2-04-D 回歸不退化；最終 Diff 雙角色審查 PASS |
