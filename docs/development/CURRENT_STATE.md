@@ -1,5 +1,27 @@
 # 當前交接摘要
 
+## M2-05 向量工作自動登錄（2026-12-07 交接，分支 `dev/m2-05`，HEAD 見 `git log`）
+
+- **進度：M2-05-0～M2-05-3 開發與審查完成，尚未結案。** 下一步是 M2-05-4：更新 PROGRESS、TEST_EVIDENCE、ACCEPTANCE，關閉 Known Issue [向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)，再由使用者核准結案。依 CLAUDE.md，結案核准後推送分支並開 PR。
+- **設計與審查**：設計見 [M2-05-DESIGN.md](M2-05-DESIGN.md)（v3.1 與 M2-05-2 修訂）。審查與決策紀錄見 `docs/reviews/m2-05/DESIGN_REVIEW_LOG.md`、`docs/reviews/m2-05/IMPLEMENTATION_LOG.md`（§1～§3，含 TDD 紅綠證據、決策 I1～I10、待辦 W1～W21）。
+  - 所有審查都由 Claude 唯讀備援執行，標示為「同模型獨立審查（備援）」，因為 Codex 停用。
+  - 各階段 architect 與 security-reviewer 都判定 PASS，P0～P2 皆為 0。
+- **最終快照證據（`ff5ea0d`）**
+  - PG 隔離測試：單元 193 passed、PG 166 passed，0 skipped。
+  - CLI 與單元測試：212 passed。
+  - WSL D 環境：D1 加 E1／E2 共 8 passed。
+  - Linux 預設套件（`3a4df15` 前後）：776 passed、564 skipped、0 failed。
+  - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
+- **待處理**
+  - W18：對 `a0c69e8..ff5ea0d` 做備援差異複驗。
+  - 部署前待辦：W17（租戶限定與 manifest volume）、W19（registrar 專用 `internal: true` 網路）。
+  - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
+- **流程約定（使用者 2026-12-07）**
+  - 週額度剩下 41% 以下就停止並交接。
+  - commit 由主代理自行決定，不可逆的操作才詢問使用者。
+  - 開發依 agent-skills 進行，採 TDD。
+  - 派工時直接指定子代理要載入的技能。
+
 更新於 2026-12-06。**M2-03 開發驗收 PASS，P0／P1／P2 各 0 項。** 使用者已接受完整範圍 `8d47f4a..148fdf7`，並正式放行 `dev/m2-03` 至本機 `main` 的快轉合併。已驗收程式基準為 `148fdf7a6a0401c2452b70e13babb349a8f90190`，結案提交只補文件。恢復工作時依本機 Git 核對 `main`、HEAD 與工作樹。[開發驗收與放行決策](../testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收)
 
 - Architect、Security Reviewer 均以 `gpt-6.1-sol / high` 完成最後增量獨立複驗，兩位與主代理均判定 **PASS**。Codex 專項 **21 passed、0 skipped**，另驗證五個合成 HTTP／SQL 情境。沿用 AGY 七套件 **66 passed、33 subtests passed**、真實 PostgreSQL／Qdrant／BGE-M3 整合與故障 **15 passed、0 skipped**、既有本機 `systemd --system` 隔離驗收與官方模型對照。[執行紀錄與測試證據](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)

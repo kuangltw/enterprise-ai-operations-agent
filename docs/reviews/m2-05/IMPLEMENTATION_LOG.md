@@ -267,3 +267,41 @@ S1～S3 在同一次隔離執行中同時套用，共 3 failed、38 passed；結
 ### 3.4 待辦
 
 - **W17**：部署時要限定單一租戶，需要由部署者以 override 覆寫 Compose 並注入 `VECTOR_REGISTRAR_TENANT_ID`；若要用 manifest，則需要另補 volume 設計。這兩項都列入部署前待辦。
+
+### 3.5 最終差異審查（`a5e1d48..a0c69e8`）
+
+兩個角色都是 Claude 唯讀備援（Opus 5.5），標示為「同模型獨立審查（備援）」，都沒有參與實作，審查開始時都核對過 HEAD。
+
+| 角色 | 結論 | P0～P2 | P3 | 缺陷異動 |
+|---|---|---|---|---|
+| architect | **PASS** | 0 | 4（M2-05-3-D01～D04） | M2-05-2 架構 D01～D05 **VERIFIED** |
+| security-reviewer | **PASS** | 0 | 1（N1） | 資安 D01～D03 修正經逐項核對成立（逾時順序、遞移閉包、解析器不會漏抓） |
+
+### 3.6 P3 處置
+
+| 缺陷 | 處置 | 紅燈與綠燈 |
+|---|---|---|
+| 資安 N1：函式庫以 `exc_info` 記錄的 ERROR 會帶出 traceback 與驅動錯誤原文 | 在 root handler 加去識別化 Filter：清除 `exc_info`／`exc_text`／`stack_info`；函式庫日誌只保留 logger 名稱、等級與例外類別名 | 修正前 stderr 含 Traceback 與標記字串，測試失敗；修正後通過 |
+| 架構 D01：訊號處理常式在 `Event` 鎖內可能自鎖 | 改由輔助執行緒呼叫 `set`，並更正 docstring | 另一個執行緒持有 `_cond` 時，修正前處理常式 1 秒內沒有返回；修正後通過 |
+| 架構 D02：`--once` 不處理 SIGTERM，暫時性失敗時仍回傳 0 | 在 `verify_ready` 之前安裝處理常式，並把 `stop_event` 傳給 `run_once`；提早退避時回傳 75（EX_TEMPFAIL） | 兩個測試修正前失敗、修正後通過 |
+| 架構 D03：E2 全域輪次會受到殘留候選影響 | 斷言改為 `accepted >= 1` 且沒有提早退避，並在 docstring 說明原因 | 在同一個 session 中先跑 D1 再跑 E1／E2，共 8 passed；資料庫裡還有多輪執行的殘留 |
+| 架構 D04：清單一致性測試依賴工作目錄，且被 PG 旗標擋住 | 移到單元測試檔，路徑改以 `__file__` 為基準 | 從 repo 根目錄或 `apps/api` 執行都通過；三份清單各改一列時都轉紅 |
+| 架構 FYI：docstring 寫「由外部監管重啟」 | 改為「以非零碼退出，由部署者處理」 | 文件 |
+
+修正提交：`8262230`（E2）、`ff5ea0d`（CLI、日誌、清單測試）。依「備援即為主」，這些修正由主代理以上表的紅燈與綠燈證據關閉。由於修正涉及訊號與並行處理，建議結案前請備援審查者對 `a0c69e8..ff5ea0d` 做一次差異複驗（待辦 W18）。
+
+### 3.7 最終快照驗證（`ff5ea0d` 的工作樹，提交前執行）
+
+- PG 隔離 `run_m2_05_postgres_isolated.py`：結束碼 0。
+  - Linux 單元測試：193 passed
+  - seed：1 passed
+  - PG 主階段：166 passed，0 skipped
+- Windows 單元測試加 CLI（`RUN_M2_05_COMPOSE_TESTS=1`）：212 passed，2 skipped。這 2 個是既有的 symlink 與 Windows 平台案例。
+- WSL D 環境（含 0024），同一個 session：M2-04-D D1 6 項加 E1／E2，共 **8 passed**。
+
+### 3.8 待辦與疑慮
+
+- **W18**：請備援審查者複驗 `a0c69e8..ff5ea0d` 的 P3 修正。
+- **W19**（資安 Q1）：主 Compose 的 `internal` 網路是一般 bridge，Registrar 可以對外連線。部署前改接一個 `internal: true`、只連 agent-db 的網路。
+- **W20**（架構 Q01、資安 Q2）：E1／E2 建立的測試登入角色沒有 DROP，密碼寫在 DDL 中。這只用於每次重建的一次性 D 環境（`up.sh` 使用 tmpfs 與 `--rm`）；若日後改成持久環境，就要補上清理。
+- **W21**：`Thread.start()` 內部仍會取 `_active_limbo_lock`，在建立執行緒的瞬間被訊號打斷時仍有極低機率卡住。若要完全不取鎖，需要改用 `signal.set_wakeup_fd` 或 self-pipe。
