@@ -28,4 +28,16 @@ services:
       agent-db:
         condition: service_healthy
     # 刻意不設 restart：致命錯誤（設定錯誤、權限撤銷）以非零碼退出即為 Fail-Closed，不應自動重啟反覆嘗試。
-    networks: [internal]
+    # W19：Registrar 只需要連 agent-db，所以只接專用的 registrar-db 網路，不接主檔的 internal
+    # （一般 bridge，可對外連線，也能橫向連到 api、minio 等服務）。
+    networks: [registrar-db]
+
+  # agent-db 額外加入 registrar-db；Compose 合併時 networks 取聯集，主網路 internal 仍保留。
+  agent-db:
+    networks: [registrar-db]
+
+networks:
+  # internal: true 讓 Docker 不建立對外路由：Registrar 連不到外部，也連不到主機的發布埠。
+  # 成員只限 vector-registrar 與 agent-db（test_m2_05_cli_compose 驗證成員集合）。
+  registrar-db:
+    internal: true

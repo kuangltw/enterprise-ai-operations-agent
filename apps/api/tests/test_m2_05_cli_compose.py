@@ -269,7 +269,8 @@ def test_workers_override_resolved_service_matches_hardening_contract():
     assert str(svc["user"]) == "65532:65532"
     assert svc["profiles"] == ["workers"]
     assert svc["command"] == ["python", "-m", "src.vector_job_registrar"]
-    assert list(svc["networks"]) == ["internal"]
+    # W19：只接專用的 internal 網路，不得接主檔的一般 bridge（可對外連線）。
+    assert list(svc["networks"]) == ["registrar-db"]
     keys = set(svc["environment"])
     assert keys <= {"PYTHONDONTWRITEBYTECODE"} | {k for k in keys if k.startswith("VECTOR_REGISTRAR_")}
     assert "PYTHONDONTWRITEBYTECODE" in keys
@@ -281,6 +282,74 @@ def test_workers_override_resolved_service_matches_hardening_contract():
     assert svc.get("cap_drop") == ["ALL"]
     assert "no-new-privileges:true" in svc.get("security_opt", [])
     assert svc["build"]["context"].replace("\\", "/").endswith("apps/api")
+
+
+@compose
+def test_registrar_network_is_internal_and_shared_only_with_agent_db():
+    """W19：專用網路必須是 ``internal: true``，且只有 Registrar 與 agent-db 加入。
+
+    其他服務（api、web、minio、erp 等）若也加入，Registrar 就能橫向連到它們，
+    隔離意義只剩「不能出網」，所以成員集合要完全相等。
+    """
+    env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
+    res = _run([*WORKERS, "config", "--format", "json"], env)
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads(res.stdout)
+    assert cfg["networks"]["registrar-db"].get("internal") is True
+    members = {name for name, svc in cfg["services"].items() if "registrar-db" in (svc.get("networks") or {})}
+    assert members == {"vector-registrar", "agent-db"}
+    # agent-db 仍須留在主網路，api、migrate 等既有服務才連得到。
+    assert "internal" in cfg["services"]["agent-db"]["networks"]
+
+
+runtime = pytest.mark.skipif(
+    os.environ.get("RUN_M2_05_COMPOSE_RUNTIME_TESTS") != "1" or shutil.which("docker") is None,
+    reason="需要 RUN_M2_05_COMPOSE_RUNTIME_TESTS=1 與可用的 Docker daemon",
+)
+
+# 在 Registrar 映像中執行的探針：能連到 agent-db:5432，但連不到外部位址。
+# 兩個方向都要驗：只驗「出不去」時，網路整個壞掉也會通過。
+_PROBE = r"""
+import socket, sys
+def ok(host, port):
+    try:
+        socket.create_connection((host, port), timeout=4).close()
+        return True
+    except OSError:
+        return False
+db = ok("agent-db", 5432)
+ext = any(ok(h, p) for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)))
+print(f"db={db} external={ext}")
+sys.exit(0 if db and not ext else 3)
+"""
+
+# 測試專用覆寫：agent-db 改用 tmpfs，不建立具名 volume，結束後只需 down，不必刪資料卷。
+_TMPFS_OVERRIDE = """services:
+  agent-db:
+    volumes: !reset []
+    tmpfs: ["/var/lib/postgresql/data"]
+"""
+
+
+@runtime
+def test_registrar_container_reaches_agent_db_but_not_external(tmp_path):
+    override = tmp_path / "tmpfs.override.yml"
+    override.write_text(_TMPFS_OVERRIDE, encoding="utf-8")
+    project = f"w19rt{os.getpid()}"
+    files = [*WORKERS[:4], "-f", str(override), "--profile", "workers", "-p", project]
+    env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
+    try:
+        up = _run([*files, "up", "-d", "--wait", "agent-db"], env)
+        assert up.returncode == 0, up.stderr
+        probe = subprocess.run(
+            [*BASE, *files, "run", "--rm", "--no-deps", "--build", "--entrypoint", "python",
+             "vector-registrar", "-c", _PROBE],
+            cwd=REPO_ROOT, env={**os.environ, **BASE_ENV, **env}, capture_output=True, text=True, timeout=600,
+        )
+        assert "db=True external=False" in probe.stdout, probe.stdout + probe.stderr
+        assert probe.returncode == 0
+    finally:
+        _run([*files, "down", "--remove-orphans"], env)
 
 
 def test_env_example_lists_empty_registrar_keys_without_tenant_id():
