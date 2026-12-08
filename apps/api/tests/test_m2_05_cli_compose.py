@@ -9,6 +9,7 @@ CLI 測試以假工廠取代資料庫，驗證流程、去識別化與資源釋�
   結束時 ``down --rmi local``（不刪資料卷，也不建立具名 volume）。
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -369,14 +370,29 @@ def _override(port: int) -> str:
 
 
 def _gateway(network: str) -> str:
-    """回傳網路的 IPv4 閘道（IPAM 設定值；inhibit_ipv4 時主機端不配這個位址，但設定仍在）。"""
+    """回傳探針要連的主機端位址：IPAM 的 IPv4 閘道；沒有閘道時改用子網路的第一個主機位址。
+
+    設定 inhibit_ipv4 時，Engine 29.9.3 的閘道欄位是 ``invalid IP``。若直接回傳空字串，
+    探針不會真的發出連線（W19 審查 N-a），所以改連子網路第一個位址，也就是一般情況下
+    主機端 bridge 會使用的位址。實際連線失敗才能證明主機不可達。
+    """
     res = subprocess.run(
         ["docker", "--context", "default", "network", "inspect", "-f",
-         "{{range .IPAM.Config}}{{.Gateway}} {{end}}", network],
+         "{{range .IPAM.Config}}{{.Gateway}}|{{.Subnet}} {{end}}", network],
         capture_output=True, text=True, timeout=60,
     )
     assert res.returncode == 0, res.stderr
-    return next((g for g in res.stdout.split() if "." in g), "")
+    for entry in res.stdout.split():
+        gw, _, subnet = entry.partition("|")
+        try:
+            return str(ipaddress.IPv4Address(gw))
+        except ValueError:
+            pass
+        try:
+            return str(next(ipaddress.IPv4Network(subnet).hosts()))
+        except ValueError:
+            continue
+    pytest.fail(f"找不到 {network} 的 IPv4 閘道或子網路：{res.stdout!r}")
 
 
 @runtime
