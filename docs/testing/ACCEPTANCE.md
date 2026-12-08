@@ -185,7 +185,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
   - 從私網以外的來源無法連到該埠。repo 的 Compose 目前沒有 Ollama 服務，部署方式須另行定義後再核對。
 - （M2-05，使用者 2026-12-07 決定，**正式部署阻斷條件**）W19：`vector-registrar` 改接 `internal: true`、只連 agent-db 的專用網路，於目標環境確認 Registrar 無法對外連線後才可部署。**已解除（2026-12-08）**：Compose 修正（`registrar-db` 加 `inhibit_ipv4`）已完成，並在使用者指定的目標環境（本機 Docker Desktop 部署，Engine 29.9.3）以 workers profile 實際部署驗證，見 [TEST_EVIDENCE](../development/TEST_EVIDENCE.md#2026-12-08-w19-registrar-專用-internal-網路)。日後若部署到其他主機或其他 Engine 版本，需以 `RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `tests/test_m2_05_cli_compose.py`。
 - （M2-05，使用者 2026-12-07 決定）W5：以預期 completed 存量執行 `vector_index.list_initial_candidates` 的 `EXPLAIN (ANALYZE, BUFFERS)`，確認單批查詢延遲在 `statement_timeout`（5 秒）內並有餘裕；資料量由專案負責人提供。
-- （M2-05，使用者 2026-12-07 決定，依部署模式處理）W17：限定單一租戶時以 Compose override 注入 `VECTOR_REGISTRAR_TENANT_ID`；採 manifest 時另補 volume 設計；全租戶加 `MODEL_SPEC_HASH` 部署則不適用。
+- （M2-05，使用者 2026-12-07 決定，依部署模式處理）W17：限定單一租戶時以 Compose override 注入 `VECTOR_REGISTRAR_TENANT_ID`；採 manifest 時另補 volume 設計；全租戶加 `MODEL_SPEC_HASH` 部署則不適用。**已處理（2026-12-08）**：新增選用的 `docker-compose.workers.tenant.yml`，以 `${VECTOR_REGISTRAR_TENANT_ID:?}` 注入，未設定時 Compose 直接失敗；預設仍為全部租戶。manifest 不做：Registrar 不載入模型，`MODEL_SPEC_HASH` 啟動時就會在資料庫確認是 active 的 `hybrid_v1`，另外設計 volume 會增加攻擊面卻沒有實質收益。佈建步驟見 [GETTING_STARTED](../development/GETTING_STARTED.md#啟用向量工作登錄器m2-05-registrar)。
 ## 12. M2-04-B 單一 Hybrid Build 與知識檢索開發驗收
 
 **2026-12-05 開發驗收 PASS，專案負責人正式核准結案並放行 M2-04-C。** 驗收範圍 `3983717..7f8600d`（修正提交 `cb3f03b`、`7f8600d`），由未參與修正的 Codex 獨立驗收者（hc `t47`，`gpt-6.1-sol / high`、read-only）判定 PASS；修正期間另經 hc Architect／Security Reviewer 三輪複驗（Security PASS、Architect CONDITIONAL PASS，P3 已處理）。[驗收紀錄](../development/M2-04-B-CODEX-REVIEW-HANDOFF.md#2026-12-05-codex-獨立驗收結果)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-05-m2-04-b-修正複驗與三帳號隔離實測證據)。
@@ -221,7 +221,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
   - **W19（正式部署阻斷條件）**：主 Compose 的 `internal` 網路是一般 bridge，Registrar 可對外連線。正式部署前必須改接 `internal: true`、只連 agent-db 的網路，未完成不得部署。
     - 2026-12-08 Compose 修正完成：新增 `registrar-db`（`internal: true` 加 `inhibit_ipv4`），成員只有 Registrar 與 agent-db。只設 `internal: true` 時，Registrar 仍可經主機端 bridge 的閘道 IP 連到主機上監聽 0.0.0.0 的服務（審查 N1，實測 HTTP 200），因此兩項設定缺一不可。證據見 [TEST_EVIDENCE](../development/TEST_EVIDENCE.md#2026-12-08-w19-registrar-專用-internal-網路)。同日以使用者指定的目標環境（本機部署）完成實際部署驗證，**阻斷條件已解除**。
   - **W5（正式部署前驗證項目）**：候選查詢在百萬級 completed 存量時為 O(N)。部署前以預期資料量執行 `EXPLAIN (ANALYZE, BUFFERS)`，資料量由專案負責人提供。
-  - **W17（依部署模式處理）**：部署時若限定單一租戶，以 override 注入 `VECTOR_REGISTRAR_TENANT_ID`；若改用 manifest，需另補 volume 設計。採全租戶與 `MODEL_SPEC_HASH` 的部署則不需處理。
+  - **W17（依部署模式處理）**：部署時若限定單一租戶，以 override 注入 `VECTOR_REGISTRAR_TENANT_ID`；若改用 manifest，需另補 volume 設計。採全租戶與 `MODEL_SPEC_HASH` 的部署則不需處理。**已處理（2026-12-08）**：新增選用的 `docker-compose.workers.tenant.yml`，以 `${VECTOR_REGISTRAR_TENANT_ID:?}` 注入，未設定時 Compose 直接失敗；預設仍為全部租戶。manifest 不做：Registrar 不載入模型，`MODEL_SPEC_HASH` 啟動時就會在資料庫確認是 active 的 `hybrid_v1`，另外設計 volume 會增加攻擊面卻沒有實質收益。佈建步驟見 [GETTING_STARTED](../development/GETTING_STARTED.md#啟用向量工作登錄器m2-05-registrar)。
 - **部署前必要驗收沿用既有清單**：見 [部署前必要驗收](#部署前必要驗收)（含 M2-03、M2-04 各項），未於目標環境執行。
 - 其餘非阻斷待辦（W 編號）見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1.8、§2.9、§3.4、§3.8。
 

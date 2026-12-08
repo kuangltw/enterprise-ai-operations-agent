@@ -38,6 +38,38 @@ PostgreSQL（兩個實例）、Redis、Qdrant、MinIO 預設只在 Compose 內�
 
 API 以獨立的 `AGENT_RUNTIME_DATABASE_URL` 登入。首次布建使用上述步驟，若名稱與預設不同，調整指令及連線字串對應的名稱，密碼中的 URI 特殊字元須編碼。已有 0011 資料的環境須先依 [換鍵 ADR](../architecture/ADR-M2-01-KEY-ROTATION.md) 完成清退與換憑證，再啟用上傳。
 
+## 啟用向量工作登錄器（M2-05 Registrar）
+
+Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並自動登錄，定義在獨立的 `docker-compose.workers.yml`（`workers` profile）。它只接專用的 `registrar-db` 網路（`internal: true` 加 `inhibit_ipv4`），只連得到 agent-db。設計見 [M2-05-DESIGN](M2-05-DESIGN.md)。
+
+1. 先完成上方「啟動」中的 `agent-migrate`，資料庫版本需在 `0024_vector_initial_candidates` 以上。
+2. 建立專屬受限登入。屬性必須照設計文件，**不得用省略選項的 `IN ROLE`**：省略時預設帶 `SET TRUE`，Registrar 可以 `SET ROLE agent_runtime`，會被啟動檢查拒絕。
+
+   ```sql
+   CREATE ROLE agent_vector_registrar LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   \password agent_vector_registrar
+   GRANT agent_runtime TO agent_vector_registrar WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+   ```
+
+3. 取得 `hybrid_v1` 的模型規格雜湊（公開識別值，不是機密）：
+
+   ```sql
+   SELECT model_spec_hash FROM vector_index.model_registry
+   WHERE profile_version = 'hybrid_v1' AND state = 'active';
+   ```
+
+4. 在 `.env` 設定 `VECTOR_REGISTRAR_DATABASE_URL`（以 `agent_vector_registrar` 登入，不得共用 API 或 migrate 的連線字串）與 `VECTOR_REGISTRAR_MODEL_SPEC_HASH`。其他 `VECTOR_REGISTRAR_*` 可以留空，使用預設值。
+5. 啟動並確認：
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.workers.yml --profile workers up -d --build
+   docker compose -f docker-compose.yml -f docker-compose.workers.yml --profile workers ps vector-registrar
+   ```
+
+   Registrar 遇到設定錯誤或權限不符時，會以非零碼退出，而且刻意不自動重啟（Fail-Closed）。如果狀態是 `exited`，查看 `logs vector-registrar` 的 `stage=` 與 `sqlstate=`。
+6. **選用：限定單一租戶。** 預設處理全部有效租戶。只有需要限定時，才加上 `-f docker-compose.workers.tenant.yml`，並設定 `VECTOR_REGISTRAR_TENANT_ID`。加了這個檔案卻沒設定時，Compose 會直接失敗。
+7. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
+
 ## 驗證 Migration
 
 ```bash
