@@ -320,14 +320,12 @@ def test_tenant_override_injects_tenant_id_and_keeps_isolation():
     assert res.returncode == 0, res.stderr
     cfg = json.loads(res.stdout)
     svc = cfg["services"]["vector-registrar"]
-    assert svc["environment"]["VECTOR_REGISTRAR_TENANT_ID"] == TENANT_ID
-    # override 只能加租戶設定，不得動到 W19 的網路隔離與容器強化。
-    assert list(svc["networks"]) == ["registrar-db"]
-    assert svc.get("read_only") is True and svc.get("cap_drop") == ["ALL"]
-    assert str(svc["user"]) == "65532:65532"
-    assert set(svc["environment"]) <= {"PYTHONDONTWRITEBYTECODE"} | {
-        k for k in svc["environment"] if k.startswith("VECTOR_REGISTRAR_")
-    }
+    assert svc["environment"].pop("VECTOR_REGISTRAR_TENANT_ID") == TENANT_ID
+    # override 只能加租戶設定：拿掉 TENANT_ID 後，整份服務設定必須與不加 override 的解析結果完全相同
+    # （網路、強化設定、depends_on、security_opt、ports 等都不得被動到）。
+    base = _run([*WORKERS, "config", "--format", "json"], env)
+    assert base.returncode == 0, base.stderr
+    assert svc == json.loads(base.stdout)["services"]["vector-registrar"]
 
 
 @compose
@@ -474,7 +472,8 @@ def test_registrar_container_reaches_only_agent_db(tmp_path):
 
     def compose_json(args: list[str]) -> dict:
         res = subprocess.run(
-            [*BASE, *files, *args], cwd=REPO_ROOT, env=run_env, capture_output=True, text=True, timeout=300,
+            [*BASE, "--env-file", ".env.example", *files, *args], cwd=REPO_ROOT, env=run_env,
+            capture_output=True, text=True, timeout=300,
         )
         lines = [ln for ln in res.stdout.splitlines() if ln.startswith("{")]
         assert res.returncode == 0 and lines, res.stdout + res.stderr

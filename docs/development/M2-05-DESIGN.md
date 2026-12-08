@@ -239,7 +239,7 @@ SQLSTATE 萃取沿用 `vector_index_worker.py`（沿因果鏈取 `sqlstate`／`p
 - **不動主 `docker-compose.yml`**：Compose 的變數插值早於 `profiles` 過濾，若把服務放在主檔，M1 CI 以 `.env.example` 執行 `docker compose config --quiet` 會失敗。
 - 新增 `docker-compose.workers.yml` 的 `vector-registrar`：`profiles: ["workers"]`、`build: ./apps/api`、零 `ports`、`user: "65532:65532"`、只接專用的 `registrar-db` 網路（`internal: true` 加 `inhibit_ipv4`，成員只有 Registrar 與 agent-db；2026-12-08 W19 修訂，原為主檔的一般 bridge `internal`）、依賴 migrate 與 db health；環境變數只注入 `VECTOR_REGISTRAR_*` 與 `PYTHONDONTWRITEBYTECODE=1`，必填 URL 用 `${…:?}` 讓 Compose 層就 Fail-Closed，`TENANT_ID` 預設不注入。
 - `.env.example` 只留空鍵（不含 `TENANT_ID`），不放任何憑證。
-- 正式建角：`CREATE ROLE agent_vector_registrar LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，再 `GRANT agent_runtime … WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`（禁止使用省略選項的 `IN ROLE`）。
+- 正式建角：`CREATE ROLE agent_vector_registrar LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，再 `GRANT agent_runtime … WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`（禁止使用 `CREATE ROLE … IN ROLE`：它固定建立 `SET TRUE` 的成員關係；0024 的啟動檢查不檢查這一點，部署時以 `pg_auth_members` 查核 `t|f|f`）。
 
 ---
 

@@ -43,7 +43,7 @@ API 以獨立的 `AGENT_RUNTIME_DATABASE_URL` 登入。首次布建使用上述�
 Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並自動登錄，定義在獨立的 `docker-compose.workers.yml`（`workers` profile）。它只接專用的 `registrar-db` 網路（`internal: true` 加 `inhibit_ipv4`），只連得到 agent-db。設計見 [M2-05-DESIGN](M2-05-DESIGN.md)。
 
 1. 先完成上方「啟動」中的 `agent-migrate`，資料庫版本需在 `0024_vector_initial_candidates` 以上。
-2. 建立專屬受限登入。屬性必須照設計文件，**不得用省略選項的 `IN ROLE`**：省略時預設帶 `SET TRUE`，Registrar 可以 `SET ROLE agent_runtime`，會被啟動檢查拒絕。
+2. 以資料庫管理員帳號（`.env` 的 `AGENT_DB_USER`）建立專屬受限登入。屬性必須照設計文件，**不得使用 `CREATE ROLE … IN ROLE agent_runtime`**：它固定建立 `SET TRUE` 的成員關係，Registrar 因此可以 `SET ROLE agent_runtime`，違反設計。**Registrar 的啟動檢查不會擋下這種錯誤設定**（0024 只檢查連線當下是否已執行 `SET ROLE`），所以務必照下列 SQL 建立，並以下方的查核 SQL 確認。
 
    ```sql
    CREATE ROLE agent_vector_registrar LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -51,7 +51,14 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
    GRANT agent_runtime TO agent_vector_registrar WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
    ```
 
-3. 取得 `hybrid_v1` 的模型規格雜湊（公開識別值，不是機密）：
+   查核成員選項，結果必須是 `t|f|f`（inherit、set、admin）：
+
+   ```sql
+   SELECT inherit_option, set_option, admin_option FROM pg_auth_members
+   WHERE roleid = 'agent_runtime'::regrole AND member = 'agent_vector_registrar'::regrole;
+   ```
+
+3. 以同一個管理員帳號取得 `hybrid_v1` 的模型規格雜湊（公開識別值，不是機密）。`vector_index.model_registry` 只授權給 `agent_vector_owner`，一般登入讀不到：
 
    ```sql
    SELECT model_spec_hash FROM vector_index.model_registry
