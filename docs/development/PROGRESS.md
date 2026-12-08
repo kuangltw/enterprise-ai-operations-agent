@@ -1333,7 +1333,8 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
   - security（DELTA，`59bde5b`）：**PASS**（P0～P3 皆 0）。N4 VERIFIED；審查員以暫存覆寫檔移除 inhibit_ipv4 做 RED，確認測試失敗，另外確認 GREEN 為 23 passed。
   - reviewer（FINAL，`92e196e` 加上 DELTA `347e516`）：**PASS**，A1～A4 全部成立，原 P3 #1～#4 VERIFIED，新開 N-a（P3，即 N4 的同一問題）。
 - **證據**：[TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-08-w19-registrar-專用-internal-網路)。本機 23 passed、0 skipped，並做了 mutation 驗證。
-- **未完成**：目標 Linux 主機重跑容器測試（部署阻斷條件仍有效）；`review-state.json` 沒有建立（設計審查與實作審查合併為同一輪，以節省額度）。
+- **目標環境部署驗證（使用者指定本機部署為目標環境）**：本機 agent-db 由 `0005` 向前升級到 `0024`，建立 `agent_api` 與 `agent_vector_registrar`（`INHERIT TRUE, SET FALSE, ADMIN FALSE`）登入，以 workers profile 啟動整套服務，在執行中的容器實測隔離成立，**W19 部署阻斷條件解除**。細節見 TEST_EVIDENCE。
+- **未完成**：`review-state.json` 沒有建立（設計審查與實作審查合併為同一輪，以節省額度）。
 
 ## 2026-12-07 M2-05 向量工作自動登錄（使用者核准開發結案）
 
