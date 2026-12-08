@@ -1323,6 +1323,18 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 未完成：D25、D17～D20 備援複驗；最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
 - （更新 2026-12-06）R22～R30 完成：D17～D20、D25、D26 驗證；舊待審 R01～R04、R15 取代（補登 D27～D33 並驗證），R14 取消；D30 補單元測試（`84545de`）；D34（P3）使用者接受風險。run11／regress9（`f024036`）為最終證據。`accept --final` 因工具證據失效規則無法完成，改以[替代驗收](M2-04-D-ALTERNATIVE-ACCEPTANCE.md)完成，結論 CONDITIONAL PASS。未完成：部署前必要驗收；分支未推送、未開 PR。
 
+## 2026-12-08 W19 Registrar 專用 internal 網路
+
+- **範圍與模式**：Critical（網路隔離屬於安全邊界）。M2-05 部署阻斷條件 W19，分支 `dev/w19-registrar-network`（自 `origin/main` `ffa5ef4`），程式最終快照 `59bde5b`。
+- **變更**：`docker-compose.workers.yml` 新增 `registrar-db` 網路（`internal: true` 加 `com.docker.network.bridge.inhibit_ipv4`），成員只有 `vector-registrar` 與 `agent-db`；agent-db 仍保留在主網路。`test_m2_05_cli_compose.py` 新增成員集合測試（納入全部 profile，並以實際網路名稱判斷）與容器隔離測試（含對照組）。
+- **審查（皆為 Claude 唯讀備援，同模型獨立審查，未完成跨模型驗證；原因是 Codex 停用）**
+  - security（FULL，`92e196e`）：**FAIL**。N1（P2）：只設 `internal: true` 時，可經閘道 IP 連到主機上監聽 0.0.0.0 的服務。N2、N3 為 P3。
+  - security（DELTA，`347e516`）：**PASS**。N1～N3 全部 VERIFIED；新開 N4（P3）：閘道斷言在 inhibit_ipv4 下沒有發出連線。主代理的 `eb04a97` 改連 `.1`，經審查指出 `.1` 會分配給 agent-db，因此由 `59bde5b` 取代，改為直接讀主機端 bridge 的 IPv4。
+  - security（DELTA，`59bde5b`）：**PASS**（P0～P3 皆 0）。N4 VERIFIED；審查員以暫存覆寫檔移除 inhibit_ipv4 做 RED，確認測試失敗，另外確認 GREEN 為 23 passed。
+  - reviewer（FINAL，`92e196e` 加上 DELTA `347e516`）：**PASS**，A1～A4 全部成立，原 P3 #1～#4 VERIFIED，新開 N-a（P3，即 N4 的同一問題）。
+- **證據**：[TEST_EVIDENCE](TEST_EVIDENCE.md#2026-12-08-w19-registrar-專用-internal-網路)。本機 23 passed、0 skipped，並做了 mutation 驗證。
+- **未完成**：目標 Linux 主機重跑容器測試（部署阻斷條件仍有效）；`review-state.json` 沒有建立（設計審查與實作審查合併為同一輪，以節省額度）。
+
 ## 2026-12-07 M2-05 向量工作自動登錄（使用者核准開發結案）
 
 - **狀態：使用者 2026-12-07 核准開發結案（不等同正式環境部署驗收）。** 接受同模型獨立備援審查結果，不等待 Codex。Known Issue 已關閉。依 CLAUDE.md 推送 `dev/m2-05` 並建立指向 `main` 的正式 PR，合併由使用者執行。部署前：W19 為正式部署阻斷條件、W5 為部署前驗證項目、W17 依部署模式處理；其餘非阻斷待辦保留紀錄，不擴大本次範圍。
