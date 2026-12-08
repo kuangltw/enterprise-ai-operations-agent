@@ -24,7 +24,7 @@
 | **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成，PR #2 已合併**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 驗證目標部署環境 |
 | **M2-03：Embedding 與向量索引** | **開發驗收 PASS**。固定版本 BGE-M3、Qdrant 寫入、對帳與重建已驗證。[開發驗收](docs/testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收) | 目標環境部署前必要驗收 |
 | **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；Known Issue：[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)；向量工作產品呼叫端已由 M2-05 解決 |
-| **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 部署前專用網路隔離（W19）、預期資料量效能驗證（W5）、依部署模式處理租戶限定與 manifest 掛載（W17） |
+| **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 專用網路隔離（W19）已完成並經本機部署驗證、預期資料量效能驗證（W5）、依部署模式處理租戶限定與 manifest 掛載（W17） |
 | **M3～M6：ERP Agent、採購核准、監控與公開 Demo** | **依里程碑持續開發** | 端到端業務整合、治理及產品驗收 |
 
 隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12）。正式環境部署前驗收尚未執行。

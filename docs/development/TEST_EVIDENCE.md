@@ -1,5 +1,29 @@
 # 驗收證據索引
 
+## 2026-12-08 W19 Registrar 專用 internal 網路
+
+- **範圍**：`docker-compose.workers.yml`、`apps/api/tests/test_m2_05_cli_compose.py`。分支 `dev/w19-registrar-network`，基準 `origin/main` `ffa5ef4`。提交：`92e196e`（首版）→ `347e516`（N1～N3）→ `eb04a97`（N-a，已被取代）→ `59bde5b`（N4，程式最終快照）。
+- **環境**：Windows 11、Docker Desktop，Engine 29.9.3、Compose v5.7.0、Python 3.12。**僅限本機，目標 Linux 主機尚未驗證。**
+- **指令**：在 `apps/api` 目錄設定 `RUN_M2_05_COMPOSE_TESTS=1` 與 `RUN_M2_05_COMPOSE_RUNTIME_TESTS=1`，執行 `python -m pytest -p no:cacheprovider -q tests/test_m2_05_cli_compose.py`。
+- **TDD 紅綠**
+  - RED 1（`ffa5ef4` 設定）：Registrar 接主網路，探針結果 `db=True external=True`。
+  - RED 2（只設 `internal: true`）：對照組成立，但 Registrar 經閘道連到主機 listener，`gateway=True`；審查 N1 另以 host 網路 listener 實測 HTTP 200。
+  - Mutation（`59bde5b` 移除 inhibit_ipv4）：主機端 bridge 有 `172.21.0.1`，測試失敗。
+  - GREEN（`59bde5b`）：**23 passed，0 skipped**。
+- **容器測試的判定方式**
+  - 對照組：主網路上的 agent-migrate 必須能出網、能經閘道連到主機 listener，否則測試失敗，避免主機離線時誤判隔離成功。
+  - Registrar 必須 `db=True`、`external=False`、`dns=False`（外部 DNS 不轉送）。
+  - 在 host 網路的 listener 容器以 `SIOCGIFADDR` 讀取主機端 bridge：registrar-db 的 bridge 必須存在且沒有 IPv4，主網路 bridge 必須有 IPv4。
+  - 不用「連閘道失敗」判定，原因是 inhibit_ipv4 時 IPAM 沒有閘道，原本的閘道位址會分配給 agent-db（審查 N4）。
+- **審查（皆為 Claude 唯讀備援，同模型獨立審查，未完成跨模型驗證；Codex 停用）**：見 [PROGRESS](PROGRESS.md#2026-12-08-w19-registrar-專用-internal-網路)。
+- **目標環境部署驗證（使用者指定本機部署為目標環境）**
+  - 部署：`.env` 補上 `AGENT_RUNTIME_DATABASE_URL`、`VECTOR_REGISTRAR_DATABASE_URL`、`VECTOR_REGISTRAR_MODEL_SPEC_HASH`（`hybrid_v1`，`8907de79…`）。密碼隨機產生，只存在 `.env`。agent-db 以 `agent-migrate` 由 `0005` 升級到 `0024`。執行 `docker compose -f docker-compose.yml -f docker-compose.workers.yml --profile workers up -d --build` 後，10 個服務正常，`vector-registrar` 為 running、restarts=0、使用者 65532、根檔案系統唯讀。
+  - 網路：`registrar-db` 為 `internal=true`、`inhibit_ipv4:true`、`enable_ipv6:false`，成員只有 vector-registrar 與 agent-db。
+  - 在執行中的 Registrar 容器內實測：只連得到 `agent-db:5432`。外部 IP（1.1.1.1:443、8.8.8.8:53）、外部 DNS（example.com），以及 api、redis、minio、qdrant、erp-db、demo-erp、web（以名稱與主網路 IP 測試）全部連不到。
+  - 對照組（api 容器，同一支探針）：上述外部連線與橫向連線全部連得到。
+  - 主機端 bridge（host 網路臨時容器以 `SIOCGIFADDR` 讀取）：主網路的 bridge 是 `172.19.0.1`，registrar-db 的 bridge 是 `null`（沒有 IPv4）。
+- **疑慮與限制**：inhibit_ipv4 與內建 DNS 不轉送外部查詢的行為，只在 Engine 29.9.3 實測；舊版 Engine 或原生 Linux 須在目標主機重跑。IPv6 未啟用，所以沒有測試。測試用的 host listener 會在測試期間綁定 0.0.0.0，只服務空的 `/tmp`。
+
 ## 2026-12-07 M2-05 向量工作自動登錄（綁定程式快照 `ff5ea0d`）
 
 設計見 [M2-05-DESIGN](M2-05-DESIGN.md)，實作與審查紀錄見 [IMPLEMENTATION_LOG](../reviews/m2-05/IMPLEMENTATION_LOG.md) §1～§3。本節為 M2-05-3 提交前的最終快照（`ff5ea0d` 的工作樹）證據。

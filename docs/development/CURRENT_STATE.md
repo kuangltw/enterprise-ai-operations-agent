@@ -14,7 +14,7 @@
   - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
 - **待處理**
   - W18 已完成：備援差異複驗 PASS，修正全部 VERIFIED（IMPLEMENTATION_LOG §3.9）。
-  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 為正式部署阻斷條件**（registrar 專用 `internal: true` 網路）；W5 為部署前驗證項目（預期資料量 EXPLAIN）；W17 依部署模式處理（租戶限定與 manifest volume）。
+  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 已解除**（2026-12-08：registrar 專用 `internal: true` 加 `inhibit_ipv4` 網路，PR #6；已在本機目標環境實際部署驗證；本機 agent-db 已升級到 0024，並建立 `agent_api`、`agent_vector_registrar` 登入）；W5 為部署前驗證項目（預期資料量 EXPLAIN）；W17 依部署模式處理（租戶限定與 manifest volume）。
   - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
 - **流程約定（使用者 2026-12-07）**
   - 週額度剩下 41% 以下就停止並交接。

@@ -1,9 +1,15 @@
 """M2-05-3 U5：Registrar CLI 與 Compose 接線測試。
 
-CLI 測試以假工廠取代資料庫，驗證流程、去識別化與資源釋放；Compose 測試需要本機 docker CLI
-（只用 ``docker compose config``，不需 daemon），以 ``RUN_M2_05_COMPOSE_TESTS=1`` 啟用。
+CLI 測試以假工廠取代資料庫，驗證流程、去識別化與資源釋放。
+
+- Compose 設定測試：需要本機 docker CLI（只用 ``docker compose config``，不需 daemon），
+  以 ``RUN_M2_05_COMPOSE_TESTS=1`` 啟用。
+- W19 容器測試：需要 Docker daemon 與可對外連線的主機，以 ``RUN_M2_05_COMPOSE_RUNTIME_TESTS=1``
+  啟用。會建置 apps/api 映像、以一次性專案名稱啟動 tmpfs agent-db 與 host 網路 listener，
+  結束時 ``down --rmi local``（不刪資料卷，也不建立具名 volume）。
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -269,7 +275,8 @@ def test_workers_override_resolved_service_matches_hardening_contract():
     assert str(svc["user"]) == "65532:65532"
     assert svc["profiles"] == ["workers"]
     assert svc["command"] == ["python", "-m", "src.vector_job_registrar"]
-    assert list(svc["networks"]) == ["internal"]
+    # W19：只接專用的 internal 網路，不得接主檔的一般 bridge（可對外連線）。
+    assert list(svc["networks"]) == ["registrar-db"]
     keys = set(svc["environment"])
     assert keys <= {"PYTHONDONTWRITEBYTECODE"} | {k for k in keys if k.startswith("VECTOR_REGISTRAR_")}
     assert "PYTHONDONTWRITEBYTECODE" in keys
@@ -281,6 +288,181 @@ def test_workers_override_resolved_service_matches_hardening_contract():
     assert svc.get("cap_drop") == ["ALL"]
     assert "no-new-privileges:true" in svc.get("security_opt", [])
     assert svc["build"]["context"].replace("\\", "/").endswith("apps/api")
+
+
+@compose
+def test_registrar_network_is_internal_and_shared_only_with_agent_db():
+    """W19：專用網路必須是 ``internal: true`` 且主機端不配 IPv4，成員只有 Registrar 與 agent-db。
+
+    其他服務（api、web、minio、erp 等）若也加入，Registrar 就能橫向連到它們，
+    所以成員集合要完全相等。解析時納入全部 profile，並以實際 Docker 網路名稱判斷成員：
+    只看 workers profile 會漏掉其他 profile 的服務；只看網路鍵名會漏掉以相同 ``name:``
+    掛上同一個網路的別名鍵（W19 審查 N2）。
+    """
+    env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
+    files = WORKERS[:4]
+    res = _run([*files, "--profile", "*", "config", "--format", "json"], env)
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads(res.stdout)
+    net = cfg["networks"]["registrar-db"]
+    assert net.get("internal") is True
+    # N1：internal 只封鎖轉送；主機端 bridge 若有閘道 IPv4，容器仍可連到主機上監聽 0.0.0.0 的服務。
+    assert (net.get("driver_opts") or {}).get("com.docker.network.bridge.inhibit_ipv4") == "true"
+    target = net["name"]
+    aliases = {key for key, n in cfg["networks"].items() if n.get("name") == target}
+    members = {
+        name for name, svc in cfg["services"].items() if aliases & set(svc.get("networks") or {})
+    }
+    assert members == {"vector-registrar", "agent-db"}
+    # agent-db 仍須留在主網路，api、migrate 等既有服務才連得到。
+    assert "internal" in cfg["services"]["agent-db"]["networks"]
+
+
+runtime = pytest.mark.skipif(
+    os.environ.get("RUN_M2_05_COMPOSE_RUNTIME_TESTS") != "1" or shutil.which("docker") is None,
+    reason="需要 RUN_M2_05_COMPOSE_RUNTIME_TESTS=1 與可用的 Docker daemon",
+)
+
+# 探針：回報 agent-db、外部 IP、外部 DNS 與主機閘道 listener 是否可達（JSON 一行）。
+# 參數：閘道 IP、listener 埠。
+_PROBE = r"""
+import json, socket, sys
+def ok(host, port):
+    try:
+        socket.create_connection((host, port), timeout=4).close()
+        return True
+    except OSError:
+        return False
+def resolves(name):
+    try:
+        socket.getaddrinfo(name, 443)
+        return True
+    except OSError:
+        return False
+gw, port = sys.argv[1], int(sys.argv[2])
+print(json.dumps({
+    "db": ok("agent-db", 5432),
+    "external": any(ok(h, p) for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53))),
+    "dns": resolves("example.com"),
+    "gateway": bool(gw) and ok(gw, port),
+}))
+"""
+
+
+def _override(port: int) -> str:
+    """測試專用覆寫。
+
+    - agent-db 改用 tmpfs：不建立具名 volume，結束後只需 down，不必刪資料卷。
+    - w19-host-listener：以 host 網路在 Docker 主機（Docker Desktop 為其 VM）監聽 0.0.0.0，
+      代表 sshd、監控 agent 這類主機服務，用來驗證 Registrar 經閘道也連不到主機（N1）。
+      只服務空的 /tmp，避免暴露原始碼。
+    """
+    return f"""services:
+  agent-db:
+    volumes: !reset []
+    tmpfs: ["/var/lib/postgresql/data"]
+  w19-host-listener:
+    build:
+      context: ./apps/api
+    network_mode: host
+    entrypoint: ["python", "-m", "http.server", "{port}", "--bind", "0.0.0.0", "--directory", "/tmp"]
+"""
+
+
+def _inspect(network: str, fmt: str) -> str:
+    res = subprocess.run(
+        ["docker", "--context", "default", "network", "inspect", "-f", fmt, network],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    return res.stdout.strip()
+
+
+def _gateway(network: str) -> str:
+    """回傳網路的 IPAM IPv4 閘道（只用於主網路對照組，主網路一定有閘道）。"""
+    for gw in _inspect(network, "{{range .IPAM.Config}}{{.Gateway}} {{end}}").split():
+        try:
+            return str(ipaddress.IPv4Address(gw))
+        except ValueError:
+            continue
+    pytest.fail(f"{network} 沒有 IPv4 閘道")
+
+
+def _bridge_name(network: str) -> str:
+    """Docker 為 bridge 網路在主機建立的介面名稱：預設是 ``br-`` 加網路 ID 前 12 碼。"""
+    assert _inspect(network, '{{index .Options "com.docker.network.bridge.name"}}') in ("", "<no value>")
+    return "br-" + _inspect(network, "{{.Id}}")[:12]
+
+
+# 在 host 網路的 listener 容器（與 Docker 主機同一個網路命名空間）讀取介面的 IPv4。
+# 回傳 IP 字串；介面存在但沒有 IPv4 時回傳 null；介面不存在時回傳 "NODEV"。
+_IFADDR = r"""
+import errno, fcntl, json, socket, struct, sys
+out = {}
+for name in sys.argv[1:]:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        raw = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))  # SIOCGIFADDR
+        out[name] = socket.inet_ntoa(raw[20:24])
+    except OSError as e:
+        out[name] = None if e.errno == errno.EADDRNOTAVAIL else ("NODEV" if e.errno == errno.ENODEV else repr(e))
+    finally:
+        s.close()
+print(json.dumps(out))
+"""
+
+
+@runtime
+def test_registrar_container_reaches_only_agent_db(tmp_path):
+    """W19：Registrar 連得到 agent-db，連不到外部 IP、外部 DNS，主機端 bridge 也沒有 IPv4。
+
+    - 對照組：同一支探針先在主網路的 agent-migrate 執行，必須能出網、能經閘道連到主機
+      listener。對照組不成立（例如主機離線）時測試失敗，不會因環境斷網而誤判隔離成功（N3）。
+    - 主機可達性：inhibit_ipv4 時 IPAM 沒有閘道，原本的閘道位址還會分配給容器（agent-db），
+      所以「連某個位址失敗」無法證明主機不可達（N-a／N4）。改為直接讀主機端 bridge 介面：
+      registrar-db 的 bridge 必須存在且沒有 IPv4，主網路的 bridge 必須有 IPv4（對照）。
+    - 修正前的 RED：Registrar 接主網路時 external=True；只設 internal: true 時主機端 bridge
+      有 IPv4，Registrar 經它連到主機 listener（實測 HTTP 200）。
+    """
+    port = 18000 + os.getpid() % 1000
+    override = tmp_path / "w19.override.yml"
+    override.write_text(_override(port), encoding="utf-8")
+    project = f"w19rt{os.getpid()}"
+    files = [*WORKERS[:4], "-f", str(override), "--profile", "workers", "-p", project]
+    env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
+    run_env = {**os.environ, **BASE_ENV, **env}
+
+    def compose_json(args: list[str]) -> dict:
+        res = subprocess.run(
+            [*BASE, *files, *args], cwd=REPO_ROOT, env=run_env, capture_output=True, text=True, timeout=300,
+        )
+        lines = [ln for ln in res.stdout.splitlines() if ln.startswith("{")]
+        assert res.returncode == 0 and lines, res.stdout + res.stderr
+        return json.loads(lines[-1])
+
+    def probe(service: str, gateway: str) -> dict:
+        return compose_json(["run", "--rm", "--no-deps", "--entrypoint", "python",
+                             service, "-c", _PROBE, gateway, str(port)])
+
+    try:
+        up = _run([*files, "up", "-d", "--wait", "--build", "agent-db", "w19-host-listener"], env)
+        assert up.returncode == 0, up.stderr
+        build = _run([*files, "build", "vector-registrar", "agent-migrate"], env)
+        assert build.returncode == 0, build.stderr
+
+        control = probe("agent-migrate", _gateway(f"{project}_internal"))
+        assert control["external"] and control["gateway"], f"對照組不成立，無法判定隔離：{control}"
+
+        main_br, reg_br = _bridge_name(f"{project}_internal"), _bridge_name(f"{project}_registrar-db")
+        addrs = compose_json(["exec", "-T", "w19-host-listener", "python", "-c", _IFADDR, main_br, reg_br])
+        ipaddress.IPv4Address(addrs[main_br])  # 對照：主網路 bridge 有 IPv4，代表讀法有效
+        assert addrs[reg_br] is None, f"registrar-db 主機端 bridge 不得有 IPv4：{addrs}"
+
+        registrar = probe("vector-registrar", "")
+        assert {k: registrar[k] for k in ("db", "external", "dns")} == {"db": True, "external": False, "dns": False}
+    finally:
+        # --rmi local：移除本次以專案名稱建置的映像標籤，避免每次執行殘留。
+        _run([*files, "down", "--remove-orphans", "--rmi", "local"], env)
 
 
 def test_env_example_lists_empty_registrar_keys_without_tenant_id():

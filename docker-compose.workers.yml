@@ -28,4 +28,22 @@ services:
       agent-db:
         condition: service_healthy
     # 刻意不設 restart：致命錯誤（設定錯誤、權限撤銷）以非零碼退出即為 Fail-Closed，不應自動重啟反覆嘗試。
-    networks: [internal]
+    # W19：Registrar 只需要連 agent-db，所以只接專用的 registrar-db 網路，不接主檔的 internal
+    # （一般 bridge，可對外連線，也能橫向連到 api、minio 等服務）。
+    networks: [registrar-db]
+
+  # agent-db 額外加入 registrar-db；Compose 合併時 networks 取聯集，主網路 internal 仍保留。
+  agent-db:
+    networks: [registrar-db]
+
+networks:
+  # 兩項設定缺一不可（test_m2_05_cli_compose 以實際容器驗證）：
+  # - internal: true：不建立對外路由與轉送，Registrar 連不到外部 IP、外部 DNS，也連不到主網路上的服務。
+  # - inhibit_ipv4：主機端 bridge 不配閘道 IPv4。只有 internal 時，閘道位址仍屬於主機，
+  #   Registrar 能經由它連到主機上監聽 0.0.0.0 的服務（W19 審查 N1，實測 HTTP 200）。
+  # 成員只限 vector-registrar 與 agent-db。上述結果在 Docker Desktop（Engine 29.9.3）實測，
+  # 目標 Linux 主機仍須依部署前必要驗收重新確認。
+  registrar-db:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
