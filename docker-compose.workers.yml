@@ -37,7 +37,13 @@ services:
     networks: [registrar-db]
 
 networks:
-  # internal: true 讓 Docker 不建立對外路由：Registrar 連不到外部，也連不到主機的發布埠。
-  # 成員只限 vector-registrar 與 agent-db（test_m2_05_cli_compose 驗證成員集合）。
+  # 兩項設定缺一不可（test_m2_05_cli_compose 以實際容器驗證）：
+  # - internal: true：不建立對外路由與轉送，Registrar 連不到外部 IP、外部 DNS，也連不到主網路上的服務。
+  # - inhibit_ipv4：主機端 bridge 不配閘道 IPv4。只有 internal 時，閘道位址仍屬於主機，
+  #   Registrar 能經由它連到主機上監聽 0.0.0.0 的服務（W19 審查 N1，實測 HTTP 200）。
+  # 成員只限 vector-registrar 與 agent-db。上述結果在 Docker Desktop（Engine 29.9.3）實測，
+  # 目標 Linux 主機仍須依部署前必要驗收重新確認。
   registrar-db:
     internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"

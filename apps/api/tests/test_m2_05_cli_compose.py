@@ -1,7 +1,12 @@
 """M2-05-3 U5：Registrar CLI 與 Compose 接線測試。
 
-CLI 測試以假工廠取代資料庫，驗證流程、去識別化與資源釋放；Compose 測試需要本機 docker CLI
-（只用 ``docker compose config``，不需 daemon），以 ``RUN_M2_05_COMPOSE_TESTS=1`` 啟用。
+CLI 測試以假工廠取代資料庫，驗證流程、去識別化與資源釋放。
+
+- Compose 設定測試：需要本機 docker CLI（只用 ``docker compose config``，不需 daemon），
+  以 ``RUN_M2_05_COMPOSE_TESTS=1`` 啟用。
+- W19 容器測試：需要 Docker daemon 與可對外連線的主機，以 ``RUN_M2_05_COMPOSE_RUNTIME_TESTS=1``
+  啟用。會建置 apps/api 映像、以一次性專案名稱啟動 tmpfs agent-db 與 host 網路 listener，
+  結束時 ``down --rmi local``（不刪資料卷，也不建立具名 volume）。
 """
 
 import json
@@ -286,17 +291,27 @@ def test_workers_override_resolved_service_matches_hardening_contract():
 
 @compose
 def test_registrar_network_is_internal_and_shared_only_with_agent_db():
-    """W19：專用網路必須是 ``internal: true``，且只有 Registrar 與 agent-db 加入。
+    """W19：專用網路必須是 ``internal: true`` 且主機端不配 IPv4，成員只有 Registrar 與 agent-db。
 
     其他服務（api、web、minio、erp 等）若也加入，Registrar 就能橫向連到它們，
-    隔離意義只剩「不能出網」，所以成員集合要完全相等。
+    所以成員集合要完全相等。解析時納入全部 profile，並以實際 Docker 網路名稱判斷成員：
+    只看 workers profile 會漏掉其他 profile 的服務；只看網路鍵名會漏掉以相同 ``name:``
+    掛上同一個網路的別名鍵（W19 審查 N2）。
     """
     env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
-    res = _run([*WORKERS, "config", "--format", "json"], env)
+    files = WORKERS[:4]
+    res = _run([*files, "--profile", "*", "config", "--format", "json"], env)
     assert res.returncode == 0, res.stderr
     cfg = json.loads(res.stdout)
-    assert cfg["networks"]["registrar-db"].get("internal") is True
-    members = {name for name, svc in cfg["services"].items() if "registrar-db" in (svc.get("networks") or {})}
+    net = cfg["networks"]["registrar-db"]
+    assert net.get("internal") is True
+    # N1：internal 只封鎖轉送；主機端 bridge 若有閘道 IPv4，容器仍可連到主機上監聽 0.0.0.0 的服務。
+    assert (net.get("driver_opts") or {}).get("com.docker.network.bridge.inhibit_ipv4") == "true"
+    target = net["name"]
+    aliases = {key for key, n in cfg["networks"].items() if n.get("name") == target}
+    members = {
+        name for name, svc in cfg["services"].items() if aliases & set(svc.get("networks") or {})
+    }
     assert members == {"vector-registrar", "agent-db"}
     # agent-db 仍須留在主網路，api、migrate 等既有服務才連得到。
     assert "internal" in cfg["services"]["agent-db"]["networks"]
@@ -307,49 +322,103 @@ runtime = pytest.mark.skipif(
     reason="需要 RUN_M2_05_COMPOSE_RUNTIME_TESTS=1 與可用的 Docker daemon",
 )
 
-# 在 Registrar 映像中執行的探針：能連到 agent-db:5432，但連不到外部位址。
-# 兩個方向都要驗：只驗「出不去」時，網路整個壞掉也會通過。
+# 探針：回報 agent-db、外部 IP、外部 DNS 與主機閘道 listener 是否可達（JSON 一行）。
+# 參數：閘道 IP、listener 埠。
 _PROBE = r"""
-import socket, sys
+import json, socket, sys
 def ok(host, port):
     try:
         socket.create_connection((host, port), timeout=4).close()
         return True
     except OSError:
         return False
-db = ok("agent-db", 5432)
-ext = any(ok(h, p) for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)))
-print(f"db={db} external={ext}")
-sys.exit(0 if db and not ext else 3)
+def resolves(name):
+    try:
+        socket.getaddrinfo(name, 443)
+        return True
+    except OSError:
+        return False
+gw, port = sys.argv[1], int(sys.argv[2])
+print(json.dumps({
+    "db": ok("agent-db", 5432),
+    "external": any(ok(h, p) for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53))),
+    "dns": resolves("example.com"),
+    "gateway": bool(gw) and ok(gw, port),
+}))
 """
 
-# 測試專用覆寫：agent-db 改用 tmpfs，不建立具名 volume，結束後只需 down，不必刪資料卷。
-_TMPFS_OVERRIDE = """services:
+
+def _override(port: int) -> str:
+    """測試專用覆寫。
+
+    - agent-db 改用 tmpfs：不建立具名 volume，結束後只需 down，不必刪資料卷。
+    - w19-host-listener：以 host 網路在 Docker 主機（Docker Desktop 為其 VM）監聽 0.0.0.0，
+      代表 sshd、監控 agent 這類主機服務，用來驗證 Registrar 經閘道也連不到主機（N1）。
+      只服務空的 /tmp，避免暴露原始碼。
+    """
+    return f"""services:
   agent-db:
     volumes: !reset []
     tmpfs: ["/var/lib/postgresql/data"]
+  w19-host-listener:
+    build:
+      context: ./apps/api
+    network_mode: host
+    entrypoint: ["python", "-m", "http.server", "{port}", "--bind", "0.0.0.0", "--directory", "/tmp"]
 """
 
 
+def _gateway(network: str) -> str:
+    """回傳網路的 IPv4 閘道（IPAM 設定值；inhibit_ipv4 時主機端不配這個位址，但設定仍在）。"""
+    res = subprocess.run(
+        ["docker", "--context", "default", "network", "inspect", "-f",
+         "{{range .IPAM.Config}}{{.Gateway}} {{end}}", network],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    return next((g for g in res.stdout.split() if "." in g), "")
+
+
 @runtime
-def test_registrar_container_reaches_agent_db_but_not_external(tmp_path):
-    override = tmp_path / "tmpfs.override.yml"
-    override.write_text(_TMPFS_OVERRIDE, encoding="utf-8")
+def test_registrar_container_reaches_only_agent_db(tmp_path):
+    """W19：Registrar 連得到 agent-db，連不到外部 IP、外部 DNS 與主機閘道上的服務。
+
+    同一支探針先在主網路的 agent-migrate 執行當對照組，必須能出網、能連到主機 listener；
+    對照組不成立（例如主機離線）時測試失敗，不會因環境斷網而誤判隔離成功（N3）。
+    修正前的 RED：Registrar 接主網路時 external=True；只設 internal: true 時 gateway=True。
+    """
+    port = 18000 + os.getpid() % 1000
+    override = tmp_path / "w19.override.yml"
+    override.write_text(_override(port), encoding="utf-8")
     project = f"w19rt{os.getpid()}"
     files = [*WORKERS[:4], "-f", str(override), "--profile", "workers", "-p", project]
     env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
-    try:
-        up = _run([*files, "up", "-d", "--wait", "agent-db"], env)
-        assert up.returncode == 0, up.stderr
-        probe = subprocess.run(
-            [*BASE, *files, "run", "--rm", "--no-deps", "--build", "--entrypoint", "python",
-             "vector-registrar", "-c", _PROBE],
-            cwd=REPO_ROOT, env={**os.environ, **BASE_ENV, **env}, capture_output=True, text=True, timeout=600,
+    run_env = {**os.environ, **BASE_ENV, **env}
+
+    def probe(service: str, gateway: str) -> dict:
+        res = subprocess.run(
+            [*BASE, *files, "run", "--rm", "--no-deps", "--entrypoint", "python",
+             service, "-c", _PROBE, gateway, str(port)],
+            cwd=REPO_ROOT, env=run_env, capture_output=True, text=True, timeout=300,
         )
-        assert "db=True external=False" in probe.stdout, probe.stdout + probe.stderr
-        assert probe.returncode == 0
+        lines = [ln for ln in res.stdout.splitlines() if ln.startswith("{")]
+        assert res.returncode == 0 and lines, res.stdout + res.stderr
+        return json.loads(lines[-1])
+
+    try:
+        up = _run([*files, "up", "-d", "--wait", "--build", "agent-db", "w19-host-listener"], env)
+        assert up.returncode == 0, up.stderr
+        build = _run([*files, "build", "vector-registrar", "agent-migrate"], env)
+        assert build.returncode == 0, build.stderr
+
+        control = probe("agent-migrate", _gateway(f"{project}_internal"))
+        assert control["external"] and control["gateway"], f"對照組不成立，無法判定隔離：{control}"
+
+        registrar = probe("vector-registrar", _gateway(f"{project}_registrar-db"))
+        assert registrar == {"db": True, "external": False, "dns": False, "gateway": False}
     finally:
-        _run([*files, "down", "--remove-orphans"], env)
+        # --rmi local：移除本次以專案名稱建置的映像標籤，避免每次執行殘留。
+        _run([*files, "down", "--remove-orphans", "--rmi", "local"], env)
 
 
 def test_env_example_lists_empty_registrar_keys_without_tenant_id():
