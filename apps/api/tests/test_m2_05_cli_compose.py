@@ -369,39 +369,60 @@ def _override(port: int) -> str:
 """
 
 
-def _gateway(network: str) -> str:
-    """回傳探針要連的主機端位址：IPAM 的 IPv4 閘道；沒有閘道時改用子網路的第一個主機位址。
-
-    設定 inhibit_ipv4 時，Engine 29.9.3 的閘道欄位是 ``invalid IP``。若直接回傳空字串，
-    探針不會真的發出連線（W19 審查 N-a），所以改連子網路第一個位址，也就是一般情況下
-    主機端 bridge 會使用的位址。實際連線失敗才能證明主機不可達。
-    """
+def _inspect(network: str, fmt: str) -> str:
     res = subprocess.run(
-        ["docker", "--context", "default", "network", "inspect", "-f",
-         "{{range .IPAM.Config}}{{.Gateway}}|{{.Subnet}} {{end}}", network],
+        ["docker", "--context", "default", "network", "inspect", "-f", fmt, network],
         capture_output=True, text=True, timeout=60,
     )
     assert res.returncode == 0, res.stderr
-    for entry in res.stdout.split():
-        gw, _, subnet = entry.partition("|")
+    return res.stdout.strip()
+
+
+def _gateway(network: str) -> str:
+    """回傳網路的 IPAM IPv4 閘道（只用於主網路對照組，主網路一定有閘道）。"""
+    for gw in _inspect(network, "{{range .IPAM.Config}}{{.Gateway}} {{end}}").split():
         try:
             return str(ipaddress.IPv4Address(gw))
         except ValueError:
-            pass
-        try:
-            return str(next(ipaddress.IPv4Network(subnet).hosts()))
-        except ValueError:
             continue
-    pytest.fail(f"找不到 {network} 的 IPv4 閘道或子網路：{res.stdout!r}")
+    pytest.fail(f"{network} 沒有 IPv4 閘道")
+
+
+def _bridge_name(network: str) -> str:
+    """Docker 為 bridge 網路在主機建立的介面名稱：預設是 ``br-`` 加網路 ID 前 12 碼。"""
+    assert _inspect(network, '{{index .Options "com.docker.network.bridge.name"}}') in ("", "<no value>")
+    return "br-" + _inspect(network, "{{.Id}}")[:12]
+
+
+# 在 host 網路的 listener 容器（與 Docker 主機同一個網路命名空間）讀取介面的 IPv4。
+# 回傳 IP 字串；介面存在但沒有 IPv4 時回傳 null；介面不存在時回傳 "NODEV"。
+_IFADDR = r"""
+import errno, fcntl, json, socket, struct, sys
+out = {}
+for name in sys.argv[1:]:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        raw = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))  # SIOCGIFADDR
+        out[name] = socket.inet_ntoa(raw[20:24])
+    except OSError as e:
+        out[name] = None if e.errno == errno.EADDRNOTAVAIL else ("NODEV" if e.errno == errno.ENODEV else repr(e))
+    finally:
+        s.close()
+print(json.dumps(out))
+"""
 
 
 @runtime
 def test_registrar_container_reaches_only_agent_db(tmp_path):
-    """W19：Registrar 連得到 agent-db，連不到外部 IP、外部 DNS 與主機閘道上的服務。
+    """W19：Registrar 連得到 agent-db，連不到外部 IP、外部 DNS，主機端 bridge 也沒有 IPv4。
 
-    同一支探針先在主網路的 agent-migrate 執行當對照組，必須能出網、能連到主機 listener；
-    對照組不成立（例如主機離線）時測試失敗，不會因環境斷網而誤判隔離成功（N3）。
-    修正前的 RED：Registrar 接主網路時 external=True；只設 internal: true 時 gateway=True。
+    - 對照組：同一支探針先在主網路的 agent-migrate 執行，必須能出網、能經閘道連到主機
+      listener。對照組不成立（例如主機離線）時測試失敗，不會因環境斷網而誤判隔離成功（N3）。
+    - 主機可達性：inhibit_ipv4 時 IPAM 沒有閘道，原本的閘道位址還會分配給容器（agent-db），
+      所以「連某個位址失敗」無法證明主機不可達（N-a／N4）。改為直接讀主機端 bridge 介面：
+      registrar-db 的 bridge 必須存在且沒有 IPv4，主網路的 bridge 必須有 IPv4（對照）。
+    - 修正前的 RED：Registrar 接主網路時 external=True；只設 internal: true 時主機端 bridge
+      有 IPv4，Registrar 經它連到主機 listener（實測 HTTP 200）。
     """
     port = 18000 + os.getpid() % 1000
     override = tmp_path / "w19.override.yml"
@@ -411,15 +432,17 @@ def test_registrar_container_reaches_only_agent_db(tmp_path):
     env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
     run_env = {**os.environ, **BASE_ENV, **env}
 
-    def probe(service: str, gateway: str) -> dict:
+    def compose_json(args: list[str]) -> dict:
         res = subprocess.run(
-            [*BASE, *files, "run", "--rm", "--no-deps", "--entrypoint", "python",
-             service, "-c", _PROBE, gateway, str(port)],
-            cwd=REPO_ROOT, env=run_env, capture_output=True, text=True, timeout=300,
+            [*BASE, *files, *args], cwd=REPO_ROOT, env=run_env, capture_output=True, text=True, timeout=300,
         )
         lines = [ln for ln in res.stdout.splitlines() if ln.startswith("{")]
         assert res.returncode == 0 and lines, res.stdout + res.stderr
         return json.loads(lines[-1])
+
+    def probe(service: str, gateway: str) -> dict:
+        return compose_json(["run", "--rm", "--no-deps", "--entrypoint", "python",
+                             service, "-c", _PROBE, gateway, str(port)])
 
     try:
         up = _run([*files, "up", "-d", "--wait", "--build", "agent-db", "w19-host-listener"], env)
@@ -430,8 +453,13 @@ def test_registrar_container_reaches_only_agent_db(tmp_path):
         control = probe("agent-migrate", _gateway(f"{project}_internal"))
         assert control["external"] and control["gateway"], f"對照組不成立，無法判定隔離：{control}"
 
-        registrar = probe("vector-registrar", _gateway(f"{project}_registrar-db"))
-        assert registrar == {"db": True, "external": False, "dns": False, "gateway": False}
+        main_br, reg_br = _bridge_name(f"{project}_internal"), _bridge_name(f"{project}_registrar-db")
+        addrs = compose_json(["exec", "-T", "w19-host-listener", "python", "-c", _IFADDR, main_br, reg_br])
+        ipaddress.IPv4Address(addrs[main_br])  # 對照：主網路 bridge 有 IPv4，代表讀法有效
+        assert addrs[reg_br] is None, f"registrar-db 主機端 bridge 不得有 IPv4：{addrs}"
+
+        registrar = probe("vector-registrar", "")
+        assert {k: registrar[k] for k in ("db", "external", "dns")} == {"db": True, "external": False, "dns": False}
     finally:
         # --rmi local：移除本次以專案名稱建置的映像標籤，避免每次執行殘留。
         _run([*files, "down", "--remove-orphans", "--rmi", "local"], env)
