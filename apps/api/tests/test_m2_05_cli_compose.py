@@ -236,8 +236,12 @@ def _run(args, extra_env=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("VECTOR_REGISTRAR_")}
     env.update(BASE_ENV)
     env.update(extra_env or {})
+    # 固定以 .env.example 取代專案目錄的 .env：Compose 預設會自動讀取 .env，本機部署後其中已有
+    # VECTOR_REGISTRAR_DATABASE_URL 等真實值，會讓 Fail-Closed 類測試失效。.env.example 的必填鍵都是空值，
+    # 而這裡傳入的環境變數仍然優先於 env-file。
     return subprocess.run(
-        [*BASE, *args], cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=120
+        [*BASE, "--env-file", ".env.example", *args], cwd=REPO_ROOT, env=env,
+        capture_output=True, text=True, timeout=120,
     )
 
 
@@ -288,6 +292,42 @@ def test_workers_override_resolved_service_matches_hardening_contract():
     assert svc.get("cap_drop") == ["ALL"]
     assert "no-new-privileges:true" in svc.get("security_opt", [])
     assert svc["build"]["context"].replace("\\", "/").endswith("apps/api")
+
+
+# W17：選用的單一租戶 override。只在部署者明確加上這個檔案時才限定租戶；
+# 預設（不加 override）仍處理全部有效租戶，由上方的 hardening 測試確認不注入 TENANT_ID。
+TENANT_FILES = [*WORKERS[:4], "-f", "docker-compose.workers.tenant.yml", "--profile", "workers"]
+TENANT_ID = "3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b"
+
+
+@compose
+def test_tenant_override_fails_closed_without_tenant_id():
+    """加了 override 卻沒設租戶時，必須在 Compose 層失敗，不能退回「全部租戶」。"""
+    env = {"VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL, "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64}
+    res = _run([*TENANT_FILES, "config", "--quiet"], env)
+    assert res.returncode != 0
+    assert "VECTOR_REGISTRAR_TENANT_ID" in res.stderr
+
+
+@compose
+def test_tenant_override_injects_tenant_id_and_keeps_isolation():
+    env = {
+        "VECTOR_REGISTRAR_DATABASE_URL": FAKE_URL,
+        "VECTOR_REGISTRAR_MODEL_SPEC_HASH": "a" * 64,
+        "VECTOR_REGISTRAR_TENANT_ID": TENANT_ID,
+    }
+    res = _run([*TENANT_FILES, "config", "--format", "json"], env)
+    assert res.returncode == 0, res.stderr
+    cfg = json.loads(res.stdout)
+    svc = cfg["services"]["vector-registrar"]
+    assert svc["environment"]["VECTOR_REGISTRAR_TENANT_ID"] == TENANT_ID
+    # override 只能加租戶設定，不得動到 W19 的網路隔離與容器強化。
+    assert list(svc["networks"]) == ["registrar-db"]
+    assert svc.get("read_only") is True and svc.get("cap_drop") == ["ALL"]
+    assert str(svc["user"]) == "65532:65532"
+    assert set(svc["environment"]) <= {"PYTHONDONTWRITEBYTECODE"} | {
+        k for k in svc["environment"] if k.startswith("VECTOR_REGISTRAR_")
+    }
 
 
 @compose

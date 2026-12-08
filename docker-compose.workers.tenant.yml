@@ -1,0 +1,11 @@
+# W17：選用的單一租戶 override。只有需要讓 Registrar 只處理一個租戶的部署才加上這個檔案：
+#   docker compose -f docker-compose.yml -f docker-compose.workers.yml \
+#     -f docker-compose.workers.tenant.yml --profile workers up -d vector-registrar
+# 預設（不加這個檔案）會處理全部有效租戶，這也是多租戶部署的正確設定。
+# 加了這個檔案卻沒設 VECTOR_REGISTRAR_TENANT_ID 時，Compose 層直接失敗，不會悄悄擴大成全部租戶；
+# Registrar 本身也會拒絕空字串或空白值。
+# 只新增租戶設定，網路隔離（W19）與容器強化設定沿用 docker-compose.workers.yml。
+services:
+  vector-registrar:
+    environment:
+      VECTOR_REGISTRAR_TENANT_ID: ${VECTOR_REGISTRAR_TENANT_ID:?請設定 VECTOR_REGISTRAR_TENANT_ID（單一租戶 UUID）}
