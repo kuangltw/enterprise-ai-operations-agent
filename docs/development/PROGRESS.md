@@ -1323,6 +1323,15 @@ RAG-T01 仍待驗收。歷史瀏覽器登出 500 依[追蹤紀錄](issues/LOGOUT
 - 未完成：D25、D17～D20 備援複驗；最終 FINAL 審查與結案判定；部署前必要驗收未於目標環境執行。
 - （更新 2026-12-06）R22～R30 完成：D17～D20、D25、D26 驗證；舊待審 R01～R04、R15 取代（補登 D27～D33 並驗證），R14 取消；D30 補單元測試（`84545de`）；D34（P3）使用者接受風險。run11／regress9（`f024036`）為最終證據。`accept --final` 因工具證據失效規則無法完成，改以[替代驗收](M2-04-D-ALTERNATIVE-ACCEPTANCE.md)完成，結論 CONDITIONAL PASS。未完成：部署前必要驗收；分支未推送、未開 PR。
 
+## 2026-12-08 W17 租戶限定與 W5 候選查詢量測
+
+- **範圍與模式**：Standard。分支 `dev/w17-w5`（自 `main` `11cf3f9`）。
+- **W17**：新增選用的 `docker-compose.workers.tenant.yml`（`${VECTOR_REGISTRAR_TENANT_ID:?}`，預設仍處理全部租戶）。manifest volume 決定不做：Registrar 不載入模型，`MODEL_SPEC_HASH` 啟動時已在資料庫確認。GETTING_STARTED 補上 Registrar 佈建步驟與 `pg_auth_members` 查核 SQL。Compose 測試改為固定使用 `--env-file .env.example`，避免本機 `.env` 讓 Fail-Closed 測試失效。提交：`720ce3c`、`b954580`、`e081e2d`。
+- **W17 審查（reviewer，Claude 唯讀備援，同模型獨立審查）**：FULL `b954580` 為 **FAIL**。F1（P2）：文件宣稱以 IN ROLE 建立的登入會被啟動檢查拒絕，但 0024 不檢查對 `agent_runtime` 的 `set_option`。另有 F2～F5（P3）。DELTA／FINAL `e081e2d` 為 **PASS**，F1～F5 全部 VERIFIED（含變異測試），Compose 測試 25 passed。
+- **發現（另立待辦）**：0024 的啟動檢查不檢查對 `agent_runtime` 的 `set_option`，以 `CREATE ROLE … IN ROLE` 建立的 Registrar 登入可以通過。目前以部署文件的查核 SQL 補位；若要由程式強制，需要新的 Migration 與高階審查，可併入 W5-0025。
+- **W5**：以正式契約建立 1 萬～10 萬筆已授權 completed 工作，量測空掃描成本（`79c81da`，見 TEST_EVIDENCE）。線性推估約 31 萬筆碰到 5 秒逾時，6 萬筆以上開始讀磁碟，實際臨界值更低；10 萬筆時每 2 秒的輪詢約花 1.6 秒。另外每次呼叫約有 300～400 ms 固定成本，來自角色閉包安全檢查。
+- **後續工作包 W5-0025（Critical，尚未開始）**：以 Migration 0025 讓候選查詢只看尚未登錄的工作，使成本變成 O(待處理量)，並評估固定成本的輪詢頻率。開始前需要 architect／security 前置設計審查。
+
 ## 2026-12-08 W19 Registrar 專用 internal 網路
 
 - **範圍與模式**：Critical（網路隔離屬於安全邊界）。M2-05 部署阻斷條件 W19，分支 `dev/w19-registrar-network`（自 `origin/main` `ffa5ef4`），程式最終快照 `59bde5b`。

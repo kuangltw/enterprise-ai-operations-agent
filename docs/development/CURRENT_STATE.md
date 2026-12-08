@@ -14,7 +14,7 @@
   - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
 - **待處理**
   - W18 已完成：備援差異複驗 PASS，修正全部 VERIFIED（IMPLEMENTATION_LOG §3.9）。
-  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 已解除**（2026-12-08：registrar 專用 `internal: true` 加 `inhibit_ipv4` 網路，PR #6；已在本機目標環境實際部署驗證；本機 agent-db 已升級到 0024，並建立 `agent_api`、`agent_vector_registrar` 登入）；W5 為部署前驗證項目（預期資料量 EXPLAIN）；W17 已處理（2026-12-08：選用的單一租戶 override `docker-compose.workers.tenant.yml`；manifest 決定不做；GETTING_STARTED 補上 Registrar 佈建步驟）。
+  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 已解除**（2026-12-08：registrar 專用 `internal: true` 加 `inhibit_ipv4` 網路，PR #6；已在本機目標環境實際部署驗證；本機 agent-db 已升級到 0024，並建立 `agent_api`、`agent_vector_registrar` 登入）；W5 量測完成（2026-12-08：約 31 萬筆碰到逾時、10 萬筆時每次輪詢約 1.6 秒），後續工作包 W5-0025（Critical，Migration 0025）待開始；建議完成前，預期存量超過約 5 萬筆的部署先不要啟用 Registrar（是否列為阻斷待使用者決定）；W17 已處理（2026-12-08：選用的單一租戶 override `docker-compose.workers.tenant.yml`；manifest 決定不做；GETTING_STARTED 補上 Registrar 佈建步驟）。
   - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
 - **流程約定（使用者 2026-12-07）**
   - 週額度剩下 41% 以下就停止並交接。
