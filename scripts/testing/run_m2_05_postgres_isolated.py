@@ -116,6 +116,9 @@ def main() -> None:
                 "run", "--rm", "--network", net,
                 "-e", "DATABASE_URL",
                 "-e", "RUN_M2_05_POSTGRES_TESTS=1",
+                # W5 效能量測（選用）：只在主機有設定時才傳入；未設定時 docker 不傳，壓測維持 skip。
+                # 用法：RUN_M2_05_BENCH=1 python scripts/testing/run_m2_05_postgres_isolated.py -k w5_empty -s
+                "-e", "RUN_M2_05_BENCH", "-e", "W5_BENCH_CHECKPOINTS",
                 api_img,
                 "sh", "-c", cmd,
             )

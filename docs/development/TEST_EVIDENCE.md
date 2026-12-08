@@ -1,5 +1,25 @@
 # 驗收證據索引
 
+## 2026-12-08 W5 候選查詢空掃描成本量測
+
+- **目的**：W5（M2-05 D6）。Registrar 每一輪都從游標 `(None, None)` 開始（`vector_job_registrar.py` 第 712～713 行），系統穩定後每個輪詢間隔（預設 2 秒）都要走過全部已授權的 completed 工作，才能確認沒有候選。
+- **方法**：`apps/api/tests/test_m2_05_scan_bench_postgres.py`。資料全程走正式契約：`upload_recovery.claim`／`finish` 建立工作，以真正的 `VectorJobRegistrar.run_once` 登錄。分 4 個量級，各量 5 次函式總耗時，另以 `EXPLAIN (ANALYZE, BUFFERS)` 量函式內的掃描查詢。
+- **環境**：一次性 PostgreSQL 16（`postgres:16-alpine`，預設 shared_buffers），Docker Desktop Engine 29.9.3。快取為熱的，結果是下限。
+- **指令**：`RUN_M2_05_BENCH=1 W5_BENCH_CHECKPOINTS=10000,30000,60000,100000 python scripts/testing/run_m2_05_postgres_isolated.py -k w5_empty -s`，結束碼 0，耗時 616.88 秒（單一租戶、全租戶模式）。
+
+| completed 筆數 | 函式總耗時中位數 | 掃描（EXPLAIN） | 每千筆掃描 | shared read blocks |
+|---|---|---|---|---|
+| 10,000 | 395.8 ms | 105.5 ms | 10.5 ms | 0 |
+| 30,000 | 672.3 ms | 324.1 ms | 10.8 ms | 0 |
+| 60,000 | 1,030.9 ms | 704.9 ms | 11.7 ms | 38,314 |
+| 100,000 | 1,584.9 ms | 1,508.6 ms | 15.1 ms | 278,211 |
+
+- **結論**
+  - 線性回歸：每千筆 15.6 ms，相關係數 0.990。函式另有約 300～400 ms 與資料量無關的固定成本，來自每次呼叫都會執行的角色閉包安全檢查。
+  - 推估約 308,000 筆時會碰到 5 秒的 `statement_timeout`。6 萬筆以上資料開始超出 shared buffers，每千筆成本隨之上升，所以實際臨界值會更低，冷快取時也會更差。
+  - 逾時之前就已經有成本問題：10 萬筆時每 2 秒的輪詢就要花約 1.6 秒，幾乎長期占用一個資料庫 CPU 核心；即使資料量很小，固定成本也約占一個核心的 15～20%。
+  - 建議以 Migration 0025 讓查詢只看「還沒登錄」的工作（Critical，需要另立工作包與高階審查），見 PROGRESS。
+
 ## 2026-12-08 W19 Registrar 專用 internal 網路
 
 - **範圍**：`docker-compose.workers.yml`、`apps/api/tests/test_m2_05_cli_compose.py`。分支 `dev/w19-registrar-network`，基準 `origin/main` `ffa5ef4`。提交：`92e196e`（首版）→ `347e516`（N1～N3）→ `eb04a97`（N-a，已被取代）→ `59bde5b`（N4，程式最終快照）。
