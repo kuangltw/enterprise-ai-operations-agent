@@ -1,16 +1,18 @@
-"""W5：候選查詢在 completed 存量增加時的空掃描成本（效能量測，不是功能測試）。
+"""W5／W5-0025：候選查詢在 completed 存量增加時的空掃描成本（效能量測，不是功能測試）。
 
 設計理由：
 - Registrar 每一輪都從游標 (None, None) 開始（``vector_job_registrar.run_once``），系統穩定後幾乎所有
-  completed 工作都已有向量授權，查詢要走過全部歷史列，才能確認「沒有候選」。這個空掃描每個輪詢間隔
-  （預設 2 秒）就發生一次，是 W5 要量的最壞情況。
+  completed 工作都已有向量授權。0024 的查詢要走過全部歷史列才能確認「沒有候選」，成本為 O(N)；
+  W5-0025（Migration 0025）改由待登錄佇列驅動，已登錄的工作已出列，空掃描不應再隨存量成長。
+  這個空掃描每個輪詢間隔（預設 2 秒）就發生一次，是 W5 要量的最壞情況。
 - 資料全程走正式契約：``upload_recovery.claim``／``finish`` 建立工作，由真正的 ``VectorJobRegistrar``
   登錄向量授權。不以 ``session_replication_role`` 或直接 INSERT 複製列：授權表的保護觸發器是 ENABLE ALWAYS，
   而且 ``(tenant_id, document_version_id)`` 唯一，複製列會牽動 6 張表，也會讓資料失真。
-- 成本預期是線性的，所以量 1 萬／5 萬／10 萬三個點，以線性回歸推估超過 5 秒 statement_timeout 的臨界量。
+- 以線性回歸呈現每千筆的掃描成本與固定成本；0024 的歷史數字見 TEST_EVIDENCE 2026-12-08 W5。
+  W5-0025 的驗收（使用者 2026-12-08）：completed 50 萬與 100 萬筆，每次輪詢耗時不得隨存量明顯增加。
   量測時 shared buffers 是熱的；冷快取（重啟後、資料大於記憶體）只會更慢，結果應視為下限。
 
-以 ``RUN_M2_05_BENCH=1`` 啟用（另需 ``RUN_M2_05_POSTGRES_TESTS=1`` 與隔離的 0024 資料庫），
+以 ``RUN_M2_05_BENCH=1`` 啟用（另需 ``RUN_M2_05_POSTGRES_TESTS=1`` 與隔離的 head 資料庫），
 執行方式：``python scripts/testing/run_m2_05_postgres_isolated.py`` 之外另跑，見 TEST_EVIDENCE。
 結果以一行 ``W5_BENCH {json}`` 輸出到 stdout（需 ``-s``），並寫入 ``/tmp/w5_bench.json``。
 """
@@ -29,7 +31,7 @@ from test_m2_05_candidates_postgres import HYBRID_HASH, _new_tenant, admin, logi
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_M2_05_POSTGRES_TESTS") != "1" or os.getenv("RUN_M2_05_BENCH") != "1",
-    reason="W5 效能量測：需要 RUN_M2_05_POSTGRES_TESTS=1、RUN_M2_05_BENCH=1 與隔離的 0024 資料庫",
+    reason="W5 效能量測：需要 RUN_M2_05_POSTGRES_TESTS=1、RUN_M2_05_BENCH=1 與隔離的 head 資料庫",
 )
 
 CHECKPOINTS = [int(x) for x in os.getenv("W5_BENCH_CHECKPOINTS", "10000,50000,100000").split(",")]
@@ -104,9 +106,10 @@ def _time_empty_scan(engine):
 
 
 def _explain(admin):
-    """對函式內全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間與 buffer 數。"""
+    """對 head 函式（0025）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
+    驅動節點，證明查詢由佇列索引的有序掃描驅動。"""
     sql = open(os.path.join(os.path.dirname(__file__), "..", "migrations", "versions",
-                            "0024_vector_initial_candidates.sql"), encoding="utf-8").read()
+                            "0025_vector_candidate_queue.sql"), encoding="utf-8").read()
     start = sql.index("RETURN QUERY", sql.index("IF p_tenant_id IS NULL AND p_after_created_at IS NULL"))
     body = sql[start + len("RETURN QUERY"): sql.index("LIMIT p_limit;", start)] + "LIMIT 50"
     with admin.connect() as db:
@@ -115,7 +118,18 @@ def _explain(admin):
     top = plan[0]
     node = top["Plan"]
     return {"execution_ms": round(top["Execution Time"], 1),
-            "shared_hit": node.get("Shared Hit Blocks"), "shared_read": node.get("Shared Read Blocks")}
+            "shared_hit": node.get("Shared Hit Blocks"), "shared_read": node.get("Shared Read Blocks"),
+            "queue_scans": sorted(_scans_on(node, "initial_candidate_queue"))}
+
+
+def _scans_on(node, relation):
+    """列出計畫中掃描指定表的節點型別與索引名稱（例如 Index Scan on idx_initial_candidate_queue_created）。"""
+    found = set()
+    if node.get("Relation Name") == relation:
+        found.add(f"{node['Node Type']}:{node.get('Index Name', '-')}")
+    for child in node.get("Plans", []):
+        found |= _scans_on(child, relation)
+    return found
 
 
 def test_w5_empty_scan_cost_grows_linearly_and_estimate_timeout_threshold(admin, logins):  # noqa: F811
@@ -146,7 +160,7 @@ def test_w5_empty_scan_cost_grows_linearly_and_estimate_timeout_threshold(admin,
         reg_engine.dispose()
         raw_engine.dispose()
 
-    # 函式每次呼叫都先做角色閉包安全檢查（0024 第 119～187 行），是與資料量無關的固定成本；
+    # 函式每次呼叫都先做角色閉包安全檢查（0025 沿用 0024 的檢查），是與資料量無關的固定成本；
     # 掃描成本以 EXPLAIN 的執行時間做線性回歸，固定成本取「總耗時 − 掃描時間」的中位數。
     xs = [p["completed"] for p in points]
     ys = [p["explain"]["execution_ms"] for p in points]
@@ -159,5 +173,9 @@ def test_w5_empty_scan_cost_grows_linearly_and_estimate_timeout_threshold(admin,
     print("W5_BENCH " + json.dumps(result), flush=True)
     with open("/tmp/w5_bench.json", "w", encoding="utf-8") as fh:
         json.dump(result, fh)
-    # 量測本身的有效性：掃描時間必須隨存量增加（否則不是在量 O(N) 的掃描）。
-    assert ys[-1] > ys[0]
+    # W5-0025 驗收：空掃描不得隨 completed 存量明顯增加。門檻取「最小量級的中位數 1.5 倍再加 50 ms」，
+    # 容許快取與量測抖動；0024 在 10 倍存量時掃描成長約 14 倍（TEST_EVIDENCE 2026-12-08 W5）。
+    first, last = points[0]["scan_ms_median"], points[-1]["scan_ms_median"]
+    assert last <= first * 1.5 + 50, (first, last)
+    # 查詢必須由佇列驅動（佇列表出現在計畫中），否則量到的不是 0025 的查詢。
+    assert all(p["explain"]["queue_scans"] for p in points), [p["explain"] for p in points]
