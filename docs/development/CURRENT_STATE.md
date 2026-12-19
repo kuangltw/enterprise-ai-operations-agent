@@ -1,5 +1,13 @@
 # 當前交接摘要
 
+## 最新狀態（2026-12-19）
+
+- **分支**：只剩 `main`（與 `origin/main` 同步，HEAD `cbb0edc`）與 `backup/dev-m2-04-before-msg-rewrite`（改寫 commit 訊息前的歷史備份，刻意保留）。已合併的功能分支與多餘 worktree 已於 2026-12-19 清除。遠端已合併分支（`origin/dev/m2-04`、`origin/dev/m2-05` 等）尚未刪除，須使用者同意。
+- **已完成**：M2-05 開發結案並合併（PR #5）；W19 Registrar 專用網路（PR #6，已在本機目標環境驗證）；W17 選用的單一租戶 override 與佈建指引；W5 候選查詢空掃描成本量測（約 31 萬筆逾時、10 萬筆每次輪詢約 1.6 秒）。
+- **下一步**：W5-0025（Critical，Migration 0025，驗收含 50 萬／100 萬筆量測）尚未開始。完成前，預期存量超過約 5 萬筆的部署先不要啟用 Registrar；是否列為阻斷待使用者決定。
+- 部署前必要驗收仍未在目標環境執行（見 [ACCEPTANCE](../testing/ACCEPTANCE.md#部署前必要驗收)）。
+- 以下為歷史交接內容；其中「分支 `dev/m2-05` 推送並建立 PR」等敘述已是過去式（PR 均已合併）。
+
 ## M2-05 向量工作自動登錄（2026-12-07 交接，分支 `dev/m2-05`，HEAD 見 `git log`）
 
 - **進度：M2-05 開發結案（使用者 2026-12-07 核准，不等同正式環境部署驗收）。** M2-05-0～M2-05-4 完成；Known Issue [向量工作沒有產品呼叫端](issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md) 已關閉；結案文件見 [ACCEPTANCE §13](../testing/ACCEPTANCE.md#13-m2-05-向量工作自動登錄開發驗收)、PROGRESS、TEST_EVIDENCE。分支 `dev/m2-05` 推送並建立指向 `main` 的 PR，合併由使用者執行。
