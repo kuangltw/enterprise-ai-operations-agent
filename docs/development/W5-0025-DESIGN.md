@@ -33,25 +33,24 @@
 
 ### 4.2 觸發器
 
-- 觸發函式：SECURITY DEFINER、擁有者 `agent_vector_owner`、`SET search_path = pg_catalog, pg_temp`、只含固定 INSERT／DELETE、`REVOKE ALL … FROM PUBLIC`。
+- 觸發函式：放在 `vector_index`（`enqueue_initial_candidate`、`dequeue_initial_candidate`），SECURITY DEFINER、擁有者 `agent_vector_owner`、`SET search_path = pg_catalog, pg_temp`、表名完全限定、只含固定 INSERT／DELETE、`REVOKE ALL … FROM PUBLIC`。
 - 入列：`AFTER UPDATE OF status ON public.document_index_jobs … WHEN (NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed')`，`INSERT … ON CONFLICT DO NOTHING`。產線唯一的完成路徑是 0015 `finish()`。
 - 出列：`AFTER INSERT ON vector_index.grants` 刪除對應佇列列。
-- **正確性必要（審查發現，已納入）**：
-  - 兩個觸發器都 `ENABLE ALWAYS`，與 0017 的保護觸發器一致；否則在 `session_replication_role=replica` 下不會觸發，工作會永遠不被登錄。
-  - 出列不限 kind、不限 model hash，與 0024 的 `NOT EXISTS` 一致（DEC-2）；否則只有 rebuild grant 的工作會永遠留在佇列。
+- 兩個觸發器都 `ENABLE ALWAYS`：沿用 0017 保護觸發器的慣例，只是觸發器屬性，不是新機制。產線呼叫路徑都要求 `origin`，replica 只會出現在 DBA 操作或複寫。
+- **正確性必要（審查發現）**：出列不限 kind、不限 model hash，與 0024 的 `NOT EXISTS` 一致（DEC-2）；否則只有 rebuild grant 的工作會永遠留在佇列。
 - 鎖序：完成路徑與 `accept_internal` 都先對 `document_index_jobs` 列取 `FOR UPDATE` 再碰佇列，沒有取鎖環；觸發器與完成同交易。
 
 ### 4.3 Migration 0025
 
 - 沿用 0018–0024 的排空維護視窗：`pg_advisory_xact_lock(1201201)`、`LOCK TABLE … NOWAIT`、Preflight 排空檢查、單交易；`.py` 讀 `.sql`、拒絕 offline、`downgrade()` 禁止；防重套（佇列表已存在即中止）。
 - 順序：DROP 0024 函式與兩個 completed 局部索引 → 建表與索引 → 回填 → 建觸發器 → 建新函式 → Postflight。
-  - 刪除兩個 0024 局部索引：新函式不再使用，只增加熱表寫入成本（審查已 grep 確認沒有其他查詢依賴）。
+  - 刪除兩個 0024 局部索引：屬於清理，不是正確性必要。新函式不再使用，留著只增加熱表寫入成本（審查已 grep 確認沒有其他查詢依賴）。
 - 回填：`completed AND completion_hash IS NOT NULL AND NOT EXISTS (任何 grant)`。視窗已排空並鎖表，回填與觸發器之間沒有遺漏窗口。比照 0024 建索引放寬 `statement_timeout`，記錄 100 萬筆回填耗時。
 
 ### 4.4 新版查詢函式
 
 - DROP 後以相同簽章重建，重新 `OWNER`、`REVOKE`、`GRANT EXECUTE` 並做 `aclexplode` 白名單（比照 0024 L321-351）。
-- 保留：簽章、回傳欄位、唯讀、advisory lock 順序、`hybrid_v1` 檢查、呼叫者閉包檢查、2x2 靜態分支、全部授權 JOIN 與 epoch 條件、防禦性 `NOT EXISTS grants`。
+- 保留：簽章、回傳欄位、唯讀、advisory lock 順序、`hybrid_v1` 檢查、呼叫者閉包檢查、2x2 靜態分支、`dij.status = 'completed' AND dij.completion_hash IS NOT NULL`、全部授權 JOIN 與 epoch 條件、防禦性 `NOT EXISTS grants`。
 - 改變：
   - 驅動表換成佇列；JOIN `(dij.tenant_id, dij.id, dij.created_at) = (q.tenant_id, q.source_parse_job_id, q.parse_created_at)`。
   - **正確性必要（審查發現）**：`ORDER BY` 與游標一律用 `(q.parse_created_at, q.source_parse_job_id)`。若用 `dij.created_at`，查詢無法走佇列索引，成本會回到 O(佇列)，達不到原計畫目標。
@@ -70,7 +69,7 @@
 2. 行為：completed 後入列；任何 kind 的 grant 建立後出列；入列冪等；0024 階段播種的資料在 0025 回填後可被列出；測試內以唯讀查詢確認「completed、無 grant、不在佇列」為 0。
 3. 等價性：同一資料集上與 0024 的 2x2 分支結果逐筆相同，涵蓋只有 rebuild grant、單租戶加游標、授權失效的工作。
 4. 授權：`agent_runtime` 與 Registrar 對佇列 SELECT／INSERT／DELETE 皆 42501；額外授予佇列權限後函式回 42501。
-5. 效能（W5 驗收）：completed 50 萬與 100 萬筆，量測每次輪詢耗時並對照 0024，附 `EXPLAIN (ANALYZE, BUFFERS)` 證明走佇列索引；固定成本量測見 §4.5。
+5. 效能（W5 驗收）：completed 50 萬與 100 萬筆，量測每次輪詢耗時並對照 0024，附 `EXPLAIN (ANALYZE, BUFFERS)` 證明走佇列索引（`test_m2_05_scan_bench_postgres.py` 的 `_explain` 目前讀 0024 SQL，要改成讀 0025 的函式本體）；固定成本量測見 §4.5。
 
 ## 6. 審查待決問題的結論
 

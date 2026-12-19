@@ -4,7 +4,7 @@
 - **工作分支**：`dev/w5-0025`
 - **日期**：2026-12-19
 - **審查標的**：[docs/development/W5-0025-DESIGN.md](../../development/W5-0025-DESIGN.md)
-- **目前狀態**：v1～v3 三輪審查皆 CONDITIONAL PASS；**v4 依使用者指示收斂範圍**（見 §5），待 v4 差異覆審；尚未實作
+- **目前狀態**：v1～v3 三輪審查皆 CONDITIONAL PASS；v4 依使用者指示收斂範圍（見 §5），第 4 輪 architect、security 皆 **PASS**，設計放行，實作中
 
 ## 1. 審查總覽
 
@@ -74,7 +74,16 @@
   - 補回原計畫的固定成本與輪詢頻率評估（設計 §4.5，只量測與建議）。
   - 其餘列為設計 §7 提案 P1～P7，由使用者決定。第 2、3 輪針對修復程序與 FK 的發現（A-N1／S-N1、第 3 輪 P2、兩項 P3）隨該機制移出而不再適用，相關提案（P4、P5、P7）若日後採用須重新審查。
 
-## 6. 待確認事項（實作時處理）
+## 6. 第 4 輪（FULL v4 `d3e7e20`）
+
+- architect（Claude 子代理，Opus 5.5，同模型獨立審查（備援），STATIC）：**PASS**，P0～P2 為 0，§7 提案沒有一項必須移回。
+- P3 處置（設計已更正）：`ENABLE ALWAYS` 改寫為「沿用 0017 慣例」而非正確性必要；刪除 0024 兩個索引改列為清理；§4.4 保留清單明列 `status = 'completed' AND completion_hash IS NOT NULL`；bench 的 `_explain` 要改讀 0025。
+- 分類更正：§5 把「`ENABLE ALWAYS`」與「刪除 0024 兩個局部索引」列為「不做就會出錯」，依本輪審查更正為「沿用慣例」與「清理」，兩者仍保留在範圍內。
+- security（Claude 子代理，Opus 5.5，同模型獨立審查（備援），STATIC＋RUN：PostgreSQL 16.15 拋棄式容器簡化模型，審查標的 `7be6d59`）：**PASS**，P0～P3 皆 0，§7 提案（含 P8）沒有一項必須移回。實測 Registrar 對佇列 SELECT／INSERT／DELETE 皆被拒、經 SECURITY DEFINER 完成路徑仍入列、暫存表無法劫持完全限定的表名、`tgenabled='A'`。
+- security 疑慮處置：保留清單明列 completed 與雜湊條件（已更正）；§4.2 寫明觸發函式放在 `vector_index` 並完全限定表名（已補）。
+- **設計放行**：architect 與 security 第 4 輪皆 PASS，進入實作；實作後依設計 §2 做差異審查。
+
+## 7. 待確認事項（實作時處理）
 
 1. 既有測試是否斷言 `vector_index` 觸發器或函式總數（architect F4）。
 2. PostgreSQL 實際版本對 `pg_auth_members` 多 grantor 列的行為（security 未執行項目）。
