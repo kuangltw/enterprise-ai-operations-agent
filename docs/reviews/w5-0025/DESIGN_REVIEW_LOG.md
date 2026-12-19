@@ -83,7 +83,23 @@
 - security 疑慮處置：保留清單明列 completed 與雜湊條件（已更正）；§4.2 寫明觸發函式放在 `vector_index` 並完全限定表名（已補）。
 - **設計放行**：architect 與 security 第 4 輪皆 PASS，進入實作；實作後依設計 §2 做差異審查。
 
-## 7. 待確認事項（實作時處理）
+## 7. 實作差異審查（FULL `a7adc47..81b45ac`）
+
+| 角色 | 實際代理／模型 | 證據 | 結論 | P0 / P1 / P2 / P3 |
+|---|---|---|---|---|
+| architect | Claude 子代理 `architect`（Opus 5.5），同模型獨立審查（備援） | STATIC（依主代理要求不啟動容器，避免干擾效能量測） | **CONDITIONAL PASS** | 0 / 0 / 1 / 3 |
+| security-reviewer | Claude 子代理 `security-auditor`（Opus 5.5），同模型獨立審查（備援） | STATIC（同上） | **PASS** | 0 / 0 / 0 / 0 |
+
+- architect 發現與處置（修正於本表之後的提交）：
+  - I-D1（P2）缺少 0025 防重套與降版禁止測試 → 新增 `test_reapplying_0025_is_rejected_by_anti_reapply_guard`、`test_0025_downgrade_is_forbidden`。
+  - I-D2（P3）防重套排在「0024 已套用」檢查之後，重套會被誤報 → 順序對調並註明理由。
+  - I-D3（P3）等價性測試的全庫分支可能比對兩個空清單 → 每個分支加「必須包含本測試合格工作」的斷言。
+  - I-D4（P3）註解仍寫「局部索引」 → 改為「佇列索引的有序掃描」。
+  - 附記：漏入列稽核限定有授權快照的工作 → 設計 §5 補說明。
+- security 疑慮（不計缺陷）：Postflight 觸發器檢查未比對 Schema／`tgtype`／WHEN；未實測「誤授權後 Postflight 失敗」；`accept_initial`（0021）的閉包清單不含佇列。依使用者指示不在本工作包補強，最後一項列為設計 §7 提案 P9。
+- 為了把最終證據綁定修正後的快照，主代理停止了進行中的效能量測（快照 `81b45ac`），並清除該次留下的拋棄式容器、映像與網路；量測改在最終快照重跑。
+
+## 8. 待確認事項（實作時處理）
 
 1. 既有測試是否斷言 `vector_index` 觸發器或函式總數（architect F4）。
 2. PostgreSQL 實際版本對 `pg_auth_members` 多 grantor 列的行為（security 未執行項目）。

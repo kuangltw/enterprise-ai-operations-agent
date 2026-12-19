@@ -49,6 +49,14 @@ DO $$ BEGIN
     RAISE EXCEPTION '0025 前置條件不符：非 superuser 角色持有高權角色或可轉為 current_user';
   END IF;
 
+  -- 防重套：不使用 IF NOT EXISTS，已存在即視為版本漂移而中止。必須排在「0024 已套用」檢查之前：
+  -- 0025 套用後兩個 0024 局部索引已刪除，若順序相反，重套會被誤報為「0024 尚未套用」。
+  IF to_regclass('vector_index.initial_candidate_queue') IS NOT NULL
+     OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'vector_index' AND p.proname IN ('enqueue_initial_candidate', 'dequeue_initial_candidate')) THEN
+    RAISE EXCEPTION '0025 防重套：待登錄佇列或其觸發函式已存在';
+  END IF;
+
   -- 0024 必須已套用：本 Migration 重建 0024 的函式並刪除其兩個局部索引。
   IF to_regprocedure('vector_index.list_initial_candidates(text,integer,uuid,timestamptz,uuid)') IS NULL
      OR to_regclass('public.idx_document_index_jobs_completed_created') IS NULL
@@ -56,13 +64,6 @@ DO $$ BEGIN
      OR to_regclass('vector_index.idx_vector_grants_tenant_source_job') IS NULL
      OR to_regprocedure('vector_index.accept_initial(uuid,uuid,text,uuid)') IS NULL THEN
     RAISE EXCEPTION '0025 前置條件不符：缺少必要物件或 0024 尚未套用';
-  END IF;
-
-  -- 防重套：不使用 IF NOT EXISTS，已存在即視為版本漂移而中止。
-  IF to_regclass('vector_index.initial_candidate_queue') IS NOT NULL
-     OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'vector_index' AND p.proname IN ('enqueue_initial_candidate', 'dequeue_initial_candidate')) THEN
-    RAISE EXCEPTION '0025 防重套：待登錄佇列或其觸發函式已存在';
   END IF;
 
   -- 受保護清單在建表前只能斷言 0024 的 26 筆（佇列表尚未建立）。
@@ -189,7 +190,7 @@ SET LOCAL statement_timeout = '5000ms';
 --     NOT EXISTS 保留為防禦（佇列多出的列不會被回傳）；
 --   * ORDER BY 與游標一律用佇列欄位 (parse_created_at, source_parse_job_id)：改用 dij.created_at 時
 --     無法走佇列索引的有序掃描，LIMIT 無法提早結束，成本會回到 O(佇列)；
---   * 靜態 plpgsql、無 EXECUTE 動態 SQL；2x2 分支皆無 OR，避免 generic plan 放棄局部索引；
+--   * 靜態 plpgsql、無 EXECUTE 動態 SQL；2x2 分支皆無 OR，避免 generic plan 放棄佇列索引的有序掃描；
 --   * 函式內的 SET LOCAL statement_timeout 對「當次呼叫」不生效（逾時在語句開始時就已決定），
 --     只影響同交易之後的語句；實際上限來自呼叫端：連線層 options（-c statement_timeout=…）或
 --     交易開頭的 SET LOCAL。lock_timeout 則因取鎖時才讀取，函式內設定對本次呼叫有效。

@@ -18,6 +18,7 @@ import re
 import uuid
 from pathlib import Path
 
+import psycopg
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -127,6 +128,34 @@ def test_queue_triggers_are_always_enabled_with_locked_down_functions(admin):
                                      {"r": role, "o": row["fn"]})
 
 
+SQL_0025 = SQL_0024.with_name("0025_vector_candidate_queue.sql")
+
+
+def test_reapplying_0025_is_rejected_by_anti_reapply_guard(admin):
+    """在回滾交易內重套 0025 必須被防重套擋下，而不是被誤報為「0024 尚未套用」。"""
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            with pytest.raises(psycopg.Error) as exc:
+                db.connection.driver_connection.execute(SQL_0025.read_text(encoding="utf-8"))
+            assert "0025 防重套" in str(exc.value), str(exc.value)
+        finally:
+            tx.rollback()
+
+
+def test_0025_downgrade_is_forbidden():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("m0025", SQL_0025.with_suffix(".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (module.revision, module.down_revision) == (
+        "0025_vector_candidate_queue", "0024_vector_initial_candidates")
+    captured = []
+    module.op.execute = captured.append  # 不連線；只確認降版 SQL 會拋例外
+    module.downgrade()
+    assert "RAISE EXCEPTION" in captured[0]
+
+
 # ---------------------------------------------------------------- 入列與出列
 
 def test_completion_enqueues_and_initial_grant_dequeues(admin, logins, tenant):
@@ -216,10 +245,13 @@ def test_queue_results_match_0024_reference_on_all_four_branches(admin, logins, 
             (3, {"tenant_id": tenant.tenant, "after": cursor["a"], "after_job": cursor["j"]},
              {"t": tenant.tenant, **cursor}),
         ]
+        # 每個分支都必須實際回傳本測試的合格工作，避免兩邊都被 LIMIT 截成空清單而「相等」。
+        must_include = {0: set(plain), 1: set(plain) - {cursor["j"]}, 2: set(plain), 3: set(plain) - {cursor["j"]}}
         for branch, call, ref in cases:
             got = pick(_list(engine, limit=200, **call))
             expected = pick(_reference(admin, branch, l=200, **ref))
             assert got == expected, (branch, got, expected)
+            assert must_include[branch] <= {r[1] for r in got}, (branch, got)
         listed = {r[1] for r in _list(engine, limit=200)}
         assert {initial, rebuild_only, revoked}.isdisjoint(listed)
     finally:

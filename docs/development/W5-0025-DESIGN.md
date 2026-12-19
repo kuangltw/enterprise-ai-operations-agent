@@ -66,7 +66,7 @@
 ## 5. 測試（TDD，先紅後綠）
 
 1. Migration：佇列、觸發器、新函式存在；`tgenabled='A'`；ACL 只有擁有者；防重套；`downgrade` 被禁止；0024 兩個索引已刪除。更新 `test_m2_05_candidates_postgres.py` 的 head 與索引斷言（L253-255、L275-279）。
-2. 行為：completed 後入列；任何 kind 的 grant 建立後出列；入列冪等；0024 階段播種的資料在 0025 回填後可被列出；測試內以唯讀查詢確認「completed、無 grant、不在佇列」為 0。
+2. 行為：completed 後入列；任何 kind 的 grant 建立後出列；入列冪等；0024 階段播種的資料在 0025 回填後可被列出；測試內以唯讀查詢確認「completed、無 grant、不在佇列」為 0（限定有 `index_auth_grant.accepted` 快照的工作：沒有快照的 completed 只會來自超級使用者直接 INSERT，0024 本來就不會列出，與提案 P3 的範圍一致）。
 3. 等價性：同一資料集上與 0024 的 2x2 分支結果逐筆相同，涵蓋只有 rebuild grant、單租戶加游標、授權失效的工作。
 4. 授權：`agent_runtime` 與 Registrar 對佇列 SELECT／INSERT／DELETE 皆 42501；額外授予佇列權限後函式回 42501。
 5. 效能（W5 驗收）：completed 50 萬與 100 萬筆，量測每次輪詢耗時並對照 0024，附 `EXPLAIN (ANALYZE, BUFFERS)` 證明走佇列索引（`test_m2_05_scan_bench_postgres.py` 的 `_explain` 目前讀 0024 SQL，要改成讀 0025 的函式本體）；固定成本量測見 §4.5。
@@ -92,4 +92,5 @@
 | P5 | 備份還原流程與 dump／restore 測試 | security 第 2 輪、architect 第 3 輪 | 還原後需人工確認佇列一致 |
 | P6 | 佇列 autovacuum 調校、流失測試、觸發器延遲測試 | architect 第 1 輪 | 高流量時佇列可能膨脹，先以量測觀察 |
 | P7 | 佇列對 `document_index_jobs(id)` 加 FK（只能參照主鍵，`(id, tenant_id)` 沒有對應唯一約束） | 主代理第 2 輪 | 原表沒有刪除路徑，現況不會產生孤兒列 |
+| P9 | `accept_internal`（0021）的閉包清單也加入佇列表 | security 實作審查疑慮 | DBA 誤授 Registrar 佇列權限時，候選查詢會拒絕，但 `accept_initial` 不會；誤授本身可讀到跨租戶的工作識別欄位。屬部署誤授權情境，不是 0025 造成 |
 | P8 | 部署文件禁止 `pg_restore --disable-triggers`，並提供還原後檢查所有 ALWAYS 觸發器仍為 `A` 的 SQL | security 第 3 輪實測（既有風險，不是 0025 造成） | 以該旗標還原後，0017／0018 既有保護觸發器會被降級，replica 模式下可刪除 grants |
