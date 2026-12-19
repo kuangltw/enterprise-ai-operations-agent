@@ -4,7 +4,7 @@
 - **工作分支**：`dev/w5-0025`
 - **日期**：2026-12-19
 - **審查標的**：[docs/development/W5-0025-DESIGN.md](../../development/W5-0025-DESIGN.md)
-- **目前狀態**：v1 前置審查兩位皆 CONDITIONAL PASS；v2 已納入全部發現，**待 v2 差異覆審**；尚未實作
+- **目前狀態**：v1、v2 兩輪審查兩位皆 CONDITIONAL PASS；v3 已納入第 2 輪全部發現，**待 v3 差異覆審**；尚未實作
 
 ## 1. 審查總覽
 
@@ -12,6 +12,10 @@
 |---|---|---|---|---|---|---|---|
 | 第 1 輪 | v1 `7190cda` | architect | Claude 子代理 `architect`（Claude Sonnet 5.5），同模型獨立審查（備援） | 唯讀（工具限制：Read、Grep、Glob、Bash、Skill） | STATIC | **CONDITIONAL PASS** | 0 / 1 / 4 / 1 |
 | 第 1 輪 | v1 `7190cda` | security-reviewer | Claude 子代理 `security-auditor`（Claude Sonnet 5.5），同模型獨立審查（備援） | 唯讀（同上） | STATIC | **CONDITIONAL PASS** | 0 / 0 / 2 / 5 |
+| 第 2 輪（DELTA） | v1 `7190cda` → v2 `5faa3a9` | architect | Claude 子代理 `architect`（Claude Opus 5.5），同模型獨立審查（備援） | 唯讀 | STATIC | **CONDITIONAL PASS**；A-F1～A-F6 全部 VERIFIED | 0 / 0 / 2 / 1 |
+| 第 2 輪（DELTA） | v1 `7190cda` → v2 `5faa3a9` | security-reviewer | Claude 子代理 `security-auditor`（Claude Opus 5.5），同模型獨立審查（備援） | 唯讀（專案檔；重現腳本只寫入暫存區） | STATIC＋RUN（N1 以 PostgreSQL 16.15 拋棄式容器重現） | **CONDITIONAL PASS**；S-F1～S-F7 全部 VERIFIED | 0 / 0 / 1 / 2 |
+
+- 第 2 輪 security 審查員為重現競態自行啟動 Docker Desktop；重現容器以 `--rm` 執行，已自動移除。
 
 - 備援原因：Codex 停用（依全域規則「委派代理額度不足時的備援」）。實作者（主代理）未參與審查。
 - 第一次派工被 Claude Code 自動模式拒絕：派工內容要求載入使用者拒絕規則中的技能 `agent-skills:using-agent-skills`。移除該要求後重派，審查範圍與內容不變。
@@ -34,13 +38,26 @@
 | S-F6 | P3 | Q2 `set_option` 檢查的窄寫法與測試矩陣 | 納入 0025，只加在 `list_initial_candidates`（§4.4、§6） |
 | S-F7 | P3 | DROP 重建函式後 ACL 重置；0024 索引去留須決定 | 重新 OWNER／REVOKE／GRANT 與白名單；索引刪除（§4.4、§4.5） |
 
+### 第 2 輪新發現
+
+| 編號 | 嚴重度 | 摘要 | v3 處置（設計章節） |
+|---|---|---|---|
+| A-N1／S-N1 | P2 | 修復程序沒有自行序列化，與 `accept_internal` 並行會重新插入已登錄的列且永遠清不掉；未指定 SECURITY 模式與 ACL；稽核只查單向。security 實測重現（無鎖殘留 1、排他鎖殘留 0） | `pg_try_advisory_xact_lock(1201201)` 取不到即中止；SECURITY INVOKER；`REVOKE PUBLIC`＋`aclexplode`；雙向對帳與雙向稽核；並行與變異測試（§4.3、§6） |
+| A-N2 | P2 | 排序與游標若用 `dij.created_at`，佇列索引失效，成本回到 O(佇列) | JOIN 含 `created_at` 等式；`ORDER BY` 與游標一律用佇列欄位；四分支 `EXPLAIN` 驗收（§4.4、§6） |
+| A-N3 | P3 | 既有 0024 測試的 head 與索引斷言在 0025 後失敗 | 更新斷言並新增 0024 播種 → 0025 回填的升級測試（§4.6、§6） |
+| S-N2 | P3 | `set_option` 條件自稱與 0015 同型，實際只限 `agent_runtime` | 更正用語、寫明縮窄理由與多 grantor 修正方式（§4.4） |
+| S-N3 | P3 | Preflight 無法斷言 27 筆；函式本體清單與 Postflight 清單需同步 | Preflight 26、Postflight 27、兩份清單都更新並加變異測試（§4.4） |
+| 疑慮 | — | 入列 `WHEN` 沒有雜湊條件（security Q1）；`pg_restore` 與 ALWAYS 觸發器撞主鍵（security Q2）；佇列 FK 與刪除路徑（architect 待確認 1）；W5-0026 啟動門檻（architect 建議） | Q1：`ck_index_job_lease` 已保證，寫明理由；Q2：還原時排除佇列資料後執行修復，加 dump／restore 測試；FK：查無刪除路徑，加 FK；門檻：§7 寫明（§4.1、§4.3、§7） |
+
 ## 3. 主代理決策
 
 | 編號 | 決策 | 理由 |
 |---|---|---|
 | W25-D1 | 永久不合格列在 0025 不清除，另立 W5-0026 | 兩位審查員皆接受「誠實記錄成本＋驗收量測」；清除會新增寫入權限的函式，需獨立前置審查，並先確認停用後重新啟用時 epoch 必定遞增（architect 待確認事項 1） |
 | W25-D2 | `set_option` 檢查併入 0025 | 函式本來就要重建，邊際成本低；兩位審查員皆建議；只加在 `list_initial_candidates` 以免誤擋 `agent_api` |
-| W25-D3 | 刪除 0024 兩個 completed 局部索引 | 新函式不再使用，只增加熱表寫入成本 |
+| W25-D3 | 刪除 0024 兩個 completed 局部索引 | 新函式不再使用，只增加熱表寫入成本；architect 第 2 輪 grep 確認沒有其他正式查詢依賴 |
+| W25-D4 | 修復程序取不到排他鎖就中止，不等待 | 等待會在服務運作中排隊阻擋所有完成與登錄路徑；中止讓操作員改在維護視窗執行 |
+| W25-D5 | 佇列表加 FK 指向 `document_index_jobs` | 查無刪除路徑，FK 讓「不會有孤兒列」由資料庫強制 |
 
 ## 4. 待確認事項（實作時處理）
 
