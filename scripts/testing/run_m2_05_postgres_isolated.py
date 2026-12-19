@@ -1,4 +1,4 @@
-"""以一次性 PostgreSQL 16 執行 M2-05 的 Migration 0024 與候選函式整合測試。
+"""以一次性 PostgreSQL 16 執行 M2-05 的 Migration 0024、W5-0025 的 Migration 0025 與候選函式整合測試。
 
 設計理由：
 - 只需要 PostgreSQL（候選查詢、角色閉包與 Migration 都在資料庫內），因此不啟動 Qdrant，
@@ -95,11 +95,13 @@ def main() -> None:
             time.sleep(2)
             _docker(cli_env, "exec", pg_name, "pg_isready", "-U", "postgres", "-d", "registry_head")
 
-            # 三階段同一個容器內執行（/tmp 的種子檔案才能跨階段共用）：
+            # 各階段在同一個容器內執行（/tmp 的種子檔案才能跨階段共用）：
             # 1) 升到 0023 並以舊版函式建立「存量」來源（驗證 P1：含既有資料升級 0024）；
-            # 2) 升到 head（執行 0024）；
-            # 3) 跑主測試。glob 讓 M2-05-2 之後新增的 tests/test_m2_05_*_postgres.py 自動納入。
+            # 2) 升到 0024 並建立「已登錄／未登錄」兩種存量（驗證 W5-0025：0025 回填只納入未登錄者）；
+            # 3) 升到 head（執行 0025）；
+            # 4) 跑主測試。glob 讓之後新增的 tests/test_m2_05_*_postgres.py 自動納入。
             seed = "tests/test_m2_05_candidates_postgres.py"
+            seed_0024 = "tests/test_m2_05_queue_postgres.py"
             # 0) 先在 Linux 容器跑 Registrar 單元測試：POSIX manifest 分支（O_NOFOLLOW）只能在 Linux 實測
             #    （審查 M2051-D1）；不帶 DATABASE_URL 以外的服務，結果須 0 skipped。
             unit = "tests/test_m2_05_registrar_unit.py"
@@ -107,9 +109,12 @@ def main() -> None:
                 f"python -m pytest -p no:cacheprovider -q -rs --tb=short {unit} && "
                 "alembic upgrade 0023_m2_04_hybrid_and_search && "
                 f"M2_05_PHASE=seed python -m pytest -p no:cacheprovider -q -rs --tb=short {seed} -k seed_at_0023 && "
+                "alembic upgrade 0024_vector_initial_candidates && "
+                f"M2_05_PHASE=seed0024 python -m pytest -p no:cacheprovider -q -rs --tb=short {seed_0024} "
+                "-k seed_at_0024 && "
                 "alembic upgrade head && "
                 "M2_05_PHASE=main python -m pytest -p no:cacheprovider -q -rs --tb=short "
-                f"$(ls tests/test_m2_05_*_postgres.py) -k 'not seed_at_0023' {extra_args}"
+                f"$(ls tests/test_m2_05_*_postgres.py) -k 'not seed_at_0023 and not seed_at_0024' {extra_args}"
             )
             _docker(
                 secret_env,

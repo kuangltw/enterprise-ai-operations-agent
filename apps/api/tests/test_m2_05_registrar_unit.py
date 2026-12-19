@@ -17,7 +17,7 @@ from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from src import vector_job_registrar as reg
 from src.embedding_provider import ModelSpec
-from test_m2_05_matrix_postgres import PROTECTED_TABLES  # 單一來源；匯入不需 PG 旗標，只是不啟用其整合測試
+from test_m2_05_matrix_postgres import PROTECTED_TABLES, PROTECTED_TABLES_0025  # 單一來源；匯入不需 PG 旗標，只是不啟用其整合測試
 
 API_ROOT = Path(__file__).resolve().parents[1]
 URL = "postgresql+psycopg://u:p@127.0.0.1:1/x"
@@ -1077,9 +1077,9 @@ def test_constructor_rejects_out_of_range_max_drain_batches(value):
 _SQL_0024 = Path(__file__).resolve().parents[1] / "migrations/versions/0024_vector_initial_candidates.sql"
 
 
-def _protected_value_lists_in_0024():
-    """擷取 0024 SQL 中所有「連續 10 行以上以 ('schema', 'relation') 開頭」的 VALUES 清單。"""
-    sql = _SQL_0024.read_text(encoding="utf-8")
+def _protected_value_lists_in_0024(path=_SQL_0024):
+    """擷取 Migration SQL 中所有「連續 10 行以上以 ('schema', 'relation') 開頭」的 VALUES 清單。"""
+    sql = path.read_text(encoding="utf-8")
     pair = re.compile(r"^\s*\('(\w+)',\s*'(\w+)'\)")  # 不錨定行尾：最後一列後可能緊接 ") AS ..."
     runs, current = [], []
     for line in sql.splitlines():
@@ -1103,3 +1103,16 @@ def test_0024_protected_lists_are_identical_to_a1():
     assert len(runs) == 3
     for run in runs:
         assert len(run) == 26 and set(run) == set(PROTECTED_TABLES)
+
+
+def test_0025_protected_lists_add_only_the_candidate_queue():
+    """W5-0025：0025 的 Preflight 清單為 0024 的 26 筆（建表前佇列尚不存在）；函式閉包、Postflight 計數、
+    Postflight 零權限三份清單都必須是 26 筆加上待登錄佇列（27 筆）。
+
+    只改其中一份（例如漏加函式本體的佇列項目）時，誤授 Registrar 佇列權限就不會被閉包檢查擋下。
+    """
+    runs = _protected_value_lists_in_0024(_SQL_0024.with_name("0025_vector_candidate_queue.sql"))
+    assert [len(run) for run in runs] == [26, 27, 27, 27]
+    assert set(runs[0]) == set(PROTECTED_TABLES)
+    for run in runs[1:]:
+        assert set(run) == set(PROTECTED_TABLES_0025)

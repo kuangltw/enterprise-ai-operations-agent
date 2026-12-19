@@ -56,6 +56,10 @@ PROTECTED_TABLES = (
        ("upload_recovery", "attempts"), ("index_auth_epoch", "history"), ("index_worker", "broker_bindings"),
        ("index_worker", "broker_login_identities"), ("index_worker", "stage_permits")]
 )
+# W5-0025：0025 把待登錄佇列加入受保護清單（27 筆）；head 的違規矩陣與 Postflight 以此為準。
+# PROTECTED_TABLES 維持 0024 的 26 筆，供 0024 SQL 的靜態一致性測試使用。
+PROTECTED_TABLES_0025 = PROTECTED_TABLES + [("vector_index", "initial_candidate_queue")]
+SQL_0025 = SQL_0024.with_name("0025_vector_candidate_queue.sql")
 
 
 def _violations():
@@ -78,7 +82,7 @@ def _violations():
         cases[f"schema_create_{schema}"] = f"GRANT CREATE ON SCHEMA {schema} TO {{r}}"
     for schema in ("index_worker", "index_auth_grant", "index_auth_epoch"):
         cases[f"schema_usage_{schema}"] = f"GRANT USAGE ON SCHEMA {schema} TO {{r}}"
-    for schema, table in PROTECTED_TABLES:
+    for schema, table in PROTECTED_TABLES_0025:
         cases[f"table_select_{schema}.{table}"] = f"GRANT SELECT ON {schema}.{table} TO {{r}}"
     for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES"):
         cases[f"table_{privilege.lower()}_vector_index.jobs"] = f"GRANT {privilege} ON vector_index.jobs TO {{r}}"
@@ -114,6 +118,7 @@ def test_a1_closure_violation_is_denied_while_clean_registrar_passes(logins, nam
 
 def test_a1_protected_table_list_has_26_distinct_entries():
     assert len(set(PROTECTED_TABLES)) == 26
+    assert len(set(PROTECTED_TABLES_0025)) == 27
 
 
 @pytest.mark.parametrize("grant_to_mid", [
@@ -418,14 +423,15 @@ def test_denied_caller_is_rejected_immediately_without_queuing_on_maintenance_lo
 # ---------------------------------------------------------------- W7：Postflight 受保護物件數量斷言
 
 def _postflight_sql():
-    sql = SQL_0024.read_text(encoding="utf-8")
+    # head 為 0025：0024 的 Postflight 會要求已刪除的兩個 completed 索引存在，因此改跑 0025 的 Postflight。
+    sql = SQL_0025.read_text(encoding="utf-8")
     marker = "-- ========== Postflight =========="
     assert sql.count(marker) == 1
     return sql.split(marker)[1]
 
 
 def _run_postflight(admin, prepare=None):
-    """在回滾的交易內單獨執行 0024 的 Postflight；成功回傳 None，失敗回傳資料庫錯誤訊息。"""
+    """在回滾的交易內單獨執行 head（0025）的 Postflight；成功回傳 None，失敗回傳資料庫錯誤訊息。"""
     with admin.connect() as db:
         tx = db.begin()
         try:
@@ -446,7 +452,8 @@ def test_postflight_passes_on_the_intact_schema(admin):
 
 
 @pytest.mark.parametrize("schema,table", [("vector_index", "operations"), ("public", "document_chunks"),
-                                          ("index_worker", "stage_permits"), ("public", "document_upload_retired_keys")])
+                                          ("index_worker", "stage_permits"), ("public", "document_upload_retired_keys"),
+                                          ("vector_index", "initial_candidate_queue")])
 def test_postflight_fails_when_a_protected_object_was_renamed(admin, schema, table):
     prepare = (f"ALTER {'VIEW' if table.endswith('retired_keys') else 'TABLE'} {schema}.{table} RENAME TO {table}_renamed")
     message = _run_postflight(admin, prepare)

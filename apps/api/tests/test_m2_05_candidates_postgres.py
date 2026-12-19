@@ -250,9 +250,10 @@ def test_upgrade_keeps_preexisting_data_and_lists_it(admin, logins):
     assert result[2] == "accepted"
 
 
-def test_head_is_0024_and_postflight_facts_hold(admin):
+def test_candidate_function_postflight_facts_hold_at_head(admin):
+    """0025 以相同簽章重建函式後，0024 建立的擁有者、安全屬性與 ACL 白名單必須維持不變。"""
     with admin.connect() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0024_vector_initial_candidates"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0025_vector_candidate_queue"
         proc = db.execute(text("""SELECT p.oid, p.proowner::regrole::text AS owner, p.prosecdef, p.proconfig,
             p.prosrc, (SELECT count(*) FROM pg_proc q JOIN pg_namespace n ON n.oid = q.pronamespace
                        WHERE n.nspname='vector_index' AND q.proname='list_initial_candidates') AS overloads
@@ -272,11 +273,13 @@ def test_head_is_0024_and_postflight_facts_hold(admin):
         assert not __import__("re").search(r"(^|\s)EXECUTE\s+(format|'|\w+\s*\|\|)", proc["prosrc"], __import__("re").I)
         assert "p_after_created_at IS NULL OR" not in proc["prosrc"]
         assert "p_tenant_id IS NULL OR" not in proc["prosrc"]
+        # 0025 刪除 0024 的兩個 completed 局部索引（新函式改由佇列驅動）；grants 索引保留。
         indexes = db.execute(text("""SELECT c.relname, i.indisvalid, i.indisready FROM pg_class c
             JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname IN (
               'idx_document_index_jobs_completed_created', 'idx_document_index_jobs_tenant_completed_created',
               'idx_vector_grants_tenant_source_job')""")).all()
-        assert len(indexes) == 3 and all(row[1] and row[2] for row in indexes)
+        assert [row[0] for row in indexes] == ["idx_vector_grants_tenant_source_job"]
+        assert all(row[1] and row[2] for row in indexes)
         assert db.scalar(text("SELECT count(*) FROM pg_default_acl")) == 0
 
 
