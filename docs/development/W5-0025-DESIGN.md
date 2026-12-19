@@ -92,4 +92,5 @@
 | P4 | 視窗外可執行的佇列修復程序與雙向對帳 | security 第 1 輪、第 2 輪 | 資料庫還原或複寫後若佇列不一致，需要人工處理 |
 | P5 | 備份還原流程與 dump／restore 測試 | security 第 2 輪、architect 第 3 輪 | 還原後需人工確認佇列一致 |
 | P6 | 佇列 autovacuum 調校、流失測試、觸發器延遲測試 | architect 第 1 輪 | 高流量時佇列可能膨脹，先以量測觀察 |
-| P7 | 佇列對 `document_index_jobs(id)` 加 FK | 主代理第 2 輪 | 原表沒有刪除路徑，現況不會產生孤兒列 |
+| P7 | 佇列對 `document_index_jobs(id)` 加 FK（只能參照主鍵，`(id, tenant_id)` 沒有對應唯一約束） | 主代理第 2 輪 | 原表沒有刪除路徑，現況不會產生孤兒列 |
+| P8 | 部署文件禁止 `pg_restore --disable-triggers`，並提供還原後檢查所有 ALWAYS 觸發器仍為 `A` 的 SQL | security 第 3 輪實測（既有風險，不是 0025 造成） | 以該旗標還原後，0017／0018 既有保護觸發器會被降級，replica 模式下可刪除 grants |

@@ -62,7 +62,8 @@
 ## 4. 第 3 輪（DELTA v2 `5faa3a9` → v3 `d9325c3`）
 
 - architect（Claude 子代理，Opus 5.5，同模型獨立審查（備援），STATIC）：**CONDITIONAL PASS**，A-N1～A-N3 VERIFIED；新開 P2（佇列 FK 寫成 `(id, tenant_id)` 無對應唯一約束，建表會失敗）、P3（Migration 回填與修復程序應為同一份 SQL）、P3（備份還原段落前提有誤）。
-- security：v3 審查進行中時範圍已收斂，結果於收到後補記。
+- security（Claude 子代理，Opus 5.5，同模型獨立審查（備援），STATIC＋RUN：PostgreSQL 16.15 拋棄式容器簡化模型）：**CONDITIONAL PASS**，S-N1～S-N3 VERIFIED；新開 P2（備份還原前提錯誤：`--disable-triggers` 會停用 ALWAYS 觸發器，`pg_restore` 沒有 `--exclude-table-data`）、P3（FK 無對應唯一約束，實測建表失敗）、P3（修復程序未固定 `search_path`）。三項都屬於 v4 已移出的機制（提案 P4、P5、P7），不影響 v4 範圍；日後採用這些提案時必須納入。
+- **既有風險（security 實測，非 W5-0025 造成）**：以 `pg_restore --data-only --disable-triggers` 還原後，pg_restore 結尾的 `ENABLE TRIGGER ALL` 會把 0017／0018 既有的 ALWAYS 保護觸發器重設為 ORIGIN，之後 replica 模式下可刪除 grants。列為設計 §7 提案 P8。
 
 ## 5. 範圍收斂（使用者 2026-12-19 決定）
 
