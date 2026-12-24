@@ -133,7 +133,12 @@ class Facts:
 DECISION_LABELS = {"replenish": "需要補貨", "no_action": "不需補貨", "insufficient_data": "資料不足",
                    "policy_inconsistent": "補貨設定需檢查"}
 _ALLOWED_WORDS = frozenset({"MOQ", "ERP", "SKU"})
-_CHINESE_NUMBER = re.compile(r"[零〇一二兩三四五六七八九十百千萬億半]+\s*(?:多|餘)?\s*(?:項|個|件|種|天|日|箱|倉|成|倍|筆|張|款|組|盒|分之)")
+# 中文數字無法可靠換算與核對，一律拒絕；只豁免不代表數量的固定詞。
+_NOT_NUMBERS = re.compile(r"一些|一次|一起|一般|一致|一併|一定|進一步|統一|唯一|同一|任一|參考|參閱|參照")
+_CHINESE_NUMBER = re.compile(r"[零〇一二兩三四五六七八九十百千萬億半廿卅壹貳貮參叁参肆伍陸柒捌玖拾佰仟]")
+# M3 不寫入 ERP，任何已下單的說法都不實。
+_ORDER_CLAIM = re.compile(r"(?:已|完成|幫您|為您)[^。!?;\n]{0,60}(?:下單|訂購|採購單|核准|送出)")
+_EVERY = re.compile(r"所有|全部|都|皆|均")
 _NEGATIVE = re.compile(r"(?:不|無|沒有|毋|未)(?:需|須|用|必|要|有)*(?:要)?(?:再)?(?:補貨|進貨|採購|補充)|不需|無需|不必|不用")
 _POSITIVE = re.compile(r"需要?補貨|須補貨|應補貨|建議補|建議採購|低於補貨點")
 
@@ -155,7 +160,8 @@ def explanation_is_valid(raw: str, facts: Facts) -> bool:
     商品出現在多個倉庫而沒寫倉庫時無法判斷歸屬，視為不符。無法驗證的寫法一律拒絕，寧可改用範本。
     """
     text = unicodedata.normalize("NFKC", raw).strip()
-    if not text or len(text) > MAX_EXPLANATION_CHARS or not is_traditional_chinese(text) or _CHINESE_NUMBER.search(text):
+    if not text or len(text) > MAX_EXPLANATION_CHARS or not is_traditional_chinese(text) \
+            or _CHINESE_NUMBER.search(_NOT_NUMBERS.sub("", text)) or _ORDER_CLAIM.search(text):
         return False
     warehouses = {unicodedata.normalize("NFKC", code): code for code in facts.warehouse_totals}
     by_sku: dict[str, dict[str, Fact]] = {}
@@ -178,7 +184,10 @@ def explanation_is_valid(raw: str, facts: Facts) -> bool:
         sentence = text[sentence_start:end]
         negative = _NEGATIVE.search(sentence) is not None
         positive = _POSITIVE.search(_NEGATIVE.sub("", sentence)) is not None
-        if not decisions or None in decisions:
+        if not decisions:
+            # 沒有提到商品時無法核對「全部都……」的說法。
+            return not ((negative or positive) and _EVERY.search(sentence))
+        if None in decisions:
             return True
         return not (negative and decisions != {"no_action"}) and not (positive and decisions != {"replenish"})
 

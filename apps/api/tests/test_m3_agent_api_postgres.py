@@ -91,6 +91,11 @@ def test_invalid_requests(api, db, body):  # noqa: F811
     assert api.post(URL, json=body, headers=headers(db.member(), **{"Idempotency-Key": str(uuid.uuid4())})).status_code == 422
 
 
+def test_length_is_checked_after_normalization(api, db):  # noqa: F811
+    # U+0958 正規化後變成兩個字；若只在正規化前檢查，會撞上資料庫約束並把問題內容寫進資料庫日誌。
+    assert create(api, db.member(), "\u0958" * 600).status_code == 422
+
+
 def test_unpaired_surrogate_and_missing_key_are_rejected(api, db):  # noqa: F811
     ctx = db.member()
     raw = api.post(URL, content=b'{"message":"\\ud800"}', headers=headers(ctx, **{"Idempotency-Key": str(uuid.uuid4()), "Content-Type": "application/json"}))

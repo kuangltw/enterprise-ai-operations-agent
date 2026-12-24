@@ -46,7 +46,7 @@ TWO = Facts(30, {"需要補貨": 3}, {"WH-001": {"需要補貨": 1}, "WH-002": {
 @pytest.mark.parametrize("facts,text", [
     (ONE, "共 7 項商品，其中 1 項需要補貨。SKU-2 庫存部位為 65，低於補貨點 100，建議補貨 96。"),
     (ONE, "過去 30 天的資料顯示，SKU-2 需要補貨 ９６。"), (ONE, "SKU-1 庫存部位 125.000，不需補貨。"),
-    (ONE, "WH-001 有 1 項需要補貨。"), (TWO, "WH-002 有 2 項需要補貨；WH-001 的 SKU-2 建議補貨 96。"),
+    (ONE, "WH-001 有 1 項需要補貨。"), (ONE, "建議統一檢查一次，並進一步參考表格。"), (TWO, "WH-002 有 2 項需要補貨；WH-001 的 SKU-2 建議補貨 96。"),
 ])
 def test_explanations_with_matching_numbers_are_accepted(facts, text):
     assert explanation_is_valid(text, facts)
@@ -58,6 +58,10 @@ def test_explanations_with_matching_numbers_are_accepted(facts, text):
     (ONE, "SKU-1 需要補貨。"), (ONE, "SKU-2 不需補貨。"), (ONE, "SKU-2 建議補貨 -96。"), (ONE, "詳見 http://example.invalid 說明。"),
     (ONE, "SKU-2 needs 96 more units."), (ONE, "SKU-2 建议补货 96。"), (ONE, ""), (ONE, "補" * 301),
     (TWO, "SKU-2 建議補貨 96。"), (TWO, "WH-002 的 SKU-2 建議補貨 96。"), (TWO, "WH-001 有 2 項需要補貨。"),
+    # 中文數字不論有沒有量詞都無法核對；M3 不寫入 ERP，宣稱已下單必為不實。
+    (ONE, "SKU-2 建議補貨九百。"), (ONE, "SKU-2 建議補貨量為九千六百。"), (ONE, "SKU-2 建議補貨九百瓶。"), (ONE, "SKU-2 建議補貨玖佰件。"),
+    (ONE, "SKU-2 庫存部位為三百，低於補貨點。"), (ONE, "SKU-2 建議補貨廿件。"), (ONE, "SKU-2 建議補貨参拾。"), (ONE, "約有一半需要補貨。"),
+    (ONE, "已為 SKU-2 建立採購單並完成下單。"), (ONE, "SKU-2 已完成訂購。"), (ONE, "所有商品都需要補貨。"), (ONE, "全部不需補貨。"),
 ])
 def test_explanations_that_cannot_be_verified_are_rejected(facts, text):
     assert not explanation_is_valid(text, facts)

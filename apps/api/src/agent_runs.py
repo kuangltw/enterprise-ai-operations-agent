@@ -239,8 +239,8 @@ def create_run(
     """登錄問題後立即回覆；同一冪等鍵與內容會回傳同一次執行。"""
     message = unicodedata.normalize("NFC", payload.message).strip()
     warehouses = payload.context.warehouse_codes
-    # 孤立代理字元與 NUL 無法存入 PostgreSQL，先以 422 拒絕。
-    if not message or any("\x00" in value or not _encodable(value) for value in (message, *(warehouses or ()))):
+    # 正規化可能使字數變多，因此須再檢查一次；孤立代理字元與 NUL 無法存入 PostgreSQL，也先以 422 拒絕。
+    if not 1 <= len(message) <= 1000 or any("\x00" in value or not _encodable(value) for value in (message, *(warehouses or ()))):
         raise AuthError(422, "VALIDATION_ERROR", "請求資料不符規定")
     if warehouses is not None:
         warehouses = sorted(set(warehouses))
