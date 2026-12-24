@@ -20,7 +20,6 @@ erDiagram
  DOCUMENTS ||--o{ DOCUMENT_VERSIONS : "版本"
  DOCUMENTS ||--o{ DOCUMENT_ACL : "權限"
  DOCUMENT_VERSIONS ||--o{ DOCUMENT_CHUNKS : "切分"
- AGENT_THREADS ||--o{ AGENT_RUNS : "執行"
  AGENT_RUNS ||--o{ AGENT_RUN_EVENTS : "事件"
  AGENT_RUNS ||--o{ PURCHASE_DRAFTS : "建議"
  PURCHASE_DRAFTS ||--o{ PURCHASE_DRAFT_ITEMS : "明細"
@@ -190,57 +189,21 @@ CREATE TABLE document_chunks (
 
 目前資料庫保證 `current_version` 指向現有且同租戶的版本、儲存狀態值有效，以及同租戶非空冪等鍵不重複；`0011` 鍵登錄限制詳見第 8 節。既有版本在 Migration 後保守標為 `pending_upload`，不能據此判定物件已存在；上傳流程須先對帳 MinIO 才可標為 `stored`。`failed` 僅代表某次上傳尚未確認成功、允許以同一冪等鍵重試；由於先前逾時的 MinIO PUT 可能晚到，`failed` 不代表物件不存在，也不能作為刪除授權。資料庫提交結果不明時，須以同鍵重新讀取狀態並對帳。孤兒物件候選登錄、鍵輪替及安全清理尚未實作，無法以目前 Schema 安全辨認或刪除候選物件。**`ready` 後發布、Owner 成員資格、同 SHA256 去重與檢索時 ACL 重驗尚未實作**。現行單一文件 Metadata 讀取已有 Tenant Membership 與 ACL 檢查；在對應 API／交易測試完成前，不可開放原文讀取或知識檢索。
 
-## 5. Agent 執行歷程
+## 5. Agent 執行歷程（Migration `0026_agent_runs`，已實作）
 
-```sql
-CREATE TABLE agent_threads (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id uuid NOT NULL REFERENCES tenants(id),
-  user_id uuid NOT NULL REFERENCES users(id),
-  title varchar(255),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id,id)
-);
+DDL 以 [`0026_agent_runs.sql`](../../apps/api/migrations/versions/0026_agent_runs.sql) 為準，不在此重複。
 
-CREATE TABLE agent_runs (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id uuid NOT NULL,
-  thread_id uuid NOT NULL,
-  request_id uuid NOT NULL,
-  status varchar(24) NOT NULL DEFAULT 'queued'
-    CHECK (status IN ('queued','running','waiting_approval','completed','failed','cancelled')),
-  input_text text NOT NULL,
-  output_text text,
-  error_code varchar(80),
-  started_at timestamptz,
-  finished_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id,id),
-  UNIQUE (tenant_id,request_id),
-  FOREIGN KEY (tenant_id,thread_id)
-    REFERENCES agent_threads(tenant_id,id)
-);
+| 資料表 | 主要內容 |
+|---|---|
+| `agent_ops.agent_runs` | 提問、倉庫與期間、狀態、租約、結果（JSON，上限 1 MiB）、結果的倉庫範圍、知識來源、錯誤碼 |
+| `agent_ops.agent_run_events` | 每個步驟的開始、完成、失敗與耗時；不含問題與業務資料 |
 
-CREATE TABLE agent_run_events (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  tenant_id uuid NOT NULL,
-  run_id uuid NOT NULL,
-  node_name varchar(80) NOT NULL,
-  event_type varchar(40) NOT NULL,
-  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
-  trace_id varchar(64),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (tenant_id,run_id)
-    REFERENCES agent_runs(tenant_id,id)
-);
-
-CREATE INDEX idx_runs_status
-  ON agent_runs(tenant_id,status,created_at DESC);
-CREATE INDEX idx_run_events
-  ON agent_run_events(tenant_id,run_id,id);
-```
-
-LangGraph Checkpoint（流程狀態快照）使用官方 PostgreSQL Checkpointer 管理，不自建重複的 State Snapshot。事件採 Append-only（僅新增），Payload 必須遮蔽機密且限制大小。
+- **沒有任何登入可直接讀寫這兩張表**，只能呼叫 `agent_ops` 的受控函式。函式由 `agent_run_owner`（不可登入、最小權限）擁有，每次都在資料庫內重新檢查使用者、工作階段、租戶、成員資格與倉庫授權。
+- `agent_runtime`（API）只能建立、讀取、列出與取消自己的執行；`agent_run_worker`（Worker）只能領取、檢查、記錄與保存。
+- 工作佇列以 `FOR UPDATE SKIP LOCKED` 領取，並以租約權杖防止舊 Worker 覆蓋結果。中斷的執行最多處理 2 次。
+- `UNIQUE (tenant_id, user_id, request_id)` 保證冪等。
+- 結果的倉庫範圍由資料庫依問題類型寫入，不由 Worker 回報，因此結果為空時撤權仍會生效。
+- 對話（threads）與 LangGraph Checkpoint 留待 M4 需要人工核准時再設計。
 
 ## 6. 採購草稿、核准與 ERP 寫入
 
@@ -330,23 +293,20 @@ CREATE INDEX idx_outbox_pending
 
 **交易規則**：Draft（草稿）送審後凍結明細；異動必須增加版本並重新核准。核准交易必須鎖定草稿與審核紀錄，同時提交 Outbox Event；ERP 端執行固定冪等鍵唯一約束，寫入結果未知時先對帳。禁止自行核准自己的採購草稿（職責分離）。
 
-## 7. ASP.NET Core Demo ERP 資料模型（規劃）
+## 7. ASP.NET Core Demo ERP 資料模型
 
-M1 的商品、倉庫、庫存三張表已由 **EF Core Migration（資料庫結構遷移）** 建立；其餘表及欄位類型、FK 待 M3 細化。
+由 EF Core Migration 建立，欄位、約束與索引以 [Migration](../../apps/demo-erp/Data/Migrations) 為準。
 
-| Table | 主要欄位 | 職責 |
+| Table | 職責 | 狀態 |
 |---|---|---|
-| `erp_products` | id、sku、name、unit、is_active | 商品主檔 |
-| `erp_warehouses` | id、code、name | 倉庫主檔 |
-| `erp_inventory` | warehouse_id、product_id、on_hand、reserved、row_version | 庫存與並行版本 |
-| `erp_sales_orders` | id、warehouse_id、status、sold_at | 銷售單主檔 |
-| `erp_sales_items` | sales_order_id、product_id、quantity | 銷售明細 |
-| `erp_purchase_orders` | id、status、idempotency_key、source_draft_id | 採購單主檔 |
-| `erp_purchase_items` | order_id、product_id、quantity、unit_cost | 採購明細 |
-| `erp_suppliers` | id、name、lead_time_days | 供應商交期 |
-| `erp_idempotency_records` | key、payload_hash、status、result_id | 重試去重及對帳 |
+| `erp_products`、`erp_warehouses` | 商品（含單位）與倉庫主檔 | 已實作 |
+| `erp_inventory` | 現有、已保留、欠交與並行版本；`Reserved <= OnHand` | 已實作 |
+| `erp_sales_orders`、`erp_sales_items` | 銷售單與明細；只有已出貨者計入銷量 | 已實作 |
+| `erp_suppliers`、`erp_replenishment_policies` | 供應商交期、安全庫存、目標庫存、最低訂購量與包裝數 | 已實作 |
+| `erp_purchase_orders`、`erp_purchase_items` | 採購單與已收數量，用來計算未到貨 | 已實作（唯讀） |
+| `erp_idempotency_records` | 採購寫入的重試去重及對帳 | M4 規劃 |
 
-ERP 端使用 PostgreSQL Transaction（交易）與 Unique Constraint（唯一約束）保證同一冪等鍵不重複產生採購單。庫存並行更新使用可驗證的版本控制，不依賴 LLM。
+M3 的 ERP API 全部唯讀。採購寫入、冪等鍵與單價欄位留待 M4，屆時以交易與唯一約束保證同一冪等鍵不重複建立採購單。
 
 ## 8. 鍵登錄實作狀態（Migration `0011_document_key_registry`）
 

@@ -27,7 +27,7 @@ docker compose ps
 ```
 
 預設服務：
-- React 前端：`http://127.0.0.1:5173`（目前僅展示功能規劃）
+- React 前端：`http://127.0.0.1:5173`（登入、選擇租戶、營運助理）
 - FastAPI：`http://127.0.0.1:8000/docs`（Swagger API 文件）
 - FastAPI Liveness（存活檢查）：`http://127.0.0.1:8000/health/live`
 - FastAPI Readiness（就緒檢查）：`http://127.0.0.1:8000/health/ready`
@@ -77,6 +77,48 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
 6. **選用：限定單一租戶。** 預設處理全部有效租戶。只有需要限定時，才加上 `-f docker-compose.workers.tenant.yml`，並設定 `VECTOR_REGISTRAR_TENANT_ID`。加了這個檔案卻沒設定時，Compose 會直接失敗。
 7. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
 
+## 啟用營運助理（M3 Agent Worker）
+
+Worker 與本機模型定義在獨立的 `docker-compose.agent.yml`。**此 Compose 可使用 ERP 分析；SOP 問題需要 Qdrant Token Broker 與查詢向量模型，目前會回覆「知識庫暫時無法使用」。**
+
+1. **升級前檢查 ERP 既有資料。** 新 Migration 會加上約束，違規時停止升級，不會自動修改資料。以下查詢都應沒有結果：
+
+   ```sql
+   SELECT * FROM erp_inventory WHERE "OnHand" < 0 OR "Reserved" < 0 OR "Reserved" > "OnHand";
+   SELECT "Id", "Sku" FROM erp_products WHERE "Sku" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$';
+   ```
+
+2. 執行 `docker compose run --rm agent-migrate`，資料庫版本需為 `0026_agent_runs`。升級時不得有其他資料庫連線。
+3. 以資料庫管理員建立 Worker 專用登入，不得與 API 共用，也不得使用 `IN ROLE`：
+
+   ```sql
+   CREATE ROLE agent_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   \password agent_worker
+   GRANT agent_runtime TO agent_worker WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+   GRANT agent_run_worker TO agent_worker WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
+   ```
+
+4. 在 `.env` 設定 `AGENT_WORKER_DATABASE_URL`、`ERP_SERVICE_SIGNING_KEY`（至少 32 位元組的隨機值，不得與 `JWT_SIGNING_KEY` 相同）、`OLLAMA_MODEL` 與 `OLLAMA_MODEL_DIGEST`。
+5. 把模型載入資料卷。`ollama` 服務不能連外，因此使用可連外的暫時容器：
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.agent.yml create ollama
+   docker run -d --rm --name ollama-pull -v enterprise-ai-operations-agent_ollama_models:/root/.ollama ollama/ollama:0.32.14
+   docker exec ollama-pull ollama pull qwen3.5:latest
+   docker stop ollama-pull
+   ```
+
+6. 啟動，並選擇是否建立合成資料：
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.agent.yml up -d --build
+   docker compose run --rm demo-erp seed-demo   # 只能用於空的 Demo ERP 資料庫
+   ```
+
+7. 以 `python -m src.register_warehouse` 把 ERP 的倉庫代碼登錄到租戶（合成資料為 `WH-001`、`WH-002`），再由租戶管理者授權給成員。登入前端並選擇租戶，即可使用「營運助理」。
+
+沒有顯示卡時，模型可能超過時限，問題會以「AI 模型暫時無法使用」失敗。
+
 ## 驗證 Migration
 
 ```bash
@@ -108,7 +150,7 @@ docker compose down -v
 - 全域 User 停權僅供有 Agent 資料庫操作權限者執行：`docker compose run --rm --no-deps agent-migrate python -m src.disable_user`。依提示輸入 Email 並確認；指令會在同筆交易停權 User 及撤銷其所有 Session。租戶 admin API 僅能撤銷其租戶 Membership，無法停用全域帳號。執行前應依組織的操作程序核對身分與影響範圍。
 - 新租戶僅供有 Agent 資料庫操作權限者建立：`docker compose run --rm --no-deps agent-migrate python -m src.create_tenant`。依提示輸入租戶名稱、**既有且啟用**的管理員 User Email，再輸入 `CREATE` 確認。租戶與首位 admin Membership 在同筆交易建立；不接受停權帳號。租戶 admin 無權透過 API 自行建立新租戶。
 - 登錄倉庫代碼僅供資料庫操作員執行：`docker compose run --rm --no-deps agent-migrate python -m src.register_warehouse`。操作員須先在 ERP 核對倉庫代碼及實際租戶歸屬，再輸入啟用租戶 ID、代碼及 `REGISTER` 確認。資料庫會拒絕同一代碼登錄至其他租戶；此指令本身無法跨資料庫驗證 ERP 資料，禁止把未核實的代碼當成已授權倉庫。
-- C# ERP 只有商品、倉庫與庫存初始資料模型，尚未實作銷售、採購、實際業務工具 API。
+- C# Demo ERP 提供庫存、銷售、未到貨與補貨資料的唯讀內部 API；採購寫入留待 M4。
 - EF Core 的啟動自動 Migration 只用於本機 Demo；正式環境改以專用部署 Job 執行。
-- React 前端已提供登入、登出、租戶選擇及受保護工作區入口；API 透過同源 Nginx `/api/` 代理呼叫。JWT 只保留在頁面記憶體，重新整理需重新登入。四項業務功能卡片仍標示規劃中，尚無實際業務操作頁面。
+- React 前端已提供登入、登出、租戶選擇及受保護工作區入口；API 透過同源 Nginx `/api/` 代理呼叫。JWT 只保留在頁面記憶體，重新整理需重新登入。營運助理可查詢與分析；採購核准與執行監控仍標示規劃中。
 - 跨服務 Contract Test（契約測試）、完整身分驗證驗收、租戶隔離與安全測試仍未執行；GitHub Actions CI 尚未在遠端執行驗證。

@@ -145,7 +145,7 @@ Ask 實作細節（M2-04-C，[設計](../development/M2-04-C-DESIGN.md)）：請
 
 ## 3. Agent Run（執行）API
 
-M3 規格已核准，實作狀態見[實作計畫](../development/M3-PLAN.md)。
+### 已實作：營運助理執行（M3）
 
 | Method | Endpoint | 用途 |
 |---|---|---|
@@ -154,7 +154,20 @@ M3 規格已核准，實作狀態見[實作計畫](../development/M3-PLAN.md)。
 | GET | `/agent/runs/{id}` | 狀態、步驟與結果 |
 | POST | `/agent/runs/{id}/cancel` | 要求取消 |
 
-請求、回應與錯誤語意見 [M3 規格第 7 節](../development/M3-DESIGN.md#7-agent-api)。必帶 `X-Tenant-ID`；建立時另帶 `Idempotency-Key`（UUID）。前端以 `GET` 定時查詢進度。多輪對話（threads）、SSE 與獨立 Trace API 延後。
+必帶 `X-Tenant-ID`；建立時另帶 `Idempotency-Key`（UUID）。需要 `inventory.read` 與 `knowledge.ask` 權限。前端以 `GET` 定時查詢進度。多輪對話（threads）、SSE 與獨立 Trace API 延後。欄位定義見 OpenAPI，設計理由見 [M3 規格第 7 節](../development/M3-DESIGN.md#7-agent-api)。
+
+**建立**：`message` 為 1～1000 字；`context.warehouse_codes` 選填（1～20 個，未填代表全部已授權倉庫），`context.period_days` 為 7～90（預設 30）。拒絕未知欄位。
+
+| 狀態碼 | `error.code` | 情況 |
+|---|---|---|
+| 202 | — | 已登錄；同一冪等鍵與相同內容回傳同一次執行 |
+| 404 | `RESOURCE_NOT_FOUND` | 租戶或執行不存在、不屬於自己、指定了未授權的倉庫，或讀取時已失去倉庫或來源文件權限 |
+| 409 | `IDEMPOTENCY_CONFLICT` | 冪等鍵已用於不同內容 |
+| 422 | `VALIDATION_ERROR`、`TOO_MANY_WAREHOUSES` | 內容不符，或已授權倉庫超過 20 個而未指定 |
+| 429 | `TOO_MANY_ACTIVE_RUNS` | 每人最多 2 筆未完成 |
+| 503 | `AGENT_UNAVAILABLE` | API 的資料庫登入誤用 Worker 角色 |
+
+**結果**：`status` 為 `queued`、`running`、`completed`、`failed` 或 `cancelled`。完成時依 `intent` 填入 `items`、`citations` 等欄位；數量是三位小數的字串，`null` 代表不適用或無法計算。`explanation` 可能由模型產生，必須以純文字呈現，數字以 `items` 為準。`language_mismatch` 為真時，答案可能不是正體中文。失敗時 `error` 只有固定代碼與說明，不含內部細節。每次讀取都重新檢查倉庫與來源文件的權限。
 
 `cancel` 是 Best-effort（盡力取消）；M3 沒有 ERP 寫入。
 
