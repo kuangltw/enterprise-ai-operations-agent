@@ -171,8 +171,6 @@ def test_long_warehouse_code_is_never_sent(monkeypatch):
 
 
 def test_logs_contain_no_business_data_or_token(monkeypatch, caplog):
-    # 同一行程中較早的測試若執行 Alembic，其 fileConfig 會停用既有的記錄器。
-    monkeypatch.setattr(logging.getLogger("src.erp_tools"), "disabled", False)
     caplog.set_level(logging.INFO, logger="src.erp_tools")
     erp = Erp(monkeypatch, page([item("SECRET-1", name="機密品名")]))
     erp.fetch()

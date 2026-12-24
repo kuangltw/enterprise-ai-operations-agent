@@ -94,6 +94,10 @@ def cli(monkeypatch):
         signal.signal(s, h)
     for n, lv in levels.items():
         logging.getLogger(n).setLevel(lv)
+    # main() 會在 root handler（含 pytest 的收集器）掛上遮蔽過濾器；不移除會讓之後的測試收不到其他模組的日誌。
+    for handler in logging.getLogger().handlers:
+        for item in [f for f in handler.filters if isinstance(f, reg._RedactingFilter)]:
+            handler.removeFilter(item)
 
 
 def test_once_runs_verify_then_run_once_and_returns_zero(cli):
