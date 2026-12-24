@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-12-07）：M2-05 向量工作自動登錄開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併至 `main`。M2-04 SOP 檢索與問答已結案（A～C PASS，D CONDITIONAL PASS）；正式部署前必要驗收尚未執行。** [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
+> **目前階段（2026-12-24）：M2-05 向量工作自動登錄開發驗收 PASS 並已合併；後續的候選查詢效能修正 W5-0025 開發完成並已合併至 `main`，大量資料壓力測試延後。M2-04 SOP 檢索與問答已結案（A～C PASS，D CONDITIONAL PASS）；正式部署前必要驗收尚未執行。** [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -13,7 +13,7 @@
 | 採購與人工核准 | 建議草稿、審核、重新驗證、冪等 ERP 寫入 | 規劃中 |
 | Agent 執行監控 | Run 歷程、Trace（追蹤）、延遲、Token 與成本 | 規劃中 |
 
-## 實作進度與下一里程碑（2026-12-07）
+## 實作進度與下一里程碑（2026-12-24）
 
 > 本表區分「功能已實作」與「正式環境已驗收」。已完成核心不代表全部部署或產品驗收通過。
 
@@ -37,6 +37,12 @@
 - 已關閉 [向量工作缺乏產品呼叫端](docs/development/issues/M2-04-VECTOR-JOB-NO-PRODUCT-CALLER.md)。正式部署仍須完成必要驗收。
 
 完整證據：[驗收紀錄](docs/testing/ACCEPTANCE.md) · [測試證據](docs/development/TEST_EVIDENCE.md) · [PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5)。
+
+### W5-0025 驗證證據（候選查詢效能修正）
+
+- 程式快照 `4699a6a`：PostgreSQL 隔離整合 181 passed、1 skipped（壓力測試）；全部測試（CI 設定）803 passed、564 skipped、0 failed，略過者需要專用隔離環境。
+- 架構與資安審查 P0～P2 = 0；同模型獨立備援審查，未執行跨模型審查。50 萬／100 萬筆壓力測試**尚未執行**。
+- [設計](docs/development/W5-0025-DESIGN.md) · [測試證據](docs/development/TEST_EVIDENCE.md)
 
 ### 歷史驗證證據
 
@@ -137,7 +143,7 @@ python scripts/security/check_staged_secrets.py
 ### 已知限制：資料量上限（部署阻斷）
 
 - **目前支援的資料量上限：已完成的索引工作約 5 萬筆以內。** 預期存量超過約 5 萬筆的部署，在修正完成前不要啟用 `VectorJobRegistrar`（向量工作自動登錄）。
-- 原因：Registrar 每次輪詢都從頭掃描全部已完成的工作來找候選。2026-12-08 W5 量測（熱快取，結果為下限）：10 萬筆時每次掃描約 1.6 秒，幾乎長期占用一個資料庫 CPU 核心；依線性推估約 30.8 萬筆會碰到 5 秒的 `statement_timeout`，實際臨界值會更低，冷快取時也會更差。[量測紀錄](docs/development/TEST_EVIDENCE.md#2026-12-08-w5-候選查詢空掃描成本量測)
+- 原因：修正前（Migration 0024），Registrar 每次輪詢都從頭掃描全部已完成的工作來找候選。2026-12-08 W5 量測（熱快取，結果為下限）：10 萬筆時每次掃描約 1.6 秒，幾乎長期占用一個資料庫 CPU 核心；依線性推估約 30.8 萬筆會碰到 5 秒的 `statement_timeout`，實際臨界值會更低，冷快取時也會更差。[量測紀錄](docs/development/TEST_EVIDENCE.md#2026-12-08-w5-候選查詢空掃描成本量測)
 - 此問題列為**部署阻斷**（使用者 2026-12-17 決定）：修正工作包 W5-0025（Migration 0025，讓查詢只看尚未登錄的工作）已實作並通過功能測試，但 50 萬／100 萬筆壓力測試尚未執行；完成量測前，不視為可正式上線的版本。
 
-**設計基準 v0.1，實作進度更新於 2026-12-07。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
+**設計基準 v0.1，實作進度更新於 2026-12-24。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
