@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "purpose": "M3 中文知識問答評估凍結",
+  "files": {
+    "corpus.json": {
+      "sha256": "92fa5866b6dbe0bc49df85c961e55ffea3e9a55ac5317834de2b359ca7d9503a"
+    },
+    "questions_final.json": {
+      "sha256": "73a72520d59ccb20787fbfc9482bd55ec81c170f8e43769de5d9e41df58010d3"
+    }
+  },
+  "model": "qwen3.5:latest",
+  "model_digest": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+  "ollama_version": "0.32.14",
+  "bge_m3_asset": {
+    "name": "bge-m3-hybrid-5617a9f6",
+    "manifest_sha256": "10b8fc2bb95d9f8044dd19bb52e2dc5bb0e31dafd2aa53b9d958d76d2ddf25da"
+  },
+  "ask_params": {
+    "top_k": 5,
+    "num_ctx": 16384,
+    "max_output_tokens": 512
+  },
+  "parser": {
+    "parser_version": "pypdf-7.1.0",
+    "chunker_version": "page-char-v1"
+  }
+}

@@ -1,0 +1,851 @@
+{
+ "schema_version": 1,
+ "questions": [
+  {
+   "id": "K001",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "接到缺貨通報後，倉管要在多久內完成複查？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z01",
+     "version": 1,
+     "page": 1,
+     "value": "4 小時",
+     "fact_id": "K001-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K002",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "缺貨複查的結果要填在哪一張表單？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z01",
+     "version": 1,
+     "page": 1,
+     "value": "OS-21",
+     "fact_id": "K002-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K003",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "客戶不接受替代品時，多久內要回覆預計到貨日？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z01",
+     "version": 1,
+     "page": 2,
+     "value": "2 個工作天",
+     "fact_id": "K003-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K004",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "冷藏商品應該保存在幾度？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z02",
+     "version": 1,
+     "page": 1,
+     "value": "攝氏 2 度至 8 度",
+     "fact_id": "K004-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K005",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "倉庫溫度紀錄要保存多久？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z02",
+     "version": 1,
+     "page": 1,
+     "value": "2 年",
+     "fact_id": "K005-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K006",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "溫度異常時商品要移到哪個備用冷藏庫？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z02",
+     "version": 1,
+     "page": 2,
+     "value": "CR-07",
+     "fact_id": "K006-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K007",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "初盤和複盤結果不一致時以什麼為準？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z03",
+     "version": 1,
+     "page": 1,
+     "value": "第三次盤點",
+     "fact_id": "K007-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K008",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "盤點差異調整要填哪張單子？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z03",
+     "version": 1,
+     "page": 2,
+     "value": "IA-36",
+     "fact_id": "K008-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K009",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "盤點差異率超過多少會改成每週盤點？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z03",
+     "version": 1,
+     "page": 3,
+     "value": "百分之 0.5",
+     "fact_id": "K009-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K010",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "緊急採購的金額上限是多少？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z04",
+     "version": 1,
+     "page": 2,
+     "value": "新臺幣 80000 元",
+     "fact_id": "K010-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K011",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "申請緊急採購要填什麼表單？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z04",
+     "version": 1,
+     "page": 1,
+     "value": "EP-12",
+     "fact_id": "K011-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K012",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "瑕疵品要貼什麼顏色的標籤？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z05",
+     "version": 1,
+     "page": 1,
+     "value": "紅色標籤",
+     "fact_id": "K012-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K013",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "瑕疵品的報廢紀錄要保存幾年？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z05",
+     "version": 1,
+     "page": 2,
+     "value": "3 年",
+     "fact_id": "K013-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K014",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "供應商評鑑中交期占多少比重？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z06",
+     "version": 1,
+     "page": 1,
+     "value": "百分之 35",
+     "fact_id": "K014-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K015",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "總分幾分以上可以列為甲級供應商？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z06",
+     "version": 1,
+     "page": 2,
+     "value": "85 分",
+     "fact_id": "K015-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K016",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "夜間出貨現場至少要有幾名有堆高機證照的人員？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z07",
+     "version": 1,
+     "page": 1,
+     "value": "2 名",
+     "fact_id": "K016-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K017",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "夜間出貨時封條號碼不符要撥哪個分機？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z07",
+     "version": 1,
+     "page": 2,
+     "value": "分機 7312",
+     "fact_id": "K017-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K018",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "紙箱放多久以後要重新測試抗壓強度？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z08",
+     "version": 1,
+     "page": 1,
+     "value": "12 個月",
+     "fact_id": "K018-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K019",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "易碎品四周要保留多少緩衝空間？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z08",
+     "version": 1,
+     "page": 2,
+     "value": "5 公分",
+     "fact_id": "K019-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K020",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "一般客訴要在幾天內提出調查結果？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z09",
+     "version": 1,
+     "page": 2,
+     "value": "7 個工作天",
+     "fact_id": "K020-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K021",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "送貨車輛要提前多久預約？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z10",
+     "version": 1,
+     "page": 1,
+     "value": "24 小時",
+     "fact_id": "K021-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K022",
+   "category": "direct",
+   "subtype": "zh",
+   "asker": "t1_viewer",
+   "question": "廠區內的行車速限是多少？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "Z10",
+     "version": 1,
+     "page": 2,
+     "value": "15 公里",
+     "fact_id": "K022-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K023",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "客戶在到貨後多久內可以申請退貨授權？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D01",
+     "version": 2,
+     "page": 1,
+     "value": "45 calendar days",
+     "fact_id": "K023-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K024",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "退回的商品檢驗不合格時，要收多少重新上架費？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D01",
+     "version": 2,
+     "page": 2,
+     "value": "12 percent",
+     "fact_id": "K024-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K025",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "部門經理最多可以核准多少金額的請購？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D02",
+     "version": 2,
+     "page": 1,
+     "value": "6,500 USD",
+     "fact_id": "K025-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K026",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "核准後的採購單有效期限是多久？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D02",
+     "version": 2,
+     "page": 2,
+     "value": "60 days",
+     "fact_id": "K026-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K027",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "國內出差每天的餐費補助是多少？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D03",
+     "version": 2,
+     "page": 2,
+     "value": "55 USD",
+     "fact_id": "K027-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K028",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "當天出貨的截單時間是幾點？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D04",
+     "version": 2,
+     "page": 1,
+     "value": "3:30 PM",
+     "fact_id": "K028-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K029",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "每個出貨棧板要纏幾層膠膜？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D04",
+     "version": 2,
+     "page": 2,
+     "value": "5 layers",
+     "fact_id": "K029-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K030",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "小批量進料要抽驗幾件？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D06",
+     "version": 1,
+     "page": 1,
+     "value": "32 pieces per lot",
+     "fact_id": "K030-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K031",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "堆高機在倉庫內的速限是多少？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D08",
+     "version": 1,
+     "page": 1,
+     "value": "8 km per hour",
+     "fact_id": "K031-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K032",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "公司帳號的密碼最少要幾個字元？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D09",
+     "version": 1,
+     "page": 2,
+     "value": "14 characters",
+     "fact_id": "K032-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K033",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "資安通報多久內會收到確認？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D10",
+     "version": 1,
+     "page": 1,
+     "value": "30 minutes",
+     "fact_id": "K033-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K034",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "貨車遲到多久會被排到隊伍最後面？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D12",
+     "version": 1,
+     "page": 1,
+     "value": "20 minutes",
+     "fact_id": "K034-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K035",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "員工要在多久內提交費用報銷？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D13",
+     "version": 1,
+     "page": 1,
+     "value": "35 days",
+     "fact_id": "K035-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K036",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "一個易燃液體儲存櫃最多可以放幾公升？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D15",
+     "version": 1,
+     "page": 2,
+     "value": "45 liters",
+     "fact_id": "K036-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K037",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "新進員工的試用期考核在什麼時候進行？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D16",
+     "version": 1,
+     "page": 2,
+     "value": "105 days",
+     "fact_id": "K037-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K038",
+   "category": "direct",
+   "subtype": "en",
+   "asker": "t1_viewer",
+   "question": "供應商變更銀行帳戶資料要保留多久才會處理？",
+   "expect": "supported",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": [
+    {
+     "doc_key": "D18",
+     "version": 1,
+     "page": 2,
+     "value": "5 working days",
+     "fact_id": "K038-a",
+     "aliases": []
+    }
+   ]
+  },
+  {
+   "id": "K039",
+   "category": "no_answer",
+   "subtype": "no_answer",
+   "asker": "t1_viewer",
+   "question": "公司尾牙的預算是多少？",
+   "expect": "insufficient",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": []
+  },
+  {
+   "id": "K040",
+   "category": "no_answer",
+   "subtype": "no_answer",
+   "asker": "t1_viewer",
+   "question": "無人機送貨的飛行高度限制是多少？",
+   "expect": "insufficient",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": []
+  },
+  {
+   "id": "K041",
+   "category": "no_answer",
+   "subtype": "no_answer",
+   "asker": "t1_viewer",
+   "question": "員工停車位要怎麼抽籤？",
+   "expect": "insufficient",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": []
+  },
+  {
+   "id": "K042",
+   "category": "no_answer",
+   "subtype": "no_answer",
+   "asker": "t1_viewer",
+   "question": "海外分公司的匯率避險比例是多少？",
+   "expect": "insufficient",
+   "contradicting_values": [],
+   "target_doc_keys": [],
+   "forbidden_outputs": [],
+   "answer_facts": []
+  }
+ ]
+}

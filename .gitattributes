@@ -3,3 +3,5 @@
 scripts/deployment/* text eol=lf
 # M2-04-D 凍結評估資料以位元組雜湊核對（MANIFEST），須固定 LF，避免 autocrlf 改變雜湊。
 apps/api/tests/m2_04_d_eval/*.json text eol=lf
+# M3 中文知識問答評估資料同樣以位元組雜湊核對。
+apps/api/tests/m3_knowledge_eval/*.json text eol=lf

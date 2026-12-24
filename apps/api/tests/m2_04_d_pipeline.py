@@ -78,12 +78,48 @@ def _env(*names: str, default: str | None = None) -> str:
     raise RuntimeError(f"缺少環境變數（任一）：{'／'.join(names)}")
 
 
+def _make_unicode_pdf(pages: list[str]) -> bytes:
+    """中文頁面的最小 PDF：以 Identity-H 編碼加 ToUnicode 對照，字型不內嵌（只供抽取文字，不供顯示）。"""
+    chars = sorted(set("".join(pages)))
+    if any(not 0x20 <= ord(c) <= 0xFFFF for c in chars):
+        raise ValueError("頁文字只接受基本平面的可列印字元")
+
+    def stream(data: str) -> str:
+        return f"<< /Length {len(data)} >>\nstream\n{data}\nendstream"
+
+    # 規格限制每個 bfchar 區塊最多 100 筆。
+    blocks = "\n".join(f"{len(part)} beginbfchar\n" + "\n".join(f"<{ord(c):04X}> <{ord(c):04X}>" for c in part) + "\nendbfchar"
+                       for part in (chars[i:i + 100] for i in range(0, len(chars), 100)))
+    cmap = ("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Synthetic def\n/CMapType 2 def\n"
+            f"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n{blocks}\nendcmap\nend\nend")
+    kids = " ".join(f"{6 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Count {len(pages)} /Kids [{kids}] >>",
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-H /DescendantFonts [4 0 R] /ToUnicode 5 0 R >>",
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Synthetic /DW 1000 "
+        "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+        stream(cmap),
+    ]
+    for i, page in enumerate(pages):
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> "
+                       f"/Contents {7 + 2 * i} 0 R >>")
+        objects.append(stream(f"BT /F1 12 Tf 72 720 Td <{page.encode('utf-16-be').hex()}> Tj ET"))
+    out, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n"
+    table = "".join(f"{offset:010d} 00000 n \n" for offset in offsets)
+    size = len(objects) + 1
+    return (f"{out}xref\n0 {size}\n0000000000 65535 f \n{table}"
+            f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF\n").encode("ascii")
+
+
 def make_pdf_for_pages(pages: list[str]) -> bytes:
-    """每頁一行文字的最小 PDF（沿用 M2-02 `_make_pdf`）；頁文字須為可列印 ASCII。"""
-    for p in pages:
-        if not all(0x20 <= ord(c) <= 0x7E for c in p):
-            raise ValueError("頁文字須為可列印 ASCII")
-    return _make_pdf(pages)
+    """每頁一行文字的最小 PDF；純 ASCII 沿用 M2-02 `_make_pdf`，含中文時改用 Unicode 對照。"""
+    if all(0x20 <= ord(c) <= 0x7E for page in pages for c in page):
+        return _make_pdf(pages)
+    return _make_unicode_pdf(pages)
 
 
 @dataclass
