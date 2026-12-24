@@ -316,6 +316,6 @@ def inventory_position(stock: StockInput) -> Decimal:
 
 | 編號 | 問題 | 建議 |
 |---|---|---|
-| Q1 | 背景工作用哪種方式？技術選型原本寫 Redis + Celery | **由 Worker 直接從 PostgreSQL 領取**。現有索引 Worker 已採同類做法；可避免「資料庫已存、Redis 沒送出」的不一致，也少一套套件。代價是不展示 Celery |
+| Q1 | 背景工作用哪種方式？技術選型原本寫 Redis + Celery | **由 Worker 直接從 PostgreSQL 領取**。專案目前沒有使用 Celery，現有的自動登錄程式也是定期查詢 PostgreSQL（但尚未使用 `SKIP LOCKED`，屬新做法）；可避免「資料庫已存、Redis 沒送出」的不一致，也少一套套件。代價是不展示 Celery |
 | Q2 | 回答語言 | **一律正體中文** |
 | Q3 | §9 的 AI 品質門檻 | **採用建議值**。首次實測後若要調整，須再經核准 |
