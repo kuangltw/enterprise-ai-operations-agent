@@ -1,5 +1,17 @@
 # 驗收證據索引
 
+## 2026-12-24 W5-0025 候選佇列功能回歸（綁定程式快照 `4699a6a`）
+
+- **快照**：commit `4699a6a732d4ab1b2f9554170644f97cfbbb0598`，tree `0255d72a3e88e95097d960dc88d572f5a65879a2`，工作目錄乾淨。
+- **環境**：Docker Desktop Engine 29.9.3，拋棄式容器 `python:3.12-slim`、`postgres:16-alpine`、`redis:7-alpine`，結束後已清除。
+- **M2-05／0025 隔離整合測試**：`python scripts/testing/run_m2_05_postgres_isolated.py`，21:28:06～21:28:49，結束碼 0。
+  - Registrar 單元 194 passed；0023、0024 播種階段各 1 passed；PostgreSQL 主階段 181 passed、1 skipped（效能量測，見下方未完成項目）、0 failed。
+- **全部測試（CI 設定）**：`alembic upgrade head` 後執行 `pytest -p no:cacheprovider -q -rs`，設定 `RUN_POSTGRES_TESTS=1`、`RUN_REDIS_TESTS=1`。86 個測試檔分 4 組並行，每組各有獨立 PostgreSQL／Redis，21:36:13～21:36:47，四組結束碼皆 0。
+  - 合計 **803 passed、564 skipped、0 failed**（70／296／321／116 passed；164／27／230／143 skipped）。略過者需要專用隔離環境（systemd、Qdrant、BGE-M3、Ollama、MinIO、指定 Migration 版本等），不代表通過。
+  - 前兩次執行因測試容器與 CI 環境不同而失敗：以 root 執行時 4 failed（3 項 Broker UID 檢查拒絕 root）；改用一般帳號後剩 1 failed（精簡映像沒有測試寫死的 `/usr/bin/python3`）。補齊環境後整批重跑通過，沒有修改程式或測試。
+- **效能參考值（不是驗收結果）**：2026-12-19 的量測在 1 萬筆後中止。completed 1 萬筆時，掃描 `EXPLAIN` 0.9 ms（0024 為 105.5 ms），函式總耗時中位數 471.9 ms（0024 為 395.8 ms），幾乎都是固定的角色閉包檢查成本。
+- **未完成**：50 萬／100 萬筆壓力測試、百萬筆回填耗時、少量佇列時的固定成本。使用者 2026-12-24 決定延後，效能驗收**尚未通過**。
+
 ## 2026-12-08 W5 候選查詢空掃描成本量測
 
 - **目的**：W5（M2-05 D6）。Registrar 每一輪都從游標 `(None, None)` 開始（`vector_job_registrar.py` 第 712～713 行），系統穩定後每個輪詢間隔（預設 2 秒）都要走過全部已授權的 completed 工作，才能確認沒有候選。

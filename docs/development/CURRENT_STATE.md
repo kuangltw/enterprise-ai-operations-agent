@@ -1,10 +1,11 @@
 # 當前交接摘要
 
-## 最新狀態（2026-12-19）
+## 最新狀態（2026-12-24）
 
-- **分支**：只剩 `main`（與 `origin/main` 同步，HEAD `cbb0edc`）與 `backup/dev-m2-04-before-msg-rewrite`（改寫 commit 訊息前的歷史備份，刻意保留）。已合併的功能分支與多餘 worktree 已於 2026-12-19 清除。遠端已合併分支（`origin/dev/m2-04`、`origin/dev/m2-05` 等）尚未刪除，須使用者同意。
+- **分支**：工作分支 `dev/w5-0025`（未推送、未合併）；`main`（`ad554b0`，比 `origin/main` 多 2 個文件提交，尚未推送）；`backup/dev-m2-04-before-msg-rewrite`（改寫 commit 訊息前的歷史備份，刻意保留）。已合併的功能分支與多餘 worktree 已於 2026-12-19 清除。遠端已合併分支（`origin/dev/m2-04`、`origin/dev/m2-05` 等）尚未刪除，須使用者同意。
 - **已完成**：M2-05 開發結案並合併（PR #5）；W19 Registrar 專用網路（PR #6，已在本機目標環境驗證）；W17 選用的單一租戶 override 與佈建指引；W5 候選查詢空掃描成本量測（約 31 萬筆逾時、10 萬筆每次輪詢約 1.6 秒）。
-- **下一步**：W5-0025（Critical，Migration 0025，驗收含 50 萬／100 萬筆量測）尚未開始。完成前，預期存量超過約 5 萬筆的部署先不要啟用 Registrar；是否列為阻斷待使用者決定。
+- **W5-0025（Migration 0025 候選佇列）開發完成，壓力測試延後**（使用者 2026-12-24 決定）：功能測試與備援審查完成，50 萬／100 萬筆效能驗收未做。完成前，預期存量超過約 5 萬筆的部署不要啟用 Registrar（部署阻斷，使用者 2026-12-17 決定）。[進度](PROGRESS.md#2026-12-24-w5-0025-候選佇列開發完成壓力測試延後)、[證據](TEST_EVIDENCE.md#2026-12-24-w5-0025-候選佇列功能回歸綁定程式快照-4699a6a)
+- **下一步（待使用者決定）**：授權推送 `dev/w5-0025` 並建立 PR；之後進入 M3，或先做部署前必要驗收。
 - 部署前必要驗收仍未在目標環境執行（見 [ACCEPTANCE](../testing/ACCEPTANCE.md#部署前必要驗收)）。
 - 以下為歷史交接內容；其中「分支 `dev/m2-05` 推送並建立 PR」等敘述已是過去式（PR 均已合併）。
 
@@ -22,7 +23,7 @@
   - 執行方式：`python scripts/testing/run_m2_05_postgres_isolated.py`。WSL 端執行 `bash ~/m204d/up.sh`，接著 `. ~/m204d/denv.sh`，再以 `pytest tests/test_m2_04_d_full_chain.py tests/test_m2_05_full_chain.py` 執行。
 - **待處理**
   - W18 已完成：備援差異複驗 PASS，修正全部 VERIFIED（IMPLEMENTATION_LOG §3.9）。
-  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 已解除**（2026-12-08：registrar 專用 `internal: true` 加 `inhibit_ipv4` 網路，PR #6；已在本機目標環境實際部署驗證；本機 agent-db 已升級到 0024，並建立 `agent_api`、`agent_vector_registrar` 登入）；W5 量測完成（2026-12-08：約 31 萬筆碰到逾時、10 萬筆時每次輪詢約 1.6 秒），後續工作包 W5-0025（Critical，Migration 0025）待開始；建議完成前，預期存量超過約 5 萬筆的部署先不要啟用 Registrar（是否列為阻斷待使用者決定）；W17 已處理（2026-12-08：選用的單一租戶 override `docker-compose.workers.tenant.yml`；manifest 決定不做；GETTING_STARTED 補上 Registrar 佈建步驟）。
+  - 部署前（已列入 ACCEPTANCE 部署前必要驗收）：**W19 已解除**（2026-12-08：registrar 專用 `internal: true` 加 `inhibit_ipv4` 網路，PR #6；已在本機目標環境實際部署驗證；本機 agent-db 已升級到 0024，並建立 `agent_api`、`agent_vector_registrar` 登入）；W5 量測完成（2026-12-08：約 31 萬筆碰到逾時、10 萬筆時每次輪詢約 1.6 秒），後續工作包 W5-0025（Critical，Migration 0025）現況見上方最新狀態；W17 已處理（2026-12-08：選用的單一租戶 override `docker-compose.workers.tenant.yml`；manifest 決定不做；GETTING_STARTED 補上 Registrar 佈建步驟）。
   - 其餘非阻斷待辦見 IMPLEMENTATION_LOG §1.8、§2.9、§3.4、§3.8。
 - **流程約定（使用者 2026-12-07）**
   - 週額度剩下 41% 以下就停止並交接。

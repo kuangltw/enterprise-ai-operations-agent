@@ -4,7 +4,7 @@
 - **工作分支**：`dev/w5-0025`
 - **日期**：2026-12-19
 - **審查標的**：[docs/development/W5-0025-DESIGN.md](../../development/W5-0025-DESIGN.md)
-- **目前狀態**：v1～v3 三輪審查皆 CONDITIONAL PASS；v4 依使用者指示收斂範圍（見 §5），第 4 輪 architect、security 皆 **PASS**，設計放行，實作中
+- **目前狀態**：v1～v3 三輪審查皆 CONDITIONAL PASS；v4 依使用者指示收斂範圍（見 §5），第 4 輪 architect、security 皆 **PASS**，設計放行；實作與差異審查完成（§7、§9），效能驗收延後
 
 ## 1. 審查總覽
 
@@ -104,3 +104,19 @@
 1. 既有測試是否斷言 `vector_index` 觸發器或函式總數（architect F4）。
 2. PostgreSQL 實際版本對 `pg_auth_members` 多 grantor 列的行為（security 未執行項目）。
 3. autovacuum 實際數值，依流失測試決定。
+
+## 9. 實作修正複驗（DELTA `81b45ac..4699a6a`，2026-12-24）
+
+- architect（Claude 子代理 `architect`，Opus 5.6，同模型獨立審查（備援），唯讀，STATIC 為主）：**CONDITIONAL PASS**，P0 / P1 / P2 / P3 = 0 / 0 / 0 / 2。I-D1～I-D4 全部 **VERIFIED**；Preflight 順序調整未引入問題；差異仍在已核准設計範圍內。
+- 條件與處置：
+  1. 需要最終快照的隔離整合測試結果 → 已補齊，見 [TEST_EVIDENCE](../../development/TEST_EVIDENCE.md)「2026-12-24 W5-0025」。
+  2. 50 萬／100 萬筆壓力測試須列為未完成的驗收項目與部署限制 → 已寫入 ACCEPTANCE、PROGRESS、CURRENT_STATE 與 README。
+- 新發現（都在量測腳本 `test_m2_05_scan_bench_postgres.py`，不影響產品行為，壓力測試開跑前修正）：
+
+| 編號 | 嚴重度 | 摘要 | 狀態 |
+|---|---|---|---|
+| N1 | P3 | 各量級耗時四捨五入後相同時，`statistics.correlation` 拋例外，驗收斷言不會執行 | OPEN，延後 |
+| N2 | P3 | 只檢查計畫中有佇列表（走 Seq Scan 也通過），且以含固定成本的總耗時設門檻；測試名稱仍為 `grows_linearly` | OPEN，延後 |
+
+- 疑慮（不計缺陷）：`test_0025_downgrade_is_forbidden` 直接替換 `alembic.op.execute` 且未還原，與 0024 既有寫法相同，日後可改用 `monkeypatch`。
+- 資安角色未重審本段差異：SQL 只調整檢查順序與註解，沒有改動授權、鎖序或查詢語意。
