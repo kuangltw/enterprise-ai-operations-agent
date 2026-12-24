@@ -52,6 +52,8 @@ def forward(upstream: str) -> None:
     def copy(source: socket.socket, target: socket.socket) -> None:
         try:
             while data := source.recv(65536):
+                if "慢速".encode() in data:
+                    time.sleep(8)  # 真實模型太快，延後送出才來得及測試取消；仍由真實模型回答
                 target.sendall(data)
         except OSError:
             pass
@@ -68,6 +70,10 @@ def forward(upstream: str) -> None:
             try:
                 remote = socket.create_connection((host, int(port)), 5)
                 remote.settimeout(None)
+                # 只綁本機的 Ollama 會以 403 拒絕不認得的主機名稱。用戶端每個連線只送一個請求，標頭在第一段資料內。
+                client.settimeout(5)
+                remote.sendall(client.recv(65536).replace(b"Host: ollama:11434\r\n", b"Host: localhost:11434\r\n", 1))
+                client.settimeout(None)
             except OSError:
                 client.close()
                 continue

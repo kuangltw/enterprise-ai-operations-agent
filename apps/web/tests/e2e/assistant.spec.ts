@@ -139,7 +139,12 @@ test('取消後立刻切換到另一筆，畫面停在另一筆', async ({ page 
   await ask(page, '列出目前的庫存狀況 切換測試');
   await expect(page.getByRole('region', { name: '查詢結果' })).toBeVisible(patience);
   await ask(page, '慢速查詢庫存 切換測試');
-  await page.route('**/cancel', async route => { await new Promise(done => setTimeout(done, 1500)); return route.continue(); });
+  // 固定成「取消立即完成」但回應較慢，才會重現舊結果覆蓋新選取的情況。
+  await page.route('**/cancel', async route => {
+    const response = await route.fetch();
+    await new Promise(done => setTimeout(done, 1500));
+    return route.fulfill({ response, json: { ...await response.json(), status: 'cancelled' } });
+  });
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('list').getByRole('button', { name: '列出目前的庫存狀況 切換測試' }).click();
   await expect(page.getByRole('region', { name: '查詢結果' })).toBeVisible(patience);

@@ -173,13 +173,15 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
 
   async function cancel() {
     if (!runId) return;
-    setCancelling(true);
+    setCancelling(true); setNotice('');
     try {
       // 結果由定時查詢更新；在這裡直接寫入，可能蓋掉使用者剛切換到的另一筆。
       await cancelRun(tenantId, runId);
     } catch (cause) {
-      if (shownRun.current === runId) setCancelling(false);
-      handleError(cause);
+      // 已切換到另一筆時，這個錯誤與畫面上的提問無關；登入失效仍須處理。
+      const shown = shownRun.current === runId;
+      if (shown) setCancelling(false);
+      if (shown || (cause instanceof ApiError && cause.status === 401)) handleError(cause);
     }
   }
 
