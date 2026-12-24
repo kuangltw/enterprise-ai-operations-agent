@@ -61,7 +61,7 @@ _EXPLAIN_PROMPT = """你是企業營運助理，負責把已計算好的結果�
 # 只提供該類查詢的句型，避免模型混用其他查詢的說法。鍵為該類查詢獨有的總計名稱。
 _EXPLAIN_PATTERNS = {
     "需要補貨": """- 共 〈商品數〉 項商品，其中 〈數量〉 項需要補貨、〈數量〉 項不需補貨、〈數量〉 項資料不足。
-- 〈倉庫〉 的 〈商品代碼〉 需要補貨，庫存部位 〈數值〉 低於補貨點 〈數值〉，建議補貨量為 〈數值〉。""",
+- 〈倉庫〉 的 〈商品代碼〉 需要補貨，庫存部位為 〈數值〉，補貨點為 〈數值〉，建議補貨量為 〈數值〉。""",
     "沒有可用庫存": """- 共 〈商品數〉 項商品，其中 〈數量〉 項沒有可用庫存。
 - 〈倉庫〉 的 〈商品代碼〉 現有庫存為 〈數值〉，已保留為 〈數值〉，可用庫存為 〈數值〉。""",
     "有出貨的商品數": """- 過去 〈期間天數〉 天有 〈有出貨的商品數〉 項商品有出貨。
@@ -171,9 +171,10 @@ def _any(words: Iterable[str]) -> str:
 
 _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 _IS = "(?:為|是)?"
-_LEAD = re.compile(r"(?:其中|目前|另外|此外|並且|而且|因此|且|並|而|但)")
+_AMONG = re.compile(r"其中")
+_LEAD = re.compile(r"(?:目前|另外|此外|並且|而且|因此|且|並|而|但)")
 _PERIOD = re.compile(r"(?:過去|近)([0-9]+)天(?:內|中|裡)?")
-_ITEM_STATUS = re.compile(rf"(?:的)?(?:結果(?:為|是))?(?:皆|均|都)?({_any(_STATUS)})")
+_ITEM_STATUS = re.compile(rf"(?:的)?(?:結果(?:為|是))?({_any(_STATUS)})")
 _ITEM_VALUE = re.compile(rf"(?:的)?({_any(_ITEM_LABELS)}){_IS}({_NUMBER})")
 _ITEM_COMPARE = re.compile(rf"(?:的)?(?:庫存部位{_IS}({_NUMBER})?)?({_any(_COMPARE)})補貨點({_NUMBER})?")
 _ITEM_ORDERS = re.compile(rf"(?:共)?有({_NUMBER})張採購單")
@@ -181,7 +182,6 @@ _TOTAL_COUNT = re.compile(rf"(?:共|共有|總共|總共有|共分析|共查到)
 _TOTAL_STATUS = re.compile(rf"(?:共|共有|有)?({_NUMBER})項(?:商品)?({_any([*_STATUS, *_COUNTED])})")
 _TOTAL_NONE = re.compile(rf"沒有商品({_any([*_STATUS, *_COUNTED])})")
 _TOTAL_REVERSED = re.compile(rf"({_any([*_STATUS, *_COUNTED])})的商品(?:共|共有|有)({_NUMBER})項")
-_LIST_START = re.compile(rf"({_any(_STATUS)})的商品(?:為|是|有|包括|包含)")
 
 
 def format_quantity(value: Decimal | int) -> str:
@@ -200,7 +200,10 @@ def _require(condition: object) -> None:
 
 
 class _SummaryChecker:
-    """依序核對各子句；倉庫、商品與清單狀態只在同一句內有效。"""
+    """依序核對各子句；每個子句只談一項商品或一個總計，倉庫與商品只在同一句內延續。
+
+    刻意不支援「A、B 需要補貨」這類清單：跨子句延後核對容易遺漏，獨立審查曾因此找到繞過方式。
+    """
 
     def __init__(self, facts: Facts) -> None:
         self.facts = facts
@@ -216,90 +219,63 @@ class _SummaryChecker:
 
     def _reset(self) -> None:
         self.warehouse: str | None = None
-        self.skus: list[str] = []
-        self.open_list = False  # 已列出商品，尚未說明其狀態
-        self.list_status: str | None = None
+        self.sku: str | None = None
+        self.after_count = False  # 前一子句是「共 N 項商品」，或仍在列舉其狀態
 
     def check(self, text: str) -> None:
         for sentence in re.split(r"[。!?;\n]", text):
             self._reset()
-            clauses = [clause for clause in re.split(r"[、:]|,(?![0-9]{3}(?![0-9]))", sentence)]
+            clauses = re.split(r"、|,(?![0-9]{3}(?![0-9]))", sentence)
             _require(all(clauses) or clauses == [""])
             for clause in clauses:
                 if clause:
                     self._clause(clause)
-            _require(not self.open_list)
 
     def _clause(self, rest: str) -> None:
-        while match := _LEAD.match(rest) or _PERIOD.match(rest):
-            _require(match.re is _LEAD or int(match[1]) == self.facts.period_days)
+        among = named_warehouse = False
+        while match := _LEAD.match(rest) or _PERIOD.match(rest) or _AMONG.match(rest):
+            _require(match.re is not _PERIOD or int(match[1]) == self.facts.period_days)
+            among = among or match.re is _AMONG
             rest = rest[match.end():]
         if not rest:
+            _require(not among)
             return
         if self.warehouse_at and (match := self.warehouse_at.match(rest)):
-            self.warehouse, self.skus, self.open_list = self.warehouses[match[1]], [], False
+            self.warehouse, self.sku, named_warehouse = self.warehouses[match[1]], None, True
             rest = rest[match.end():]
-        if not _TOTAL_REVERSED.fullmatch(rest) and (match := _LIST_START.match(rest)):
-            self.list_status, self.skus = _STATUS[match[1]], []
+        if self.sku_at and (match := self.sku_at.match(rest)):
+            self.sku = match[1]
             rest = rest[match.end():]
-            _require(rest)
-        named = self._named(rest)
-        if named is not None:
-            skus, rest = named
-            self.skus = [*self.skus, *skus] if self.open_list else skus
-            if not rest:
-                if self.list_status:
-                    for sku in skus:
-                        self._status(sku, self.list_status)
-                else:
-                    self.open_list = True
-                return
-        _require(rest and (named is not None or not self.open_list))
-        self.list_status = None
-        if self.skus:
-            self._about_items(rest)
-        else:
-            self._about_totals(rest)
-        self.open_list = False
-
-    def _named(self, rest: str) -> tuple[list[str], str] | None:
-        skus: list[str] = []
-        while self.sku_at and (match := self.sku_at.match(rest)):
-            skus.append(match[1])
-            rest = rest[match.end():]
-            if not (joined := re.match(r"[和與及]", rest)):
-                break
-            rest = rest[joined.end():]
-            _require(self.sku_at.match(rest))
-        return (skus, rest) if skus else None
-
-    def _items(self, sku: str) -> list[Fact]:
-        items = self.by_sku[sku]
-        if self.warehouse is None:
-            return list(items.values())
-        _require(self.warehouse in items)
-        return [items[self.warehouse]]
-
-    def _status(self, sku: str, status: str) -> None:
-        """未寫倉庫時，該商品在每個倉庫都必須符合。"""
-        for item in self._items(sku):
-            if status == "沒有可用庫存":
-                _require("可用庫存" in item.values and item.values["可用庫存"] <= 0)
-            else:
-                _require(item.decision is not None and DECISION_LABELS[item.decision] == status)
-
-    def _about_items(self, rest: str) -> None:
-        if match := _ITEM_STATUS.fullmatch(rest):
-            for sku in self.skus:
-                self._status(sku, _STATUS[match[1]])
+        if self.sku is not None:
+            self._about_item(self.sku, rest)
+            self.after_count = False
             return
-        # 數字只能屬於單一（倉庫、商品）。
-        _require(len(self.skus) == 1)
-        items = self._items(self.skus[0])
-        _require(len(items) == 1)
-        values = items[0].values
+        # 「其中」所指的範圍必須是緊接在前的商品總數；另外寫明倉庫時不受此限。
+        _require(not among or self.after_count or named_warehouse)
+        self._about_totals(rest)
+
+    def _item(self, sku: str) -> Fact | None:
+        """唯一對應的（倉庫、商品）；沒寫倉庫而商品在多個倉庫時為 None。"""
+        items = self.by_sku[sku]
+        if self.warehouse is not None:
+            _require(self.warehouse in items)
+            return items[self.warehouse]
+        return next(iter(items.values())) if len(items) == 1 else None
+
+    def _about_item(self, sku: str, rest: str) -> None:
+        if match := _ITEM_STATUS.fullmatch(rest):
+            item = self._item(sku)
+            # 未寫倉庫時，該商品在每個倉庫都必須符合。
+            for each in [item] if item else self.by_sku[sku].values():
+                self._status(each, _STATUS[match[1]])
+            return
+        item = self._item(sku)
+        _require(item)
+        values = item.values
         if match := _ITEM_VALUE.fullmatch(rest):
             self._equal(match[2], values.get(_ITEM_LABELS[match[1]]))
+            if match[1] in ("需要補貨", "建議補貨"):
+                self._status(item, "需要補貨")
         elif match := _ITEM_COMPARE.fullmatch(rest):
             position, point = values.get("庫存部位"), values.get("補貨點")
             _require(position is not None and point is not None and _COMPARE[match[2]](position, point))
@@ -311,16 +287,25 @@ class _SummaryChecker:
         else:
             raise _Rejected
 
+    @staticmethod
+    def _status(item: Fact, status: str) -> None:
+        if status == "沒有可用庫存":
+            _require("可用庫存" in item.values and item.values["可用庫存"] <= 0)
+        else:
+            _require(item.decision is not None and DECISION_LABELS[item.decision] == status)
+
     def _about_totals(self, rest: str) -> None:
         totals = self.facts.warehouse_totals[self.warehouse] if self.warehouse else self.facts.totals
+        labels = {**_STATUS, **_COUNTED}
         if match := _TOTAL_COUNT.fullmatch(rest):
             self._equal(match[1], totals.get("商品數"))
+            self.after_count = True
         elif match := _TOTAL_STATUS.fullmatch(rest):
-            self._equal(match[1], totals.get({**_STATUS, **_COUNTED}[match[2]]))
+            self._equal(match[1], totals.get(labels[match[2]]))
         elif match := _TOTAL_REVERSED.fullmatch(rest):
-            self._equal(match[2], totals.get({**_STATUS, **_COUNTED}[match[1]]))
+            self._equal(match[2], totals.get(labels[match[1]]))
         elif match := _TOTAL_NONE.fullmatch(rest):
-            _require(totals.get({**_STATUS, **_COUNTED}[match[1]]) == 0)
+            _require(totals.get(labels[match[1]]) == 0)
         else:
             raise _Rejected
 
@@ -358,7 +343,9 @@ def explain(client: OllamaChatClient, facts: Facts, deadline: float) -> str | No
                 **{name: format_quantity(value) for name, value in item.values.items()}}
                for item in facts.items[:MAX_HIGHLIGHTS]],
     }
-    shown = Facts(facts.period_days, facts.totals, facts.warehouse_totals, facts.items[:MAX_HIGHLIGHTS])
+    # 只送出重點，但核對時納入同一商品在其他倉庫的資料，否則沒寫倉庫的說法會被誤認為沒有歧義。
+    sent = {item.sku for item in facts.items[:MAX_HIGHLIGHTS]}
+    known = Facts(facts.period_days, facts.totals, facts.warehouse_totals, [item for item in facts.items if item.sku in sent])
     try:
         with client.slot():
             limit = min(client.deadline(), deadline)
@@ -369,6 +356,6 @@ def explain(client: OllamaChatClient, facts: Facts, deadline: float) -> str | No
     except (OllamaUnavailable, ValueError, RecursionError):
         return None
     text = data.get("explanation") if isinstance(data, dict) and set(data) == {"explanation"} else None
-    if type(text) is not str or not explanation_is_valid(text, shown):
+    if type(text) is not str or not explanation_is_valid(text, known):
         return None
     return text.strip()

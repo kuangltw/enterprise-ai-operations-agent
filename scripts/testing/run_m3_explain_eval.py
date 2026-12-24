@@ -1,5 +1,6 @@
 """以真實 Ollama 量測摘要通過核對的比例。
 
+「採用」由受測的核對程式判定，內容是否正確須另由人逐筆比對輸出中的 raw 與 facts。
 沒有通過的摘要一律改用範本，因此比例低不影響正確性，只代表 AI 摘要沒有發揮作用。規格未訂門檻，本腳本只記錄數字與原文。
 
 用法：OLLAMA_* 與 DATABASE_URL 設定後執行 ``python scripts/testing/run_m3_explain_eval.py --out <檔案>``
@@ -38,7 +39,15 @@ def scenarios():
 
     for kind in ("stock_status", "sales_summary", "open_orders", "replenishment"):
         for warehouses, count, shift in ((1, 1, 0), (1, 4, 3), (1, 9, 7), (2, 3, 1), (2, 6, 11), (3, 2, 5)):
-            yield kind, {f"WH-00{w + 1}": [row(kind, n, shift + 9 * w) for n in range(1, count + 1)] for w in range(warehouses)}
+            yield kind, 30, {f"WH-00{w + 1}": [row(kind, n, shift + 9 * w) for n in range(1, count + 1)] for w in range(warehouses)}
+
+
+    # 補貨的邊界：全部不需補貨、庫存部位剛好等於補貨點、設定矛盾、沒有銷售。
+    policy = {"supplier_name": "合成供應商", "lead_time_days": 7, "safety_stock": "30.000", "target_stock": "160.000", "moq": "50.000", "pack_size": "12.000"}
+    for on_hand, sold, changes in (("900.000", "300.000", {}), ("95.000", "300.000", {}), ("60.000", "300.000", {"target_stock": "50.000"}), ("15.000", "0.000", {})):
+        yield "replenishment", 30, {"WH-001": [ReplenishmentItem.model_validate({
+            "sku": "SKU-20001", "name": "合成商品", "unit": "PCS", "on_hand": on_hand, "reserved": "10.000", "backordered": "5.000",
+            "open_incoming": "20.000", "sold_quantity": sold, "row_version": 1, "policy": {**policy, **changes}})]}
 
 
 def main() -> int:
@@ -60,16 +69,19 @@ def main() -> int:
             return result
 
     client, records = Recorder(config), []
-    for kind, rows in scenarios():
+    for kind, days, rows in scenarios():
         client.raw = None
         started = time.monotonic()
-        text = language.explain(client, analyze(kind, rows, 30).facts, started + 60)
+        text = language.explain(client, analyze(kind, rows, days).facts, started + 60)
         records.append({"intent": kind, "warehouses": len(rows), "accepted": text is not None, "raw": client.raw,
+                        "facts": {"totals": analyze(kind, rows, days).facts.totals, "items": [
+                            [f.warehouse, f.sku, f.decision, {k: str(v) for k, v in f.values.items()}] for f in analyze(kind, rows, days).facts.items]},
                         "seconds": round(time.monotonic() - started, 2)})
     summary = {"total": len(records), "accepted": sum(r["accepted"] for r in records),
                "by_intent": {kind: sum(r["accepted"] for r in records if r["intent"] == kind) for kind in dict.fromkeys(r["intent"] for r in records)},
                "no_reply": sum(r["raw"] is None for r in records), "max_seconds": max(r["seconds"] for r in records),
                "model": config.model, "model_digest": config.model_digest,
+               "checker_sha256": hashlib.sha256(Path(language.__file__).read_bytes()).hexdigest(),
                "prompt_sha256": hashlib.sha256((language._EXPLAIN_PROMPT + json.dumps(language._EXPLAIN_PATTERNS, ensure_ascii=False)).encode()).hexdigest()}
     arguments.out.parent.mkdir(parents=True, exist_ok=True)
     arguments.out.write_text(json.dumps({"summary": summary, "records": records}, ensure_ascii=False, indent=1), encoding="utf-8")
