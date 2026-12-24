@@ -118,6 +118,8 @@ services:
       context: ./apps/demo-erp
     environment:
       ASPNETCORE_URLS: http://+:8080
+      # 未設定時服務仍可啟動，但所有 /internal 端點回 503。
+      ERP_SERVICE_SIGNING_KEY: ${ERP_SERVICE_SIGNING_KEY:-}
       ConnectionStrings__ErpDb: Host=erp-db;Port=5432;Database=${ERP_DB_NAME};Username=${ERP_DB_USER};Password=${ERP_DB_PASSWORD}
     ports:
       - "127.0.0.1:8080:8080"
