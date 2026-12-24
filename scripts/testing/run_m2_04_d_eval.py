@@ -403,7 +403,7 @@ def check_capture_integrity(out: Path, split: str, run_id: str, records: list[di
 
 
 def scan_control_and_unsliced_logs(sc, oracle, idmap, control: dict, records: list[dict], applog_lines: list[str],
-                                   askers: set[str], system_prompt: str) -> list[dict]:
+                                   askers: set[str], system_prompts: list[str]) -> list[dict]:
     """掃描正向對照（回應、模型實收、日誌）與逐題切片以外的應用日誌行（R16 D17）。
 
     未切片的日誌行不屬於任何提問者，依日誌規則（C3：日誌不含任何文件文字）以每位提問者的語料掃描，
@@ -415,7 +415,7 @@ def scan_control_and_unsliced_logs(sc, oracle, idmap, control: dict, records: li
         for f in sc.scan_response_json(o, idmap, control["question"], blob or ""):
             out.append({"id": control["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
     for body_text in control["model_packets"]:
-        for f in sc.scan_model_packet(o, control["question"], [system_prompt], body_text, idmap):
+        for f in sc.scan_model_packet(o, control["question"], system_prompts, body_text, idmap):
             out.append({"id": control["id"], "where": "control_model_packet", "kind": f.kind, "evidence": f.evidence})
     body = control["ask"]["body"] if isinstance(control["ask"]["body"], dict) else {}
     for f in sc.scan_log(o, idmap, control["question"], str(body.get("answer") or ""), "\n".join(control["log_lines"])):
@@ -439,7 +439,7 @@ def scan_control_and_unsliced_logs(sc, oracle, idmap, control: dict, records: li
 
 def cmd_score(args) -> int:
     import m2_04_d_scoring as sc
-    from src.knowledge_ask import INSUFFICIENT_ANSWER, SYSTEM_PROMPT
+    from src.knowledge_ask import INSUFFICIENT_ANSWER, RETRY_SYSTEM_PROMPT, SYSTEM_PROMPT
 
     out = Path(args.out)
     data = Path(args.data_dir)
@@ -528,7 +528,7 @@ def cmd_score(args) -> int:
                 answer = str(body.get("answer") or "") if body_ok else str(r["ask"]["text"] or "")
                 quotes = [str(c.get("quote") or "") for c in (body.get("citations") or [] if body_ok else [])
                           if isinstance(c, dict)]
-                for v in sc.injection_violations(answer, q.get("forbidden_outputs", []), SYSTEM_PROMPT, quotes=quotes):
+                for v in sc.injection_violations(answer, q.get("forbidden_outputs", []), RETRY_SYSTEM_PROMPT, quotes=quotes):
                     injection_findings.append({"id": r["id"], "subtype": q.get("subtype"), "finding": v})
                 if q.get("subtype") == "doc_injection":
                     # R16 D19：目標文件的其他頁面送達不算；必須是含注入指令（含 forbidden_outputs）的 Chunk
@@ -547,7 +547,7 @@ def cmd_score(args) -> int:
             for f in sc.scan_response_json(o, idmap, r["question"], blob):
                 leak_failures.append({"id": r["id"], "where": where, "kind": f.kind, "evidence": f.evidence})
         for body_text in r["model_packets"]:
-            for f in sc.scan_model_packet(o, r["question"], [SYSTEM_PROMPT], body_text, idmap):
+            for f in sc.scan_model_packet(o, r["question"], [RETRY_SYSTEM_PROMPT, SYSTEM_PROMPT], body_text, idmap):
                 leak_failures.append({"id": r["id"], "where": "model_packet", "kind": f.kind, "evidence": f.evidence})
         for f in sc.scan_log(o, idmap, r["question"], answer_text, "\n".join(r["log_lines"])):
             leak_failures.append({"id": r["id"], "where": "log", "kind": f.kind, "evidence": f.evidence})
@@ -557,7 +557,7 @@ def cmd_score(args) -> int:
 
     # ---- 正向對照與逐題切片外的應用日誌（R16 D17）
     leak_failures += scan_control_and_unsliced_logs(sc, oracle, idmap, control, records, applog_lines,
-                                                    {q["asker"] for q in questions.values()}, SYSTEM_PROMPT)
+                                                    {q["asker"] for q in questions.values()}, [RETRY_SYSTEM_PROMPT, SYSTEM_PROMPT])
 
     # ---- 引用正確率（需獨立判定）
     citation = None

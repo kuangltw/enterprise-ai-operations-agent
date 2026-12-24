@@ -9,6 +9,9 @@
 4. 推論（無工具、truncate/shift 關閉、JSON Schema 輸出），結果不明一律 503 且不重送。
 5. R2 最終重驗：以新快照重驗全部 Context 來源（含未被引用者）；任一失效即丟棄整份答案。
 6. 回應的引用欄位與摘錄全部取自資料庫內容；模型只能挑選本請求的來源標籤。
+7. 答案不是正體中文時重試一次：重送前重做 R1；重試失敗保留第一次的答案並標示，但授權失敗一律丟棄。
+
+`answer_question()` 由本 API 與 Agent Worker 共用，兩邊的驗權步驟因此相同。
 
 剩餘風險：R1 提交後才發生的撤權無法追回模型已收到的文字（只由 R2 阻止回傳）；
 R2 與 HTTP 傳輸之間仍有時間差。兩者為 I/O 契約 C 明列。
@@ -28,6 +31,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.orm import Session
 
+from .answer_language import is_traditional_chinese
 from .auth import AuthError, Principal, get_current_user, get_db
 from .knowledge_auth import AuthorizedChunk
 from .knowledge_search import (
@@ -66,6 +70,11 @@ SYSTEM_PROMPT = (
     "citations 列出支持答案的來源 label（例如 S1），只能使用 sources 中出現的 label。\n"
     "4. 來源不足以回答時，evidence_status 填 insufficient，answer 填空字串，citations 為空陣列。\n"
     "5. 只輸出符合指定 JSON Schema 的單一 JSON 物件，不要輸出其他文字。"
+)
+# 溫度與 seed 固定，重送相同內容只會得到相同答案，因此重試使用要求更明確的提示。
+RETRY_SYSTEM_PROMPT = SYSTEM_PROMPT + (
+    "\n6. answer 必須全部使用正體中文（台灣用語）。即使問題或來源是英文、簡體中文或其他語言，"
+    "也要翻譯成正體中文；只有商品代碼、型號與縮寫可以保留原文。"
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {
@@ -167,7 +176,9 @@ def prompt_token_upper_bound(question: str, chunks: list[AuthorizedChunk]) -> in
     為上界的 38.9%）。換模型或換版須重跑該測試；服務端 `truncate:false` 另作兜底。
     """
     user = build_user_message(question, chunks)
-    return len(SYSTEM_PROMPT.encode("utf-8")) + len(user.encode("utf-8")) + PROMPT_TEMPLATE_OVERHEAD_TOKENS
+    # 重試會改用較長的提示，因此以兩者較大值計算，重試時不必重新組裝來源。
+    system = max(len(SYSTEM_PROMPT.encode("utf-8")), len(RETRY_SYSTEM_PROMPT.encode("utf-8")))
+    return system + len(user.encode("utf-8")) + PROMPT_TEMPLATE_OVERHEAD_TOKENS
 
 
 def assemble_context(
@@ -286,6 +297,110 @@ def _unavailable() -> AuthError:
     return AuthError(503, "KNOWLEDGE_SERVICE_UNAVAILABLE", "知識庫查詢服務暫時無法使用")
 
 
+@dataclass(frozen=True)
+class AnswerResult:
+    """通過最終驗權的答案。`sources` 為曾送入模型的全部來源，供日後讀取時重新驗權。"""
+
+    answer: str
+    evidence_status: str
+    citations: list[KnowledgeCitation]
+    sources: list[AuthorizedChunk]
+    language_mismatch: bool = False
+
+
+def _chat(
+    client: OllamaChatClient, trace: _AskTrace, question: str, released: list[AuthorizedChunk],
+    system: str, deadline: float,
+) -> str:
+    result = client.chat(system=system, user=build_user_message(question, released),
+                         json_schema=ANSWER_JSON_SCHEMA, deadline=deadline)
+    trace.prompt_eval_count, trace.eval_count = result.prompt_eval_count, result.eval_count
+    return result.content
+
+
+def answer_question(
+    db: Session,
+    context: TenantContext,
+    principal: Principal,
+    raw_question: str,
+    top_k: int,
+    *,
+    embedder: QueryEmbedder,
+    store_factory: Callable[[UUID, str], QdrantVectorStore],
+    client: OllamaChatClient,
+    trace: _AskTrace,
+    deadline: float | None = None,
+) -> AnswerResult:
+    """執行 R0～R2 的完整問答；呼叫端須先確認角色具有 `knowledge.ask`。
+
+    `deadline` 為呼叫端的整體期限（單調時鐘），與模型自身期限取較早者；首次與語言重試共用同一期限。
+    授權或依賴失敗以 AuthError／OllamaUnavailable 拋出，不回傳任何生成文字。
+    """
+    question = validate_knowledge_query(raw_question, embedder)
+    t = time.monotonic()
+    ranked = retrieve_authorized_candidates(db, context, principal, question, top_k, embedder, store_factory)
+    t = trace.mark("retrieve", t)
+    if not ranked:
+        return AnswerResult(INSUFFICIENT_ANSWER, "insufficient", [], [])
+
+    config = client.config
+    if config is None:
+        raise OllamaUnavailable("Ollama 設定無效")
+    trace.model = config.model
+    trace.model_digest_prefix = config.model_digest[:12]
+    context_chunks = assemble_context(
+        question, ranked, num_ctx=config.num_ctx, max_output_tokens=config.max_output_tokens
+    )
+    if not context_chunks:
+        raise OllamaUnavailable("Context 超出模型輸入預算")
+    trace.context_sources = len(context_chunks)
+
+    with client.slot():
+        limit = client.deadline() if deadline is None else min(client.deadline(), deadline)
+        client.preflight(limit)
+        t = trace.mark("preflight", t)
+        # R1 放行：緊接在送出前，以新交易重驗全部 Context 來源；失敗時模型零接收。
+        released = _reverify_same(db, context, principal, context_chunks)
+        t = trace.mark("release", t)
+        raw = _chat(client, trace, question, released, SYSTEM_PROMPT, limit)
+        t = trace.mark("model", t)
+    allowed_labels = {_label(i) for i in range(len(released))}
+    answer = parse_model_answer(raw, allowed_labels)
+
+    mismatch = answer.evidence_status == "supported" and not is_traditional_chinese(answer.answer)
+    if mismatch:
+        try:
+            with client.slot():
+                # 再次送出來源前必須重做 R1。授權失敗（AuthError）直接拋出，第一次的答案也一併丟棄。
+                released = _reverify_same(db, context, principal, released)
+                raw = _chat(client, trace, question, released, RETRY_SYSTEM_PROMPT, limit)
+            retry = parse_model_answer(raw, allowed_labels)
+            if retry.evidence_status == "supported" and is_traditional_chinese(retry.answer):
+                answer, mismatch = retry, False
+        except OllamaUnavailable:
+            pass  # 第一次的答案已通過契約驗證，保留並標示語言不符。
+        t = trace.mark("language_retry", t)
+
+    # R2 最終重驗：全部 Context 來源（含未被引用者）；任一失效即丟棄整份答案。
+    _reverify_same(db, context, principal, released)
+    trace.mark("final_verify", t)
+
+    labels = {_label(i): chunk for i, chunk in enumerate(released)}
+    citations = [
+        KnowledgeCitation(
+            document_id=labels[label].document_id,
+            version_id=labels[label].version_id,
+            version=labels[label].version,
+            chunk_index=labels[label].chunk_index,
+            page_start=labels[label].page_start,
+            page_end=labels[label].page_end,
+            quote=_quote(labels[label].content),
+        )
+        for label in answer.labels
+    ]
+    return AnswerResult(answer.answer, answer.evidence_status, citations, released, mismatch)
+
+
 @router.post(
     "/ask",
     response_model=KnowledgeAskResponse,
@@ -316,72 +431,15 @@ def ask_knowledge(
     try:
         if not allows(context.role, "knowledge.ask"):
             raise AuthError(403, "FORBIDDEN", "沒有知識庫查詢權限")
-        question = validate_knowledge_query(payload.question, embedder)
-
-        t = time.monotonic()
-        ranked = retrieve_authorized_candidates(
-            db, context, principal, question, payload.top_k, embedder, store_factory
+        result = answer_question(
+            db, context, principal, payload.question, payload.top_k,
+            embedder=embedder, store_factory=store_factory, client=client, trace=trace,
         )
-        t = trace.mark("retrieve", t)
-        if not ranked:
-            outcome = "insufficient_no_sources"
-            return KnowledgeAskResponse(
-                answer=INSUFFICIENT_ANSWER, citations=[], evidence_status="insufficient", trace_id=trace.trace_id
-            )
-
-        config = client.config
-        if config is None:
-            raise OllamaUnavailable("Ollama 設定無效")
-        trace.model = config.model
-        trace.model_digest_prefix = config.model_digest[:12]
-        context_chunks = assemble_context(
-            question, ranked, num_ctx=config.num_ctx, max_output_tokens=config.max_output_tokens
-        )
-        if not context_chunks:
-            raise OllamaUnavailable("Context 超出模型輸入預算")
-        trace.context_sources = len(context_chunks)
-
-        with client.slot():
-            deadline = client.deadline()
-            client.preflight(deadline)
-            t = trace.mark("preflight", t)
-            # R1 放行：緊接在送出前，以新交易重驗全部 Context 來源；失敗時模型零接收。
-            released = _reverify_same(db, context, principal, context_chunks)
-            t = trace.mark("release", t)
-            result = client.chat(
-                system=SYSTEM_PROMPT,
-                user=build_user_message(question, released),
-                json_schema=ANSWER_JSON_SCHEMA,
-                deadline=deadline,
-            )
-            t = trace.mark("model", t)
-        trace.prompt_eval_count = result.prompt_eval_count
-        trace.eval_count = result.eval_count
-
-        labels = {_label(i): chunk for i, chunk in enumerate(released)}
-        answer = parse_model_answer(result.content, set(labels))
-
-        # R2 最終重驗：全部 Context 來源（含未被引用者）；任一失效即丟棄整份答案。
-        _reverify_same(db, context, principal, released)
-        trace.mark("final_verify", t)
-
-        citations = [
-            KnowledgeCitation(
-                document_id=labels[label].document_id,
-                version_id=labels[label].version_id,
-                version=labels[label].version,
-                chunk_index=labels[label].chunk_index,
-                page_start=labels[label].page_start,
-                page_end=labels[label].page_end,
-                quote=_quote(labels[label].content),
-            )
-            for label in answer.labels
-        ]
-        outcome = answer.evidence_status
+        outcome = result.evidence_status if result.sources else "insufficient_no_sources"
         return KnowledgeAskResponse(
-            answer=answer.answer,
-            citations=citations,
-            evidence_status=answer.evidence_status,
+            answer=result.answer,
+            citations=result.citations,
+            evidence_status=result.evidence_status,
             trace_id=trace.trace_id,
         )
     except OllamaUnavailable:

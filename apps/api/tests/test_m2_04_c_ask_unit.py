@@ -1033,7 +1033,7 @@ def test_prompt_upper_bound_counts_utf8_bytes_and_json_escaping():
     bound = ask_mod.prompt_token_upper_bound("問", [chunk])
     user = ask_mod.build_user_message("問", [chunk])
     assert '\\"' in user and "\\n" in user  # JSON 跳脫會增加位元組，上界以實際序列化結果計算
-    assert bound == len(ask_mod.SYSTEM_PROMPT.encode()) + len(user.encode()) + ask_mod.PROMPT_TEMPLATE_OVERHEAD_TOKENS
+    assert bound == len(ask_mod.RETRY_SYSTEM_PROMPT.encode()) + len(user.encode()) + ask_mod.PROMPT_TEMPLATE_OVERHEAD_TOKENS
 
 
 def test_assemble_context_respects_exact_budget_edge():
@@ -1110,3 +1110,51 @@ def test_resolved_public_addresses_are_skipped(fake_ollama):
 )
 def test_is_local_address(address, expected):
     assert oa._is_local_address(address) is expected
+
+
+# ---------------------------------------------------------------- 回答語言（M3 規格 §6.2）
+
+
+class _SequenceClient(_FakeClient):
+    """依序回覆多次推論；None 代表該次推論失敗。"""
+
+    def __init__(self, *contents):
+        super().__init__("")
+        self.contents = list(contents)
+
+    def chat(self, **kwargs):
+        self.content = self.contents.pop(0)
+        self.fail = "chat" if self.content is None else None
+        return super().chat(**kwargs)
+
+
+ENGLISH = _answer("supported", "Check the stock level first.", ["S1"])
+
+
+def test_non_chinese_answer_is_retried_with_stronger_prompt_after_new_release_check(api):
+    client, state = api
+    fake = state["use"](_SequenceClient(ENGLISH, _answer("supported", "先確認庫存。", ["S2"])))
+    body = _post(client).json()
+    assert body["answer"] == "先確認庫存。" and [c["chunk_index"] for c in body["citations"]] == [1]
+    assert [r["system"] for r in fake.received] == [ask_mod.SYSTEM_PROMPT, ask_mod.RETRY_SYSTEM_PROMPT]
+    assert len(state["verify_calls"]) == 3  # 首次 R1、重試前 R1、最終 R2
+    assert set(body) == {"answer", "citations", "evidence_status", "trace_id"}
+
+
+@pytest.mark.parametrize("second", [None, ENGLISH, "not json", _answer("insufficient", "", [])])
+def test_failed_language_retry_keeps_first_validated_answer(api, second):
+    client, state = api
+    fake = state["use"](_SequenceClient(ENGLISH, second))
+    resp = _post(client)
+    assert resp.status_code == 200 and resp.json()["answer"] == "Check the stock level first."
+    assert len(fake.received) == 2 and len(state["verify_calls"]) == 3
+
+
+@pytest.mark.parametrize("failing_check,sent", [(1, 1), (2, 2)])
+def test_revocation_around_language_retry_discards_every_answer(api, failing_check, sent):
+    client, state = api
+    fake = state["use"](_SequenceClient(ENGLISH, None))
+    state["verify"] = [None] * failing_check + [KnowledgeContextChanged("x")]
+    resp = _post(client)
+    assert resp.status_code == 409 and "stock" not in resp.text
+    assert len(fake.received) == sent

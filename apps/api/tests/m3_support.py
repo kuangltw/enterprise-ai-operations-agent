@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 
 requires_postgres = pytest.mark.skipif(
     os.getenv("RUN_M3_POSTGRES_TESTS") != "1",
-    reason="需要一次性 PostgreSQL；請用 scripts/testing/run_m3_postgres_isolated.py 執行")
+    reason="需要一次性 PostgreSQL；請用 scripts/testing/run_m3_isolated.py 執行")
 
 HASH = "a" * 64
 
