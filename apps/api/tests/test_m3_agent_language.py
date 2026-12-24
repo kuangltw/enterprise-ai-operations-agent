@@ -43,10 +43,21 @@ TWO = Facts(30, {"需要補貨": 3}, {"WH-001": {"需要補貨": 1}, "WH-002": {
             [fact("WH-001", "SKU-2", "65", "100", "96"), fact("WH-002", "SKU-2", "10", "120", "156")])
 
 
+STOCK = Facts(30, {"商品數": 5, "沒有可用庫存": 2}, {"WH-001": {"商品數": 5, "沒有可用庫存": 2}},
+              [Fact("WH-001", "SKU-1", {"現有庫存": Decimal(120), "已保留": Decimal(35), "欠交": Decimal(0), "可用庫存": Decimal(85)})])
+SALES = Facts(30, {"有出貨的商品數": 1}, {"WH-001": {"有出貨的商品數": 1}},
+              [Fact("WH-001", "SKU-1", {"銷售量": Decimal(100), "平均每日銷量": Decimal("3.33")})])
+ORDERS = Facts(30, {"有未到貨採購的商品數": 1}, {"WH-001": {"有未到貨採購的商品數": 1}},
+               [Fact("WH-001", "SKU-1", {"未到貨數量": Decimal(40), "採購單數": 2})])
+
+
 @pytest.mark.parametrize("facts,text", [
     (ONE, "共 7 項商品，其中 1 項需要補貨。SKU-2 庫存部位為 65，低於補貨點 100，建議補貨 96。"),
     (ONE, "過去 30 天的資料顯示，SKU-2 需要補貨 ９６。"), (ONE, "SKU-1 庫存部位 125.000，不需補貨。"),
-    (ONE, "WH-001 有 1 項需要補貨。"), (ONE, "建議統一檢查一次，並進一步參考表格。"), (TWO, "WH-002 有 2 項需要補貨；WH-001 的 SKU-2 建議補貨 96。"),
+    (ONE, "WH-001 有 1 項需要補貨。"), (ONE, "7 項商品中有 1 項需要補貨。"), (ONE, "需要補貨的商品有 1 項。"),
+    (STOCK, "共 5 項商品,其中 2 項沒有可用庫存;SKU-1 現有庫存 120,已保留 35,可用庫存 85。"),
+    (SALES, "過去 30 天共有 1 項商品有出貨紀錄,SKU-1 銷售量為 100,平均每日銷量為 3.33。"),
+    (ORDERS, "SKU-1 未到貨數量 40,共有 2 張採購單。"), (ONE, "建議統一檢查一次，並進一步參考表格。"), (TWO, "WH-002 有 2 項需要補貨；WH-001 的 SKU-2 建議補貨 96。"),
 ])
 def test_explanations_with_matching_numbers_are_accepted(facts, text):
     assert explanation_is_valid(text, facts)
@@ -62,6 +73,11 @@ def test_explanations_with_matching_numbers_are_accepted(facts, text):
     (ONE, "SKU-2 建議補貨九百。"), (ONE, "SKU-2 建議補貨量為九千六百。"), (ONE, "SKU-2 建議補貨九百瓶。"), (ONE, "SKU-2 建議補貨玖佰件。"),
     (ONE, "SKU-2 庫存部位為三百，低於補貨點。"), (ONE, "SKU-2 建議補貨廿件。"), (ONE, "SKU-2 建議補貨参拾。"), (ONE, "約有一半需要補貨。"),
     (ONE, "已為 SKU-2 建立採購單並完成下單。"), (ONE, "SKU-2 已完成訂購。"), (ONE, "所有商品都需要補貨。"), (ONE, "全部不需補貨。"),
+    # 數字必須對上它的名稱；沒有商品代碼的補貨說法必須帶有正確的總計。
+    (ONE, "WH-001 目前沒有商品需要補貨。"), (ONE, "共分析 7 項商品,其中 7 項需要補貨。"), (ONE, "SKU-2 需要補貨 100 件。"),
+    (ONE, "SKU-2 補貨點 96,庫存部位 100。"), (ONE, "SKU-2 的數字是 96。"), (ONE, "需要補貨的商品有 7 項。"), (ONE, "沒有 1 項需要補貨。"),
+    (STOCK, "SKU-1 需要補貨。"), (STOCK, "SKU-1 可用庫存為 120。"), (STOCK, "共 5 項商品有可用庫存。"), (STOCK, "共 5 項商品,其中 5 項沒有可用庫存。"),
+    (SALES, "SKU-1 銷售量 3.33。"), (SALES, "SKU-1 平均每日銷量 100。"),
 ])
 def test_explanations_that_cannot_be_verified_are_rejected(facts, text):
     assert not explanation_is_valid(text, facts)

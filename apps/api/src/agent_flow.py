@@ -116,7 +116,8 @@ class RunFlow:
 
     def _classify(self, _: FlowState) -> dict[str, Any]:
         result = classify(self._services.ollama(), self._run.message, self._limit(CLASSIFY_TIMEOUT_SECONDS))
-        return {"intent": result.intent, "skus": result.skus}
+        # 模型可能把問題中的倉庫代碼當成商品代碼，會使查詢結果變成空的；倉庫範圍只取自畫面。
+        return {"intent": result.intent, "skus": [sku for sku in result.skus if sku not in self._run.warehouse_codes]}
 
     def _query_erp(self, state: FlowState) -> dict[str, Any]:
         run = self._run

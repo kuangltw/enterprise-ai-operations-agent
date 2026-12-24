@@ -117,6 +117,8 @@ Worker 與本機模型定義在獨立的 `docker-compose.agent.yml`。**此 Comp
 
 7. 以 `python -m src.register_warehouse` 把 ERP 的倉庫代碼登錄到租戶（合成資料為 `WH-001`、`WH-002`），再由租戶管理者授權給成員。登入前端並選擇租戶，即可使用「營運助理」。
 
+`agent-worker` 遇到設定或權限錯誤時最多重試 5 次；Docker 重新啟動後不會自動拉起，請重新執行上述 `up` 指令。
+
 沒有顯示卡時，模型可能超過時限，問題會以「AI 模型暫時無法使用」失敗。
 
 ## 驗證 Migration

@@ -186,3 +186,16 @@ def test_database_failure_returns_generic_error(api, db):  # noqa: F811
 def test_openapi_lists_agent_endpoints(api):
     paths = api.get("/openapi.json").json()["paths"]
     assert set(paths[URL]) == {"get", "post"} and set(paths[f"{URL}/{{run_id}}/cancel"]) == {"post"}
+    # 前端 api.ts 依賴這些欄位；增減時必須同步修改前端與 CONTRACT。
+    schemas = api.get("/openapi.json").json()["components"]["schemas"]
+    assert set(schemas["RunDetail"]["properties"]) == {
+        "run_id", "status", "created_at", "message", "intent", "warehouse_codes", "period_days", "cancel_requested", "finished_at",
+        "explanation", "explanation_source", "as_of", "items", "missing_skus", "citations", "evidence_status", "language_mismatch",
+        "steps", "error"}
+    assert set(schemas["RunCreate"]["properties"]) == {"message", "context"}
+    assert set(schemas["RunContext"]["properties"]) == {"warehouse_codes", "period_days"}
+    assert set(schemas["RunItem"]["properties"]) == {
+        "warehouse_code", "sku", "name", "unit", "row_version", "on_hand", "reserved", "backordered", "available", "quantity",
+        "average_daily_sales", "open_quantity", "order_count", "decision", "inventory_position", "reorder_point", "raw_quantity",
+        "suggested_quantity", "warnings", "open_incoming", "sold_quantity", "supplier_name", "lead_time_days", "safety_stock",
+        "target_stock", "moq", "pack_size"}

@@ -114,6 +114,43 @@ test('連線結果不明後重送，不會建立第二次執行', async ({ page 
   await expect(page.getByRole('list').getByRole('button', { name: question })).toHaveCount(1);
 });
 
+test('超過同時提問上限時，提示不會被定時查詢清掉', async ({ page }) => {
+  await signIn(page);
+  await ask(page, '慢速查詢庫存一');
+  await expect(page.getByLabel('問題')).toHaveValue('');
+  await ask(page, '慢速查詢庫存二');
+  await expect(page.getByLabel('問題')).toHaveValue('');
+  await ask(page, '慢速查詢庫存三');
+  await expect(page.getByRole('alert')).toContainText('最多同時進行 2 個提問');
+  await page.waitForTimeout(4500); // 至少經過兩次查詢
+  await expect(page.getByRole('alert')).toContainText('最多同時進行 2 個提問');
+  await expect(page.getByRole('button', { name: '慢速查詢庫存一' })).toBeVisible();
+  for (const question of ['慢速查詢庫存一', '慢速查詢庫存二']) {
+    await page.getByRole('list').getByRole('button', { name: question }).click();
+    await expect(page.getByRole('article', { name: '目前的提問' }).getByText(question)).toBeVisible();
+    const cancel = page.getByRole('button', { name: '取消', exact: true });
+    if (await cancel.isVisible()) await cancel.click();
+    await expect(page.getByText(/^狀態：/)).toBeVisible(patience);
+  }
+});
+
+test('取消後立刻切換到另一筆，畫面停在另一筆', async ({ page }) => {
+  await signIn(page);
+  await ask(page, '列出目前的庫存狀況 切換測試');
+  await expect(page.getByRole('region', { name: '查詢結果' })).toBeVisible(patience);
+  await ask(page, '慢速查詢庫存 切換測試');
+  await page.route('**/cancel', async route => { await new Promise(done => setTimeout(done, 1500)); return route.continue(); });
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('list').getByRole('button', { name: '列出目前的庫存狀況 切換測試' }).click();
+  await expect(page.getByRole('region', { name: '查詢結果' })).toBeVisible(patience);
+  await page.waitForTimeout(4000);
+  await expect(page.getByRole('article', { name: '目前的提問' })).toContainText('列出目前的庫存狀況 切換測試');
+  await expect(page.getByRole('region', { name: '查詢結果' })).toBeVisible();
+  // 等被取消的提問真正結束，避免占用後續測試的名額。
+  await page.getByRole('list').getByRole('button', { name: '慢速查詢庫存 切換測試' }).click();
+  await expect(page.getByText('狀態：已取消')).toBeVisible(patience);
+});
+
 test('工作階段失效時回到登入畫面', async ({ page }) => {
   await signIn(page);
   await page.route('**/api/v1/agent/runs', route => route.fulfill({ status: 401 }));

@@ -79,8 +79,8 @@ def main() -> int:
         subprocess.run([*compose, "logs", "--no-color", "--tail", "20", "agent-worker", "demo-erp", "ollama", "api"], cwd=ROOT, env=env, check=False)
         return 1
     finally:
-        # 只移除本次專案名稱底下的容器、網路與暫存資料卷。
-        subprocess.run([*compose, "down", "--volumes", "--timeout", "10"], cwd=ROOT, env=env, capture_output=True, check=False)
+        # 只移除本次專案名稱底下的容器、網路、暫存資料卷與本次建置的映像。
+        subprocess.run([*compose, "down", "--volumes", "--rmi", "local", "--timeout", "10"], cwd=ROOT, env=env, capture_output=True, check=False)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import {
 } from './api';
 
 const POLL_MS = 2000;
+const SLOW_QUEUE_MS = 120_000;
 const MAX_WAREHOUSES = 20;
 const MAX_MESSAGE = 1000;
 const finished = (status: RunStatus) => ['completed', 'failed', 'cancelled'].includes(status);
@@ -88,18 +89,21 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [notice, setNotice] = useState('');
+  const [pollNotice, setPollNotice] = useState('');
   const [reload, setReload] = useState(0);
   // 保留結果不明的請求，使用者以相同內容重送時沿用同一個冪等鍵。
   const pending = useRef<{ body: string; key: string } | null>(null);
   const mounted = useRef(true);
+  const shownRun = useRef<string | null>(null);
+  shownRun.current = runId;
   const reportError = useRef(onError);
   reportError.current = onError;
 
   /** 401 交由上層結束工作階段；其餘錯誤顯示在助理區塊內。 */
-  const handleError = useCallback((cause: unknown) => {
+  const handleError = useCallback((cause: unknown, show: (text: string) => void = setNotice) => {
     if (!mounted.current) return;
     if (cause instanceof ApiError && cause.status === 401) reportError.current(cause);
-    else setNotice(cause instanceof Error ? cause.message : '發生未預期錯誤。');
+    else show(cause instanceof Error ? cause.message : '發生未預期錯誤。');
   }, []);
   const refreshHistory = useCallback(() => listRuns(tenantId).then(
     page => { if (mounted.current) setHistory(page.items); }, handleError), [tenantId, handleError]);
@@ -124,7 +128,7 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
       try {
         const current = await getRun(tenantId, runId!);
         if (!active) return;
-        setRun(current); setNotice('');
+        setRun(current); setPollNotice('');
         if (finished(current.status)) { setCancelling(false); void refreshHistory(); return; }
       } catch (cause) {
         if (!active) return;
@@ -132,7 +136,7 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
           setRun(null); setRunId(null); setNotice('無法讀取這筆結果；權限或引用文件可能已變更。');
           return;
         }
-        handleError(cause);
+        handleError(cause, setPollNotice);
         if (cause instanceof ApiError && cause.status === 401) return;
       }
       timer = window.setTimeout(poll, POLL_MS);
@@ -143,7 +147,7 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
 
   function open(id: string) {
     if (id === runId) return;
-    setRun(null); setNotice(''); setCancelling(false); setRunId(id);
+    setRun(null); setNotice(''); setPollNotice(''); setCancelling(false); setRunId(id);
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -171,9 +175,12 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
     if (!runId) return;
     setCancelling(true);
     try {
-      const result = await cancelRun(tenantId, runId);
-      if (finished(result.status) && mounted.current) setRun(await getRun(tenantId, runId));
-    } catch (cause) { setCancelling(false); handleError(cause); }
+      // 結果由定時查詢更新；在這裡直接寫入，可能蓋掉使用者剛切換到的另一筆。
+      await cancelRun(tenantId, runId);
+    } catch (cause) {
+      if (shownRun.current === runId) setCancelling(false);
+      handleError(cause);
+    }
   }
 
   function askAgain(previous: RunDetail) {
@@ -187,7 +194,8 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
   const progress = !runId ? '' : !run ? '讀取中…'
     : finished(run.status) ? `狀態：${statusText[run.status]}`
       : cancelling || run.cancel_requested ? '正在取消…'
-        : run.status === 'queued' ? '排隊中…' : `處理中：${stepText[current?.name ?? ''] ?? '正在準備'}…`;
+        : run.status === 'queued' ? (Date.now() - Date.parse(run.created_at) > SLOW_QUEUE_MS
+          ? '排隊時間較長，處理服務可能忙碌或尚未啟動；可以繼續等候或取消。' : '排隊中…') : `處理中：${stepText[current?.name ?? ''] ?? '正在準備'}…`;
   const tooMany = chosen.length > MAX_WAREHOUSES;
   const noneChosen = !!warehouses?.length && !chosen.length;
 
@@ -214,7 +222,7 @@ export function Assistant({ tenantId, onError }: { tenantId: string; onError: (c
       <button type="submit" disabled={submitting || !message.trim() || noneChosen || tooMany}>{submitting ? '送出中…' : '送出'}</button>
     </form>}
 
-    {notice && <p className="error" role="alert">{notice}</p>}
+    {(notice || pollNotice) && <p className="error" role="alert">{notice || pollNotice}</p>}
     <p role="status" className="progress">{progress}</p>
     {run && <article aria-label="目前的提問">
       <p className="question">{run.message}</p>

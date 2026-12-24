@@ -3,7 +3,6 @@
 模型不能選工具、倉庫、期間或數字；摘要的每個數字都必須對得上計算結果，否則改用固定範本。
 """
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import json
@@ -138,7 +137,14 @@ _NOT_NUMBERS = re.compile(r"一些|一次|一起|一般|一致|一併|一定|進
 _CHINESE_NUMBER = re.compile(r"[零〇一二兩三四五六七八九十百千萬億半廿卅壹貳貮參叁参肆伍陸柒捌玖拾佰仟]")
 # M3 不寫入 ERP，任何已下單的說法都不實。
 _ORDER_CLAIM = re.compile(r"(?:已|完成|幫您|為您)[^。!?;\n]{0,60}(?:下單|訂購|採購單|核准|送出)")
-_EVERY = re.compile(r"所有|全部|都|皆|均")
+# 摘要可用的說法 → 欄位名稱。取數字前最後出現的說法；同一位置取較長者。
+_ITEM_LABELS = {
+    "庫存部位": "庫存部位", "補貨點": "補貨點", "補貨": "建議補貨量", "補貨量": "建議補貨量", "現有庫存": "現有庫存", "現有": "現有庫存",
+    "保留": "已保留", "欠交": "欠交", "可用庫存": "可用庫存", "可用": "可用庫存", "銷售量": "銷售量", "銷量": "銷售量", "售出": "銷售量",
+    "出貨": "銷售量", "平均每日銷量": "平均每日銷量", "平均每日銷售量": "平均每日銷量", "每日銷量": "平均每日銷量", "平均每日": "平均每日銷量",
+    "未到貨": "未到貨數量", "未到貨數量": "未到貨數量", "採購單": "採購單數", "採購單數": "採購單數",
+}
+_CLAUSE_END = re.compile(r"[,、:;。!?\n]")
 _NEGATIVE = re.compile(r"(?:不|無|沒有|毋|未)(?:需|須|用|必|要|有)*(?:要)?(?:再)?(?:補貨|進貨|採購|補充)|不需|無需|不必|不用")
 _POSITIVE = re.compile(r"需要?補貨|須補貨|應補貨|建議補|建議採購|低於補貨點")
 
@@ -153,10 +159,38 @@ def _normalized(value: Decimal | int | str) -> Decimal:
     return Decimal(value).normalize()
 
 
+def _item_label(before: str, after: str) -> str | None:
+    """商品數字的名稱；只認得固定說法，找不到即無法核對。"""
+    if re.match(r"\s*[張筆]\s*採購單", after):
+        return "採購單數"
+    found = [(before.rfind(word) + len(word), len(word), label) for word, label in _ITEM_LABELS.items() if word in before]
+    return max(found)[2] if found else None
+
+
+def _total_label(before: str, after: str, count_label: str) -> str | None:
+    """總計數字的名稱；沒有提到狀態時代表商品數。"""
+    for part in (after, before):
+        if _NEGATIVE.search(part):
+            return "不需補貨"
+        if "設定" in part:
+            return "補貨設定需檢查"
+        if _POSITIVE.search(part):
+            # 「沒有 3 項需要補貨」這類否定寫法無法核對。
+            return None if re.search(r"沒|無|未|不|非", before) else "需要補貨"
+        if "資料不足" in part:
+            return "資料不足"
+        if re.search(r"(?:沒有|無)可用", part):
+            return "沒有可用庫存"
+        if re.search(r"補貨|可用|缺貨|不足", part):
+            return None
+    return count_label
+
+
 def explanation_is_valid(raw: str, facts: Facts) -> bool:
     """逐一核對摘要中的代碼與數字。
 
-    數字只能屬於同一句中最近提到的（倉庫、商品），或在尚未提到商品時屬於該倉庫或全部的總計。
+    數字只能屬於同一句中最近提到的（倉庫、商品），或在尚未提到商品時屬於該倉庫或全部的總計，
+    而且必須等於它前後文字所指欄位的值。沒有商品代碼的補貨說法必須帶有可核對的總計。
     商品出現在多個倉庫而沒寫倉庫時無法判斷歸屬，視為不符。無法驗證的寫法一律拒絕，寧可改用範本。
     """
     text = unicodedata.normalize("NFKC", raw).strip()
@@ -178,6 +212,8 @@ def explanation_is_valid(raw: str, facts: Facts) -> bool:
     warehouse: str | None = None
     sku: str | None = None
     sentence_start, decisions = 0, set()
+    count_label = next(iter(facts.totals), "")
+    tokens = [match for match in scanner.finditer(text)]
 
     def sentence_ok(end: int) -> bool:
         """決策說法與計算結果相反時拒絕，例如把不需補貨寫成需要。"""
@@ -185,13 +221,16 @@ def explanation_is_valid(raw: str, facts: Facts) -> bool:
         negative = _NEGATIVE.search(sentence) is not None
         positive = _POSITIVE.search(_NEGATIVE.sub("", sentence)) is not None
         if not decisions:
-            # 沒有提到商品時無法核對「全部都……」的說法。
-            return not ((negative or positive) and _EVERY.search(sentence))
+            # 沒有商品代碼時，每個有補貨說法的子句都要有數字；數字另由 _total_label 核對。
+            bare = re.sub(known, "", sentence)
+            return all(re.search(r"\d", clause) or not (_NEGATIVE.search(clause) or _POSITIVE.search(clause))
+                       for clause in _CLAUSE_END.split(bare))
         if None in decisions:
-            return True
+            # 庫存、銷售與未到貨資料沒有補貨判斷，出現補貨說法即為臆測。
+            return not (negative or positive)
         return not (negative and decisions != {"no_action"}) and not (positive and decisions != {"replenish"})
 
-    for match in scanner.finditer(text):
+    for index, match in enumerate(tokens):
         if match["end"]:
             if not sentence_ok(match.start()):
                 return False
@@ -215,13 +254,18 @@ def explanation_is_valid(raw: str, facts: Facts) -> bool:
                 return False
             if unit and number == facts.period_days:
                 continue
+            # 前後文以子句及相鄰的代碼或數字為界，避免借用其他數字的名稱。
+            start = tokens[index - 1].end() if index else 0
+            end = tokens[index + 1].start() if index + 1 < len(tokens) else len(text)
+            before, after = text[start:match.start()], _CLAUSE_END.split(text[match.end():end])[0]
             if sku is not None:
                 candidates = by_sku[sku]
                 item = candidates.get(warehouse) if warehouse else next(iter(candidates.values())) if len(candidates) == 1 else None
-                allowed: Iterable[Decimal | int] = item.values.values() if item else ()
+                expected = item.values.get(_item_label(before, after) or "") if item else None
             else:
-                allowed = (facts.warehouse_totals[warehouse] if warehouse else facts.totals).values()
-            if number not in {_normalized(value) for value in allowed}:
+                totals = facts.warehouse_totals[warehouse] if warehouse else facts.totals
+                expected = totals.get(_total_label(_CLAUSE_END.split(before)[-1], after, count_label) or "")
+            if expected is None or number != _normalized(expected):
                 return False
     return sentence_ok(len(text))
 
