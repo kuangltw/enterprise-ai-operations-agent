@@ -1,6 +1,6 @@
 # M3 實作設計與計畫
 
-- 狀態：設計送審版 v2（2026-12-25，已納入第 1 輪架構 N1～N13 與資安 S1～S10）。依[已核准的 M3 規格](M3-DESIGN.md)細化，全部內容尚未實作。
+- 狀態：v3（2026-12-25）。v2 通過架構（PASS）與資安（CONDITIONAL PASS）複驗，v3 補入複驗的 P3 建議；見[審查紀錄](../reviews/m3/DESIGN_REVIEW_LOG.md)。依[已核准的 M3 規格](M3-DESIGN.md)細化，全部內容尚未實作。
 - 用途：供 `erp-read`、`tool-registry`、`agent-run` 實作前的資安與架構審查，以及逐項實作。
 
 ## 1. 信任邊界
@@ -13,7 +13,7 @@
 | Worker → ERP | 每次呼叫簽發 60 秒權杖；簽章密鑰只放在 Worker 與 ERP，**API 行程不持有** |
 | 模型 | 輸入與輸出都不可信；模型只決定問題類型與商品代碼，無法影響工具、倉庫、期間或路徑 |
 
-**Worker 的實際權限很大，列為接受的風險。** `agent_runtime` 依 Migration 0012 可讀 `users`（含密碼雜湊），也可新增與修改工作階段、成員資格與倉庫授權。Worker 若被攻破，影響等同 API 被攻破。知識檢索函式要求此成員資格，M3 不拆分既有角色，改以下列方式降低風險：不連外的專用網路、非 root、唯讀檔案系統、沒有 JWT 密鑰，以及模型輸出不能執行任何動作。反方向（API 領取或完成執行）由資料庫權限禁止。
+**Worker 的實際權限很大，是否接受待使用者確認。** `agent_runtime` 依 Migration 0012 可讀 `users`（含密碼雜湊），也可新增與修改工作階段、成員資格與倉庫授權。Worker 若被攻破，影響等同 API 被攻破，且能以 ERP 密鑰簽發任何倉庫的唯讀權杖。知識檢索函式要求此成員資格，M3 不拆分既有角色，改以下列方式降低風險：不連外的專用網路、非 root、唯讀檔案系統、沒有 JWT 密鑰，以及模型輸出不能執行任何動作。反方向（API 領取或完成執行）由資料庫權限禁止。
 
 ## 2. Demo ERP（`erp-read`）
 
@@ -21,7 +21,7 @@
 
 新增 EF Core Migration `ErpReadModel`。欄位沿用現有 PascalCase 慣例，數量一律 `numeric(14,3)`。
 
-- `erp_products`：加 `Unit varchar(20) NOT NULL DEFAULT 'PCS'`。
+- `erp_products`：加 `Unit varchar(20) NOT NULL DEFAULT 'PCS'`；`Sku` 加上 §4.5 的格式 CHECK，違規資料在升級時就會被指出。
 - `erp_inventory`：加 `BackOrdered NOT NULL DEFAULT 0`；CHECK 全部非負且 `Reserved <= OnHand`。既有資料違反時 Migration 失敗，不自動修改資料。
 - `erp_suppliers`：`Id`、`Name`、`LeadTimeDays`（0～365）。
 - `erp_replenishment_policies`：主鍵 `(WarehouseId, ProductId)`、`SupplierId`、`SafetyStock`、`TargetStock`、`Moq`、`PackSize`；CHECK `PackSize > 0`、其餘非負。
@@ -46,7 +46,7 @@
 
 - 一次請求只查一個倉庫。參數：`warehouse_code`、`sku`（可重複，最多 50 個）、`cursor`（上一頁最後一個 SKU）、`limit`（1～200，預設 200）、`as_of`（選填，規則見下）；銷售與補貨另有 `period_days`（7～90，預設 30）。未知參數、重複的單值參數與格式錯誤回 `400 INVALID_REQUEST`。
 - 每次請求使用單一 `REPEATABLE READ` 交易並設為 `READ ONLY`，`statement_timeout` 4 秒。同一商品的所有輸入都在同一列、同一快照中取得，因此跨頁不會重複計算同一批貨。
-- `as_of` 取自 ERP 的 `TimeProvider`，於交易內第一個查詢之前決定。呼叫端可帶入先前回應的 `as_of`（須在過去 5 分鐘內且不晚於現在）；**同一次執行的所有倉庫與分頁共用第一個回應的值**，使銷售期間一致。庫存仍為讀取當下的值。
+- `as_of` 取自 ERP 的 `TimeProvider`，於交易內第一個查詢之前決定。呼叫端可帶入先前回應的 `as_of`（須在過去 5 分鐘內，且最多晚於現在 5 秒，以容許主機時鐘倒退）；**同一次執行的所有倉庫與分頁共用第一個回應的值**，使銷售期間一致。庫存仍為讀取當下的值。
 - 回應外層：`{"as_of","warehouse_code","items","next_cursor"}`。數量為固定三位小數字串，不受主機語系影響。
 
 | 端點 | 每列內容 |
@@ -109,7 +109,7 @@
 
 - `UNIQUE (tenant_id, user_id, request_id)`、`UNIQUE (tenant_id, id)`。
 - CHECK：只有 `running` 有租約；只有 `completed` 有結果；`failed` 必有錯誤碼；終態必有 `finished_at`。
-- 完成時由資料庫依 `intent` 強制結果範圍，不信任 Worker 自報：四種 ERP 類型的 `result_warehouses` 必須**等於** `warehouse_codes` 且不為空；`knowledge` 與 `unsupported` 必須為 `{}`；有據的知識答案必須有 `source_refs`。因此「沒有需要補貨的商品」這類空結果也受倉庫授權保護。
+- 完成時由資料庫依 `intent` 寫入結果範圍，`finish_run` 不接收此欄位。`completed` 的 `intent`、`result`、`result_warehouses` 都不得為 NULL，未知類型一律拒絕。四種 ERP 類型的 `result_warehouses` **等於** `warehouse_codes` 且不為空；`knowledge` 與 `unsupported` 必須為 `{}`；有據的知識答案必須有 `source_refs`。因此「沒有需要補貨的商品」這類空結果也受倉庫授權保護。
 - 外鍵指向租戶、使用者與工作階段。不建立成員資格外鍵，否則執行紀錄會阻擋移除成員。
 
 `agent_ops.agent_run_events`：`id bigint identity`、`tenant_id`、`run_id`、`attempt`、`node_name`、`event_type`（`started`／`completed`／`failed`）、`duration_ms`、`payload jsonb`（2 KiB 內）、`created_at`。觸發器拒絕 UPDATE、DELETE 與 TRUNCATE。
@@ -125,7 +125,7 @@
 | `list_runs` | 同樣條件，最多 20 筆，只回問題、狀態、類型與時間，不回結果 |
 | `cancel_run` | 排隊中直接改為 `cancelled`；執行中設定 `cancel_requested`；終態不變 |
 
-**結果只由單筆 GET 回傳。** 建立、重播、取消與列表只回執行編號、狀態與時間；重播也要通過 `get_run` 的倉庫條件。知識類結果保存全部已送入模型的來源識別；單筆 GET 以**目前**工作階段呼叫 `verify_query_chunks(strict_all)` 重驗，任一來源失效即回 `404`。沒有來源的「資料不足」答案略過文件重驗。文件改版也會使舊答案無法讀取：現有函式不區分撤權與改版，本設計選擇較嚴格的處理。
+**結果只由單筆 GET 回傳。** 建立、重播與取消只回執行編號、狀態與時間，列表另含問題與類型；重播也要通過 `get_run` 的倉庫條件。知識類結果保存全部已送入模型的來源識別；單筆 GET 以**目前**工作階段呼叫 `verify_query_chunks(strict_all)` 重驗，任一來源失效即回 `404`。沒有來源的「資料不足」答案略過文件重驗。文件改版也會使舊答案無法讀取：現有函式不區分撤權與改版，本設計選擇較嚴格的處理。
 
 ### 4.3 Worker 用函式（授權 `agent_run_worker`）
 
@@ -164,8 +164,8 @@
 
 - 由 `ask_knowledge` 抽出共用的 `answer_question()`，API 與 Worker 使用同一流程，原有 R0～R2 重驗不變。它由呼叫端傳入 Session 與**單一整體 deadline**，首次與重試共用；`/knowledge/ask` 的總時限因此不增加。
 - 語言要求放在系統提示，`{"question","sources"}` 的使用者訊息格式不變。模型的溫度與 seed 固定，重送相同內容沒有意義，因此重試使用另一段更強的固定系統提示。token 上界以兩者較大值計算。
-- 答案不是正體中文時重試一次，**重送前重新執行 R1**。重試逾時、模型失敗或仍不符時，保留第一次已通過驗證的答案並標示 `language_mismatch`；**R1 或 R2 授權失敗則一律丟棄答案**。`/knowledge/ask` 的回應欄位不變。
-- 須在最終快照重跑 `test_m2_04_c_ollama_real.py` 與 M2-04-D 的零洩漏檢查。
+- 答案不是正體中文時重試一次，**重送前重新執行 R1**。重試逾時、模型失敗或仍不符時，保留第一次已通過驗證的答案並標示 `language_mismatch`；**R1 或 R2 授權失敗則一律丟棄答案**。不論採用哪一次答案，回傳或保存前的最後一步都必須重新執行 R2。`/knowledge/ask` 的回應欄位不變。
+- 須在最終快照重跑 `test_m2_04_c_ollama_real.py` 與 M2-04-D 的零洩漏檢查；評估腳本須同時檢查兩段系統提示。
 - 正體中文判斷：漢字占漢字與英文單字總數一半以上，且不含常見的簡體專用字。
 
 ### 4.7 部署
@@ -174,7 +174,7 @@
 
 - **`agent-worker`**：非 root、唯讀根檔案系統、移除全部 capability、禁止提權、無對外埠。
 - **網路**：只接專用網路 `agent-worker`，成員限 `agent-db`、`demo-erp`、`ollama`。沿用 Registrar 的 `internal: true` 與 `inhibit_ipv4`，不能連外，也連不到主機。
-- **`ollama`**：固定版本映像，只接上述網路，設定 `OLLAMA_NO_CLOUD=1`；模型由操作員以一次性指令預先載入資料卷。顯示卡設定放在選用的 override。
+- **`ollama`**：固定版本映像，只接上述網路，設定 `OLLAMA_NO_CLOUD=1`；模型由操作員以**可連外的獨立暫時容器**預先載入資料卷，不使用此服務下載。顯示卡設定放在選用的 override。
 - **環境變數**：`DATABASE_URL` 由 `AGENT_WORKER_DATABASE_URL` 對應注入；另有 `ERP_BASE_URL`、`ERP_SERVICE_SIGNING_KEY` 與全部 `OLLAMA_*`。不注入 `JWT_SIGNING_KEY`。主檔的 `demo-erp` 以空值為密鑰預設，未設定時內部 API 全部拒絕。
 - **資料庫登入**：比照 Registrar，成員資格以 `INHERIT TRUE, SET FALSE, ADMIN FALSE` 建立，不使用 `IN ROLE`。
 
