@@ -53,3 +53,49 @@ export const getCurrentTenant = (tenantId: string) =>
   request<CurrentTenant>('/tenants/current', { headers: { 'X-Tenant-ID': tenantId } });
 /** 請求後端撤銷工作階段；呼叫端須依結果更新畫面。 */
 export const logout = () => request<void>('/auth/logout', { method: 'POST' });
+
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type Intent = 'knowledge' | 'stock_status' | 'sales_summary' | 'open_orders' | 'replenishment' | 'unsupported';
+export type RunSummary = { run_id: string; status: RunStatus; created_at: string; message: string; intent: Intent | null };
+/** 數量一律是十進位字串；前端只顯示，不轉成浮點數計算。 */
+export type RunItem = {
+  warehouse_code: string; sku: string; name: string; unit: string; warnings: string[];
+  decision: 'replenish' | 'no_action' | 'insufficient_data' | 'policy_inconsistent' | null;
+  order_count: number | null; lead_time_days: number | null; supplier_name: string | null;
+} & Record<'on_hand' | 'reserved' | 'backordered' | 'available' | 'quantity' | 'average_daily_sales' | 'open_quantity'
+  | 'inventory_position' | 'reorder_point' | 'raw_quantity' | 'suggested_quantity' | 'open_incoming' | 'sold_quantity'
+  | 'safety_stock' | 'target_stock' | 'moq' | 'pack_size', string | null>;
+export type Citation = { document_id: string; version_id: string; version: number; chunk_index: number;
+  page_start: number; page_end: number; quote: string };
+export type RunDetail = RunSummary & {
+  warehouse_codes: string[]; period_days: number; cancel_requested: boolean; finished_at: string | null;
+  explanation: string | null; explanation_source: 'model' | 'template' | 'knowledge' | null; as_of: string | null;
+  items: RunItem[]; missing_skus: string[]; citations: Citation[]; evidence_status: 'supported' | 'insufficient' | null;
+  language_mismatch: boolean; steps: { name: string; status: 'running' | 'completed' | 'failed'; duration_ms: number | null }[];
+  error: { code: string; message: string; warehouse_code: string | null } | null;
+};
+
+const tenantHeader = (tenantId: string) => ({ 'X-Tenant-ID': tenantId });
+
+/** 取完目前使用者在此租戶可查詢的倉庫代碼。 */
+export async function getWarehouses(tenantId: string): Promise<string[]> {
+  const items: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const path: string = `/tenants/current/warehouse-scopes${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const page: { items: string[]; next_cursor: string | null } = await request(path, { headers: tenantHeader(tenantId) });
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return items;
+}
+/** 送出問題；結果不明而重送時必須沿用同一個冪等鍵，避免重複執行。 */
+export const createRun = (tenantId: string, key: string, body: string) =>
+  request<{ run_id: string; status: RunStatus; created_at: string }>('/agent/runs', {
+    method: 'POST', body, headers: { ...tenantHeader(tenantId), 'Idempotency-Key': key } });
+export const getRun = (tenantId: string, runId: string) =>
+  request<RunDetail>(`/agent/runs/${runId}`, { headers: tenantHeader(tenantId) });
+export const listRuns = (tenantId: string) =>
+  request<{ items: RunSummary[] }>('/agent/runs', { headers: tenantHeader(tenantId) });
+export const cancelRun = (tenantId: string, runId: string) =>
+  request<{ run_id: string; status: RunStatus }>(`/agent/runs/${runId}/cancel`, { method: 'POST', headers: tenantHeader(tenantId) });

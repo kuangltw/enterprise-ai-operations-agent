@@ -84,9 +84,8 @@ def main() -> int:
         test_env.update({name: env[name] for name in seed_vars})
         test_env["E2E_BASE_URL"] = f"http://127.0.0.1:{env['E2E_WEB_PORT']}"
         test_env.pop("NO_COLOR", None)
-        test_command = [npm, "run", "test:e2e"]
-        if len(sys.argv) > 1:
-            test_command.extend(["--", *sys.argv[1:]])
+        # 營運助理測試需要 Worker 與 ERP，由 run_m3_e2e.py 執行。
+        test_command = [npm, "run", "test:e2e", "--", *(sys.argv[1:] or ["auth.spec.ts"])]
         result = subprocess.run(test_command, cwd=WEB,
                                 env=test_env, check=False)
         if result.returncode:

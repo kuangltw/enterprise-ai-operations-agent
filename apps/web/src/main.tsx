@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, getCurrentTenant, getMe, getTenants, login, logout, type CurrentTenant, type Tenant, type User } from './api';
+import { Assistant } from './assistant';
 import './style.css';
 
 const modules = [
-  ['SOP 知識問答', 'RAG（檢索增強生成）與引用來源'],
-  ['庫存與銷售分析', 'Agent + ERP Tool（工具）'],
   ['採購建議與人工核准', 'Approval（人工核准）與冪等寫入'],
   ['執行監控', 'Trace（追蹤）、Metrics（指標）'],
 ];
@@ -121,7 +120,7 @@ function App() {
 
   return <main>
     <header className="masthead">
-      <span className="eyebrow">M1 · 身分與授權基礎</span>
+      <span className="eyebrow">M3 · 營運分析</span>
       <h1>Enterprise AI Operations Agent</h1>
       <p>企業 AI 營運代理系統</p>
     </header>
@@ -158,6 +157,7 @@ function App() {
     </section>}
 
     {error && <p className="error" role="alert">{error}</p>}
+    {selected && user && <Assistant key={selected.id} tenantId={selected.id} onError={showError} />}
     {selected && user && <section className="features" aria-label="功能狀態">
       <div className="section-heading"><h2>功能概覽</h2><span>規劃中</span></div>
       <div className="cards">{modules.map(([title, description]) =>
