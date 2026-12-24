@@ -1,0 +1,127 @@
+"""Agent 背景 Worker：從 PostgreSQL 領取執行並保存結果。
+
+啟動：``python -m src.agent_worker``。單一行程一次處理一筆；要提高處理量時增加行程數。
+使用獨立資料庫登入（`agent_runtime` 與 `agent_run_worker` 成員），不與 API 共用。
+"""
+
+from collections.abc import Mapping
+import logging
+import os
+import signal
+import threading
+
+from langsmith.utils import tracing_is_enabled
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from .agent_errors import LeaseLost, RunCancelled, RunFailed
+from .agent_flow import FlowServices, RunFlow
+from .agent_store import ClaimedRun, RunStore
+from .erp_tools import load_erp_config
+from .knowledge_search import get_qdrant_search_store, get_query_embedder
+from .ollama_adapter import get_ollama_client
+
+logger = logging.getLogger("src.agent_worker")
+
+POLL_SECONDS = 1.0
+MAX_BACKOFF_SECONDS = 30.0
+# 這些套件的 INFO 日誌會輸出完整網址，內含倉庫與商品代碼。
+_NOISY_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2")
+_TRACING_VARIABLES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+
+
+class WorkerConfigurationError(RuntimeError):
+    """啟動檢查未通過；訊息只描述項目，不含設定值。"""
+
+
+def check_tracing_disabled(environment: Mapping[str, str]) -> None:
+    """拒絕在外部追蹤開啟時啟動，避免相依套件把問題與 ERP 資料送到外部服務。"""
+    if tracing_is_enabled() or any(environment.get(name, "").strip().lower() not in ("", "false", "0") for name in _TRACING_VARIABLES):
+        raise WorkerConfigurationError("LangSmith 追蹤必須關閉")
+
+
+def build_services(environment: Mapping[str, str]) -> FlowServices:
+    """檢查設定並建立依賴；任一項不符即拒絕啟動。"""
+    check_tracing_disabled(environment)
+    try:
+        erp = load_erp_config(environment)
+    except ValueError as error:
+        raise WorkerConfigurationError(str(error)) from None
+    # 隱藏 SQL 參數，避免問題或結果隨例外進入日誌；逾時避免單一查詢占用整個執行期限。
+    engine = create_engine(environment["DATABASE_URL"], pool_pre_ping=True, hide_parameters=True,
+                           connect_args={"connect_timeout": 5, "options": "-c statement_timeout=8000"})
+    return FlowServices(engine, RunStore(engine), erp, get_ollama_client, get_query_embedder, get_qdrant_search_store)
+
+
+def check_database_login(engine: Engine) -> None:
+    """登入必須能領取工作；權限不足時立即結束，而不是無限重試。"""
+    with engine.connect() as db:
+        if not db.scalar(text("SELECT has_function_privilege(session_user, 'agent_ops.claim_run()', 'EXECUTE')")):
+            raise WorkerConfigurationError("資料庫登入沒有 Worker 權限")
+
+
+def process(services: FlowServices, run: ClaimedRun) -> str:
+    """執行一筆工作並確保留下終態；回傳狀態供日誌使用。"""
+    try:
+        return RunFlow(services, run).execute()
+    except LeaseLost:
+        # 已由其他 Worker 接手或收斂，不得再寫入。
+        return "lease_lost"
+    except RunCancelled:
+        code, warehouse = "CANCELLED", None
+    except RunFailed as error:
+        code, warehouse = error.code, error.warehouse
+    except SQLAlchemyError:
+        code, warehouse = "DATABASE_UNAVAILABLE", None
+    except Exception as error:  # noqa: BLE001 - 邊界：任何未預期錯誤都要收斂成固定代碼
+        logger.error("agent_run run=%s unexpected=%s", run.run_id, type(error).__name__)
+        code, warehouse = "INTERNAL_ERROR", None
+    try:
+        # 已要求取消時，資料庫會改存為 cancelled。
+        return services.store.fail(run, code, warehouse)
+    except (LeaseLost, SQLAlchemyError):
+        # 寫不進去時由租約到期收斂，不需要額外補償。
+        return "unsaved"
+
+
+def serve(services: FlowServices, stop: threading.Event) -> None:
+    """持續領取工作直到收到停止訊號；目前的工作會先完成。"""
+    backoff = POLL_SECONDS
+    while not stop.is_set():
+        try:
+            run = services.store.claim()
+        except SQLAlchemyError as error:
+            logger.warning("agent_claim_failed type=%s", type(error).__name__)
+            stop.wait(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
+            continue
+        backoff = POLL_SECONDS
+        if run is None:
+            stop.wait(POLL_SECONDS)
+            continue
+        logger.info("agent_run run=%s attempt=%d status=%s", run.run_id, run.attempt, process(services, run))
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for name in _NOISY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+    stop = threading.Event()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: stop.set())
+    try:
+        services = build_services(os.environ)
+        check_database_login(services.engine)
+    except WorkerConfigurationError as error:
+        logger.error("Agent Worker 啟動失敗：%s", error)
+        return 2
+    except SQLAlchemyError as error:
+        logger.error("Agent Worker 啟動失敗：資料庫無法使用（%s）", type(error).__name__)
+        return 1
+    logger.info("Agent Worker 已啟動")
+    serve(services, stop)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
