@@ -29,7 +29,7 @@ flowchart TD
   AP --> DB[("PostgreSQL（Agent 業務狀態）")]
   AG --> CP[("PostgreSQL（LangGraph Checkpoint）")]
   API --> DB
-  W["Celery Worker（背景工作程序）"] --> KG
+  W["Worker（背景工作程序，由 PostgreSQL 領取工作）"] --> KG
   W --> AP
   W --> ERP
   W --> R["Redis（佇列）"]

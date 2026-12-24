@@ -66,7 +66,7 @@ flowchart TD
   APR --> DB["PostgreSQL（業務狀態）"]
   API --> DB
   ERP --> EDB["PostgreSQL（獨立 ERP 資料庫）"]
-  WORK["Celery Worker（背景工作程序）"] --> DB
+  WORK["Worker（背景工作程序，由 PostgreSQL 領取工作）"] --> DB
   WORK --> ERP
 ```
 

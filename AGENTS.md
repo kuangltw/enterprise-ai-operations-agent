@@ -16,7 +16,7 @@
 - 前端：React + TypeScript。
 - Agent / RAG 後端：Python + FastAPI + LangGraph。
 - **Demo ERP：C# + ASP.NET Core Web API**；使用 PostgreSQL，經過 HTTP API 與 AI 後端整合。
-- 非同步任務：Redis + Celery；文件：MinIO；向量索引：Qdrant。
+- 非同步任務：Worker 直接從 PostgreSQL 領取工作（使用者 2026-12-25 決定，不使用 Celery）；登入速率限制：Redis；文件：MinIO；向量索引：Qdrant。
 - 監控：OpenTelemetry（開放遙測）。
 - 架構：Modular Monolith（模組化單體）+ Worker（背景工作程序）；不提前建立微服務。
 
@@ -34,7 +34,7 @@
 ## 自主開發循環與機密防護（強制）
 
 - 使用 Codex Desktop 時，必須遵守 [AUTONOMOUS_LOOP.md](docs/development/AUTONOMOUS_LOOP.md)，並以 [PROGRESS.md](docs/development/PROGRESS.md) 記錄每輪任務。
-- M1 階段限制已依[驗收決策](docs/testing/ACCEPTANCE.md)解除；M2 依 [PROGRESS.md](docs/development/PROGRESS.md) 的工作清單逐項進行，不得一次實作完整 RAG，也不得自行進入 M3。
+- M1 階段限制已依[驗收決策](docs/testing/ACCEPTANCE.md)解除；M2 依 [PROGRESS.md](docs/development/PROGRESS.md) 的工作清單逐項進行，不得一次實作完整 RAG。M3 已由使用者於 2026-12-25 核准開始，依 [M3 規格](docs/development/M3-DESIGN.md)與[實作計畫](docs/development/M3-PLAN.md)進行；不得自行進入 M4。
 - 每項可驗收的功能工作包（可包含同一安全邊界內多個相關切片）依序執行：檢查規格與初評風險 → 完成必要的高階前置設計或審查（Codex：`gpt-6.1-sol / high`；AGY：Gemini `pro`）→ 實作 → 測試 → 依 Git Diff 重評風險並執行 Code Review（程式碼審查）→ Secret Scan（機密掃描）→ 中文 Commit → 更新進度。
 - 額度若能可靠取得官方剩餘數值，以五小時視窗為停止判斷依據：剩餘 ≤15% 時停止新工作；每週剩餘額度不作為停止門檻。收到速率限制或需額外付費時仍須停止。**無法確認五小時額度時最多完成兩項小任務就停止，要求人工確認**，不得自行估算。
 - 禁止自動 `git push`、Force Push、`git reset --hard`、`git clean`、`docker compose down -v`、修改 Git 歷史或部署到正式環境。

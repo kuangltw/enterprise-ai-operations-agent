@@ -9,7 +9,7 @@
 
 ## 決策
 
-AI 應用核心採 Python + FastAPI Modular Monolith（模組化單體），以明確領域邊界隔離模組，使用 Celery Worker（背景工作程序）處理文件索引與 Outbox。**Demo ERP 使用 C# + ASP.NET Core Web API**，作為有明確 API Contract（介面契約）的獨立業務系統。
+AI 應用核心採 Python + FastAPI Modular Monolith（模組化單體），以明確領域邊界隔離模組，使用 Worker（背景工作程序）處理文件索引與 Outbox。**Demo ERP 使用 C# + ASP.NET Core Web API**，作為有明確 API Contract（介面契約）的獨立業務系統。
 
 ## 替代方案
 

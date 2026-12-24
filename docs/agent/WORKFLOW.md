@@ -1,6 +1,8 @@
 # LangGraph Agent Workflow（代理程式工作流程）v0.1
 
-> **設計階段，尚未實作。** LangGraph State 用於編排流程，不是採購交易的授權或唯一狀態來源。
+> **設計階段。** LangGraph State 用於編排流程，不是採購交易的授權或唯一狀態來源。
+>
+> M3 只實作唯讀分析，流程、狀態與限制以 [M3 規格](../development/M3-DESIGN.md)第 6 節為準；本文件的對話、採購、核准、Interrupt 與 Checkpoint 屬 M4 規劃。
 
 ## 1. State（狀態結構）
 
@@ -89,11 +91,11 @@ LangGraph `interrupt()` 恢復時可能重新執行 Node 開頭，必須將不�
 
 - `ADS = 最近 30 日有效銷售量 / 30`（需標註缺貨造成的銷售偏差）。
 - `ROP = ADS * lead_time_days + safety_stock`。
-- `IP = on_hand + open_incoming - outstanding_committed_demand`。
+- `IP = on_hand + open_incoming - reserved - backordered`。`on_hand` 含 `reserved`；`reserved` 與 `backordered` 不重疊。
 - `IP <= ROP` 時考慮補貨。
 - `Q = max(0, target_stock - IP)`，再依 MOQ（最低訂購量）及 Pack Size（包裝倍數）進位。
 
-範例：`on_hand=120, committed=35, incoming=40`，得到 `IP=125`；`ADS=10, lead_time=7, safety_stock=30`，得到 `ROP=100`，因此目前不需補貨。不能同時將同一筆保留量重複當作 Backorder（欠交需求）扣除。
+範例：`on_hand=120, reserved=35, backordered=0, incoming=40`，得到 `IP=125`；`ADS=10, lead_time=7, safety_stock=30`，得到 `ROP=100`，因此目前不需補貨。不能同時將同一筆保留量重複當作 Backorder（欠交需求）扣除。
 
 計算須使用 Python `Decimal` 與 C# `decimal`，並保存 ERP 來源版本、計算參數與依據。
 

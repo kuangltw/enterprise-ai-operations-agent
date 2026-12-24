@@ -145,69 +145,51 @@ Ask 實作細節（M2-04-C，[設計](../development/M2-04-C-DESIGN.md)）：請
 
 ## 3. Agent Run（執行）API
 
+M3 規格已核准，實作狀態見[實作計畫](../development/M3-PLAN.md)。
+
 | Method | Endpoint | 用途 |
 |---|---|---|
-| POST | `/agent/threads` | 建立對話 |
-| POST | `/agent/runs` | 建立非同步 Agent Run |
-| GET | `/agent/runs/{id}` | 查詢結果與狀態 |
-| GET | `/agent/runs/{id}/events` | SSE（伺服器推送事件） |
+| POST | `/agent/runs` | 建立執行，回 `202` |
+| GET | `/agent/runs` | 自己最近的執行，最多 20 筆 |
+| GET | `/agent/runs/{id}` | 狀態、步驟與結果 |
 | POST | `/agent/runs/{id}/cancel` | 要求取消 |
-| GET | `/agent/runs/{id}/trace` | 查詢執行節點摘要 |
 
-`POST /agent/runs`：
+請求、回應與錯誤語意見 [M3 規格第 7 節](../development/M3-DESIGN.md#7-agent-api)。必帶 `X-Tenant-ID`；建立時另帶 `Idempotency-Key`（UUID）。前端以 `GET` 定時查詢進度。多輪對話（threads）、SSE 與獨立 Trace API 延後。
 
-```json
-{
-  "thread_id": "<uuid>",
-  "message": "分析最近30天缺貨商品，產生採購建議",
-  "context": {"warehouse_ids": ["WH-001"], "period_days": 30}
-}
-```
-
-回傳 `202 Accepted`：
-
-```json
-{
-  "run_id": "<uuid>",
-  "status": "queued",
-  "events_url": "/api/v1/agent/runs/<uuid>/events"
-}
-```
-
-`cancel` 是 Best-effort（盡力取消），不能復原 ERP 已提交交易。SSE 與 Trace 同樣需要使用者授權。
+`cancel` 是 Best-effort（盡力取消）；M3 沒有 ERP 寫入。
 
 ## 4. Demo ERP Tool Contract（工具契約）
 
-**使用 C# + ASP.NET Core Web API 實作**，由 Python Agent 的 Tool Adapter（工具轉接器）以 HTTP 呼叫。ERP 內部端點不直接暴露於公網。建議使用 ASP.NET Core Controllers 或 Minimal API；正式選型於 M3 決定，OpenAPI Contract 優先。
+**使用 C# + ASP.NET Core Minimal API 實作**，由 Agent Worker 以 HTTP 呼叫。ERP 內部端點不直接暴露於公網。
 
 | Tool Name | ERP Method / Path | 類型 |
 |---|---|---|
-| `inventory.list_low_stock` | GET `/internal/inventory/low-stock` | 讀取 |
-| `inventory.get_snapshot` | GET `/internal/inventory/snapshot` | 讀取 |
-| `sales.get_summary` | GET `/internal/sales/summary` | 讀取 |
-| `purchase.get_open_orders` | GET `/internal/purchases/open` | 讀取 |
-| `purchase.simulate` | POST `/internal/purchases/simulate` | 只讀模擬 |
-| `purchase.create_order` | POST `/internal/purchases` | 受核准控管寫入 |
-| `purchase.get_by_idempotency_key` | GET `/internal/purchases/by-idempotency-key/{key}` | 寫入對帳 |
+| `inventory.get_snapshot` | GET `/internal/inventory/snapshot` | 讀取（M3） |
+| `sales.get_summary` | GET `/internal/sales/summary` | 讀取（M3） |
+| `purchase.get_open_orders` | GET `/internal/purchases/open` | 讀取（M3） |
+| `replenishment.get_inputs` | GET `/internal/replenishment/inputs` | 讀取（M3） |
+| `purchase.simulate` | POST `/internal/purchases/simulate` | 只讀模擬（M4） |
+| `purchase.create_order` | POST `/internal/purchases` | 受核准控管寫入（M4） |
+| `purchase.get_by_idempotency_key` | GET `/internal/purchases/by-idempotency-key/{key}` | 寫入對帳（M4） |
 
-每個 Tool 必須定義 Input/Output Schema（輸入輸出結構）、授權、Timeout（逾時）、Retry（重試）、大小限制與 Audit（稽核）。ERP 端也必須獨立驗證內部服務身分及授權上下文，禁止任意 SQL。
+每個 Tool 必須定義 Input/Output Schema（輸入輸出結構）、授權、Timeout（逾時）、Retry（重試）、大小限制與 Audit（稽核）。ERP 端獨立驗證服務權杖、工具名稱與倉庫，禁止任意 SQL。
 
-庫存快照範例：
+數量以固定三位小數的字串傳輸，C# 使用 `decimal`、Python 使用 `Decimal`。庫存快照範例：
 
 ```json
 {
-  "sku": "SKU-10001",
-  "warehouse_id": "WH-001",
-  "on_hand": "120",
-  "reserved": "35",
-  "available": "85",
-  "incoming": "40",
-  "version": 18,
-  "as_of": "2026-11-12T10:00:00Z"
+  "as_of": "2026-12-24T10:00:00Z",
+  "warehouse_code": "WH-001",
+  "items": [{
+    "sku": "SKU-10001", "name": "合成商品", "unit": "PCS",
+    "on_hand": "120.000", "reserved": "35.000", "backordered": "0.000",
+    "available": "85.000", "row_version": 18
+  }],
+  "next_cursor": null
 }
 ```
 
-`reserved` 與 `backorders` 的定義必須在 M3 確認，避免補貨公式重複扣除已承諾數量。C# 端金額／數量使用 `decimal` 而非 `double`。
+用語定義見 [M3 規格第 3 節](../development/M3-DESIGN.md#3-庫存用語與補貨公式)。
 
 ## 5. 採購及人工核准 API
 

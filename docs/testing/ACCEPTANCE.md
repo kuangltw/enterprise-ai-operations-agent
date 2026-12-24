@@ -43,6 +43,8 @@ RAG-T02 在新增版本端點以相同操作、來源、內容及冪等鍵驗證
 | ERP-T07 | Agent 呼叫未知 Tool | Registry 拒絕 |
 | ERP-T08 | 未授權倉庫 ID | C# ERP 與 Agent 執行層拒絕 |
 
+M3 另依 [M3 規格第 9 節](../development/M3-DESIGN.md#9-測試與驗收)驗收 M3-A1～A10 與 AI 品質門檻。
+
 ## 4. 採購核准與交易
 
 | ID | 測試情境 | 預期結果 |

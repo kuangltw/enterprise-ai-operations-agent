@@ -1,7 +1,7 @@
 # ADR 0002：使用 LangGraph 編排 Agent
 
 - 日期：2026-11-12
-- 狀態：Proposed（提案）
+- 狀態：Accepted（2026-12-25 採用；M3 實作中）
 
 ## 背景
 
@@ -10,6 +10,8 @@ Agent Workflow（代理程式工作流程）需要明確狀態、Checkpoint（�
 ## 決策
 
 以一個受控的 LangGraph Orchestrator（代理程式編排器）為主。Graph State（圖形流程狀態）負責流程進度；PostgreSQL 採購與核准資料表另行負責交易授權及狀態。外部 ERP Tool 使用 C# + ASP.NET Core API。
+
+M3 全部為唯讀且沒有人工暫停，中斷後從頭重跑，因此不使用 Checkpointer；人工核准所需的檢查點留待 M4。背景工作由 Worker 直接從 PostgreSQL 領取，不使用 Celery，以免「資料庫已存、佇列沒送出」。細節見 [M3 規格](../development/M3-DESIGN.md)。
 
 ## 替代方案
 
