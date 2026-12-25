@@ -6,7 +6,8 @@
 - **使用者 2026-12-25 決定**：
   1. 以中文為主；英文來源的[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)延後，之後有需要再處理。
   2. 接受 Agent Worker 資料庫權限偏大，[處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)第 1 階段已核准。
-- **進行中**：Worker 權限縮小第 1 階段（使用者 2026-12-25 核准，**正式部署前必要**），分支 `dev/m3-worker-privilege`，[設計](M3-WORKER-PRIVILEGE-DESIGN.md)。
+- **Worker 權限縮小第 1 階段**（**正式部署前必要**）：已實作，兩項獨立審查 PASS，快照 `2ce95c5`，分支 `dev/m3-worker-privilege` 尚未推送。[設計](M3-WORKER-PRIVILEGE-DESIGN.md)、[驗收](../testing/ACCEPTANCE.md#141-worker-權限縮小第-1-階段)。
+- **待使用者決定**：中文題庫引用正確率 91.9%，未達 95%；變動全部來自英文文件的[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)。決定後才能結案與詢問是否合併。
 - **不得自行進入 M4。** 部署前必要驗收與 W5-0025 壓力測試仍待執行。
 
 ## 前次狀態（2026-12-24）

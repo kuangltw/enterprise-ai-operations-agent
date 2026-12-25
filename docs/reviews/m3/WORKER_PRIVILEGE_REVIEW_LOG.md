@@ -14,6 +14,8 @@ Codex 停用，審查由未參與設計與實作的 Claude 唯讀子代理執行
 | 實作第 2 輪（差異） | `496a0b7` | security-auditor | **PASS** | 0／0／0／2 |
 | 實作第 3 輪（差異） | `6af344b` | architect | **PASS** | 0／0／0／0 |
 | 實作第 3 輪（差異） | `cd40b4c` | security-auditor | **PASS** | 0／0／0／1 |
+| 實作第 4 輪（含同分排序） | `2ce95c5` | security-auditor | **PASS** | 0／0／0／1 |
+| 實作第 4 輪（含同分排序） | `2ce95c5` | architect | **PASS** | 0／0／0／1 |
 
 第 2 輪的 P3（Postflight 白名單敘述遺漏、一個單元測試假函式、風險文件兩處不完整）已於實作前補入。
 
@@ -44,7 +46,9 @@ Codex 停用，審查由未參與設計與實作的 Claude 唯讀子代理執行
 
 資安第 2 輪將 SEC-09、SEC-10 判為 VERIFIED，新增兩項 P3，均已修正，待複驗：SEC-11 授權給 `PUBLIC` 時檢查不到（改查有效權限）；SEC-12 測試會因 WSL2 時鐘倒退而偶發違反 `ck_sessions_revoked_after_creation`（測試資料改用 `GREATEST`，產品的登出路徑不受影響）。第 3 輪已將兩項判為 VERIFIED。
 
-第 3 輪新增 SEC-13（P3，只涉及文件）：擴充套件的公開函式或檢視會使 Worker 拒絕啟動，但未寫明，且 `SCHEMA.md` 仍列出不需要的 `pgcrypto`。文件已更正，待複驗。
+第 3 輪新增 SEC-13（P3，只涉及文件）：擴充套件的公開函式或檢視會使 Worker 拒絕啟動，但未寫明，且 `SCHEMA.md` 仍列出不需要的 `pgcrypto`。文件已更正，第 4 輪判為 VERIFIED。
+
+第 4 輪確認同分排序不影響租戶隔離、ACL 與撤權時點。SEC-14 與 IMP-04（P3，同一問題）指出文件把順序穩定性寫得過滿，已改為實際保證範圍；只改文字，未再送複驗。SEC-03 的剩餘風險記為 ACCEPTED_RISK。
 
 架構審查員第一次執行 M2-04 測試時，有一項失敗沒有留下名稱；同一組合再跑 5 次、`test_m2_04_a_postgres.py` 再跑 16 次都未出現。狀態為**未重現／持續追蹤**，再出現時須保留完整輸出並查明原因。
 

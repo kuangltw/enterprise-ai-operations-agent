@@ -230,7 +230,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ## 14. M3 ERP 與 Agent 庫存分析開發驗收
 
-**2026-12-25 開發驗收 CONDITIONAL PASS**，快照 `566b5ff`。M3 規格 §9 的條件與門檻全部通過；兩項已知風險已由使用者於同日決定：英文翻譯偏差延後、Worker 權限偏大接受。**不等同正式環境部署驗收。** [審查紀錄](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)。
+**2026-12-25 開發驗收 CONDITIONAL PASS**，快照 `566b5ff`。M3 規格 §9 的條件與門檻全部通過；兩項已知風險已由使用者於同日決定：英文翻譯偏差延後、Worker 權限偏大接受。**不等同正式環境部署驗收。** 之後的 Worker 權限縮小見 [§14.1](#141-worker-權限縮小第-1-階段)，**其最終快照的中文題庫未達標**。 [審查紀錄](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)。
 
 | 編號 | 結果 | 依據 |
 |---|---|---|
@@ -258,4 +258,18 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 - 審查與引用判定均為同模型獨立審查（備援），未取得跨模型審查。
 - `docker-compose.agent.yml` 只驗證設定，未以官方 Ollama 映像實際啟動；Compose 不支援知識問答路徑。
 - 匯入期間曾因 [WSL2 時鐘倒退](../development/issues/M2-04-WSL2-CLOCK-REGRESSION.md)失敗一次（前一快照），紀錄已保留；最終快照沒有發生。
+
+### 14.1 Worker 權限縮小第 1 階段
+
+**2026-12-25，快照 `2ce95c5`：權限目標全部通過；中文題庫引用正確率 91.9%，未達 95%，待使用者決定，尚未結案。** [設計](../development/M3-WORKER-PRIVILEGE-DESIGN.md)、[審查](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)、[證據](../development/TEST_EVIDENCE.md#2026-12-25-worker-權限縮小與檢索同分排序綁定程式快照-2ce95c5)。
+
+| 條件 | 結果 | 依據 |
+|---|---|---|
+| Worker 不能讀寫任何資料表，只能執行七個受控函式 | PASS | 真實 PostgreSQL，盤點所有非系統 Schema |
+| 租約過期、被接手、取消或不屬於自己時拒絕 | PASS | 真實 PostgreSQL，含等待鎖期間的變更 |
+| 撤權結果與 API 路徑一致 | PASS | 四種撤權，新舊函式逐欄比對 |
+| 錯誤設定時升級中止、Worker 拒絕啟動 | PASS | 22 項升級檢查與啟動檢查測試 |
+| 搜尋、問答、瀏覽器與 M2 回歸 | PASS | 見證據；需特殊環境的項目仍略過 |
+| 獨立審查 | PASS | 資安與架構，同模型獨立審查（備援） |
+| 中文題庫引用正確率 ≥ 95% | **FAIL（91.9%）** | 中文文件 21／22；扣分變動全部來自英文文件的翻譯，[已知問題](../development/issues/M3-ASK-TRANSLATION-FIDELITY.md) |
 

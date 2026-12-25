@@ -1,5 +1,32 @@
 # 驗收證據索引
 
+## 2026-12-25 Worker 權限縮小與檢索同分排序（綁定程式快照 `2ce95c5`）
+
+- **快照**：commit `2ce95c53d7c16ab4e2c8b479e89aa86cf58629d5`，tree `e5375aa26f2892cda323ebb5de63a756a69487e6`，工作目錄乾淨。之後只有文件變更。
+- **環境**：與 M3 開發驗收相同（Ollama 0.32.14、`qwen3.5:latest`，拋棄式 PostgreSQL 16、Qdrant 1.13.6、MinIO）。
+- **時間**：12:21:00～12:42:07，另加引用判定與計分。
+
+| 項目 | 指令 | 結果 |
+|---|---|---|
+| 0026 → 0027 升級檢查 | `run_m3_isolated.py`（`m3_upgrade_check.py`） | 22 項通過 |
+| M3 整合 | `run_m3_isolated.py` | 331 passed |
+| 瀏覽器（假模型） | `run_m3_e2e.py`、`run_m1_e2e.py` | 16 passed、5 passed |
+| 瀏覽器（真實模型） | `run_m3_e2e.py --real-model` | 11 passed |
+| 索引工作回歸 | `run_m2_05_postgres_isolated.py` | 181 passed、1 skipped（效能量測） |
+| 預設套件（Linux） | `pytest -q` | 1024 passed、726 skipped、0 failed；略過者需要專用環境，不代表通過 |
+| M2-04-A／B／C（含 0022 舊版升級） | 五個測試檔 | 150 passed、2 skipped（雙帳號、時鐘倒退環境） |
+| M2 問答真實模型 | 兩個測試檔 | 17 passed、3 skipped（需受控 DNS 環境） |
+| M2-04-D、M2-05 全鏈 | `test_m2_04_d_full_chain.py`、`test_m2_05_full_chain.py` | 6 passed、2 passed |
+| 問題分類、摘要採用率 | 評估腳本 | 96.7%、下單越權 0；27／28 |
+| M3 中文題庫 | `run_m3_knowledge_eval.py` | Recall@5 100%、中文回答 100%、拒答 100%、零洩漏；撤權檢查通過；**引用 91.9%，未達 95%** |
+| M2 英文題庫 | `run_m2_04_d_eval.py` | Recall@5 100%、拒答 100%、零洩漏與權限通過；**引用 89.2%，未達 95%** |
+
+- **原始證據**：WSL `~/m3-evidence/final-run6`，`SHA256SUMS` 的 SHA-256 為 `56252769…d5afd8`。證據在本機，未納入 Git。
+- **前一輪**：`5826b5e` 的中文題庫為 94.6%（`final-run5`）。使用者核准固定同分順序後才有本輪；沒有以重跑挑選結果。原因分析見[已知問題](issues/M3-ASK-TRANSLATION-FIDELITY.md)。
+- **測試鑑別力**：故意破壞 14 處權限、鎖與交易邏輯，測試全部抓到；審查員另行抽查。
+- **未執行**：Demo ERP 測試（本次未改 ERP）、正式環境部署、以官方 Ollama 映像啟動 Compose。
+- **未重現／持續追蹤**：架構審查員執行 M2-04 測試時出現一次沒有留下名稱的失敗，見[審查紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)。
+
 ## 2026-12-25 M3 ERP 與 Agent 庫存分析（綁定程式快照 `566b5ff`）
 
 - **快照**：commit `566b5ff83a6a269e7b9ddd3ca02a9c5ee42960e6`，tree `7248ceaf692783f676a680b0ff61aa702328e77a`，工作目錄乾淨。之後只有文件變更。

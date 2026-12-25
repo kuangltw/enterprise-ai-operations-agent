@@ -1,5 +1,13 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-25 Worker 權限縮小第 1 階段（分支 `dev/m3-worker-privilege`）
+
+- **完成**：Migration 0027；Worker 只屬於 `agent_run_worker`，以執行租約查詢文件；啟動與升級都檢查多餘權限。使用者另核准檢索同分時固定順序。
+- **審查**：設計 2 輪、實作 4 輪，最終資安與架構皆 PASS（同模型獨立審查，備援）。[紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)
+- **驗收**：快照 `2ce95c5` 的功能、權限與回歸全部通過；**中文題庫引用 91.9%，未達 95%，待使用者決定**。[證據](TEST_EVIDENCE.md)
+- **使用者決定**：剩餘風險只接受於本機開發階段，正式部署前重新評估。第 2 階段（ERP 簽章移出 Worker）未核准。
+- **待辦（未執行）**：`test_index_auth_grant_postgres.py` 兩處測試資料可能因 WSL2 時鐘倒退偶發失敗；啟動檢查可再涵蓋 `public` 的 `CREATE` 與同名多載函式。
+
 ## 2026-12-25 M3 ERP 與 Agent 庫存分析開發驗收（分支 `dev/m3`）
 
 - **結論：CONDITIONAL PASS**，程式快照 `566b5ff`。規格 §9 全部通過，[驗收](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)、[證據](TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)、[審查](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)。

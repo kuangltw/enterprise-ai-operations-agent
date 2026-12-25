@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-12-25）：M3 ERP 查詢、Agent 與庫存分析開發驗收 CONDITIONAL PASS，已合併至 `main`；正在縮小背景程式的資料庫權限（正式部署前必要）。** 規格門檻全部通過；已知問題為英文文件以中文回答時的[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。M2 已完成開發驗收，W5-0025 大量資料壓力測試延後，正式部署前必要驗收尚未執行。 [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
+> **目前階段（2026-12-25）：M3 ERP 查詢、Agent 與庫存分析開發驗收 CONDITIONAL PASS，已合併至 `main`；背景程式的資料庫權限已縮小並通過審查，尚未結案。** 最新版本的中文題庫引用正確率為 91.9%，未達 95% 目標；扣分的變動來自英文文件以中文回答時的[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。M2 已完成開發驗收，W5-0025 大量資料壓力測試延後，正式部署前必要驗收尚未執行。 [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -25,10 +25,10 @@
 | **M2-03：Embedding 與向量索引** | **開發驗收 PASS**。固定版本 BGE-M3、Qdrant 寫入、對帳與重建已驗證。[開發驗收](docs/testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收) | 目標環境部署前必要驗收 |
 | **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)已由 M3 解決，但產生[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)；向量工作產品呼叫端已由 M2-05 解決 |
 | **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 專用網路隔離（W19）已完成並經本機部署驗證、候選查詢效能（W5-0025：已實作，大量資料壓力測試未完成）、單一租戶 override 與佈建指引（W17）已完成 |
-| **M3：ERP 查詢、Agent 與庫存分析** | **開發驗收 CONDITIONAL PASS**。Demo ERP 唯讀端點與短效服務權杖、確定性補貨計算、背景執行佇列、LangGraph 流程、營運助理畫面；分類 96.7%、中文題庫引用 97.2%、下單越權 0。[規格](docs/development/M3-DESIGN.md) · [驗收](docs/testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收) | 英文文件翻譯偏差（M2 英文題庫引用 90.7%，目標 95%）、[Worker 權限縮小](docs/development/issues/M3-WORKER-DB-PRIVILEGE.md)（第 1 階段進行中，部署前必要）、目標環境部署驗收 |
+| **M3：ERP 查詢、Agent 與庫存分析** | **開發驗收 CONDITIONAL PASS**。Demo ERP 唯讀端點與短效服務權杖、確定性補貨計算、背景執行佇列、LangGraph 流程、營運助理畫面；分類 96.7%、中文題庫引用 97.2%（權限縮小後的最新版本為 91.9%，未達標）、下單越權 0。[規格](docs/development/M3-DESIGN.md) · [驗收](docs/testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收) | 英文文件翻譯偏差（M2 英文題庫引用 90.7%，目標 95%）、[Worker 權限縮小](docs/development/issues/M3-WORKER-DB-PRIVILEGE.md)（第 1 階段進行中，部署前必要）、目標環境部署驗收 |
 | **M4～M6：採購核准、監控與公開 Demo** | **尚未開始** | 端到端業務整合、治理及產品驗收 |
 
-隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12；改為一律中文回答後重跑，引用為 90.7%）。正式環境部署前驗收尚未執行。
+隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12；改為一律中文回答後重跑，引用為 89.2%～90.7%）。正式環境部署前驗收尚未執行。
 
 ### M2-05 驗收證據
 
