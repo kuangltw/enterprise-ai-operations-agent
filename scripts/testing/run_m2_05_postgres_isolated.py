@@ -22,14 +22,14 @@ from tempfile import TemporaryDirectory
 import time
 
 
-def _docker(cli_env: dict[str, str], *args: str, capture: bool = False) -> str:
+def _docker(cli_env: dict[str, str], *args: str, capture: bool = False, timeout: int = 900) -> str:
     res = subprocess.run(
         ["docker", "--context", "default", *args],
         env=cli_env,
         check=True,
         text=True,
         capture_output=capture,
-        timeout=900,
+        timeout=timeout,
     )
     return res.stdout.strip() if capture else ""
 
@@ -42,6 +42,27 @@ def main() -> None:
     api_img = f"m205-pg-api-{suffix}:latest"
     pg_pass = secrets.token_hex(16)
     extra_args = " ".join(shlex.quote(a) for a in sys.argv[1:])
+    # 壓力測試專用設定（平常不設）：
+    # - M2_05_RUN_TIMEOUT_SECONDS：測試容器的逾時。預設 900 秒不夠建立 50 萬筆以上的資料。
+    # - M2_05_PG_FAST=1：關閉 fsync 等持久性設定以加快建資料。只影響寫入，不影響查詢計畫與讀取耗時；
+    #   回填耗時屬於寫入量測，量回填時不要設定。資料庫是拋棄式的，損毀沒有影響。
+    # - W5_BACKFILL_ROWS：在 0024 階段建立這麼多筆未登錄的 completed 工作，用來量 0025 回填耗時。
+    run_timeout = int(os.getenv("M2_05_RUN_TIMEOUT_SECONDS", "900"))
+    pg_fast_args = (
+        ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+        if os.getenv("M2_05_PG_FAST") == "1" else []
+    )
+    backfill_seed = "tests/test_m2_05_scan_bench_postgres.py" if os.getenv("W5_BACKFILL_ROWS") else ""
+    # 0025 以 LOCK TABLE … NOWAIT 取鎖，大量建資料後可能撞到 autovacuum 而失敗（整個 Migration 是單一交易，
+    # 失敗即完整回復）。只有回填量測才重試，每次重試都印出 W5_MIGRATION_0025_RETRY 留下紀錄，計時只算
+    # 成功的那一次；平常的功能測試不重試，取鎖失敗要照實失敗。
+    upgrade_once = "w5_t0=$(date +%s%N) && alembic upgrade 0025_vector_candidate_queue"
+    upgrade_0025 = (
+        # 以 { …; } 包成單一複合指令，才能留在外層的 && 串接裡（前面任一步失敗仍會中止）。
+        f"{{ w5_n=0; until {upgrade_once}; do w5_n=$((w5_n + 1)); "
+        'if [ "$w5_n" -ge 10 ]; then exit 1; fi; echo W5_MIGRATION_0025_RETRY $w5_n; sleep 30; done; }'
+        if backfill_seed else upgrade_once
+    )
 
     cli_env = {k: v for k, v in os.environ.items() if k != "DOCKER_HOST"}
 
@@ -78,6 +99,7 @@ def main() -> None:
                 "run", "-d", "--name", pg_name, "--network", net, "--network-alias", "db",
                 "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=registry_head",
                 "postgres:16-alpine",
+                *pg_fast_args,
             )
             containers.append(pg_name)
             _docker(cli_env, "build", "-t", api_img, str(tmp_path))
@@ -111,7 +133,10 @@ def main() -> None:
                 f"M2_05_PHASE=seed python -m pytest -p no:cacheprovider -q -rs --tb=short {seed} -k seed_at_0023 && "
                 "alembic upgrade 0024_vector_initial_candidates && "
                 f"M2_05_PHASE=seed0024 python -m pytest -p no:cacheprovider -q -rs --tb=short {seed_0024} "
-                "-k seed_at_0024 && "
+                f"{backfill_seed} -k seed_at_0024 && "
+                # 0025 單獨升級並計時（含 alembic 啟動時間）：回填耗時的量測依據。
+                f"{upgrade_0025} && "
+                "echo W5_MIGRATION_0025_MS $(( ($(date +%s%N) - w5_t0) / 1000000 )) && "
                 "alembic upgrade head && "
                 "M2_05_PHASE=main python -m pytest -p no:cacheprovider -q -rs --tb=short "
                 f"$(ls tests/test_m2_05_*_postgres.py) -k 'not seed_at_0023 and not seed_at_0024' {extra_args}"
@@ -123,9 +148,12 @@ def main() -> None:
                 "-e", "RUN_M2_05_POSTGRES_TESTS=1",
                 # W5 效能量測（選用）：只在主機有設定時才傳入；未設定時 docker 不傳，壓測維持 skip。
                 # 用法：RUN_M2_05_BENCH=1 python scripts/testing/run_m2_05_postgres_isolated.py -k w5_empty -s
-                "-e", "RUN_M2_05_BENCH", "-e", "W5_BENCH_CHECKPOINTS",
+                "-e", "RUN_M2_05_BENCH", "-e", "W5_BENCH_CHECKPOINTS", "-e", "W5_BENCH_SEED_BATCH",
+                "-e", "W5_BACKFILL_ROWS", "-e", "W5_BENCH_PRINT_PLAN",
+                "-e", "W5_BENCH_REGISTER_CHUNK", "-e", "W5_BENCH_BACKLOG_PROBE",
                 api_img,
                 "sh", "-c", cmd,
+                timeout=run_timeout,
             )
         finally:
             for c in containers:
