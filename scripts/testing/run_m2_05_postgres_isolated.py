@@ -98,6 +98,9 @@ def main() -> None:
                 secret_env,
                 "run", "-d", "--name", pg_name, "--network", net, "--network-alias", "db",
                 "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=registry_head",
+                # Docker 預設 /dev/shm 只有 64 MB，百萬筆資料的平行 VACUUM／平行查詢會因共享記憶體不足失敗
+                # （2026-12-26 實際發生：could not resize shared memory segment）。
+                "--shm-size=1g",
                 "postgres:16-alpine",
                 *pg_fast_args,
             )
