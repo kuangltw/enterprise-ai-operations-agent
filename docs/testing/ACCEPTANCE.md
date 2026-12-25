@@ -169,6 +169,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 以下項目為正式部署前的必要條件，本機開發分支可依上方決策合併。
 
+- （M3，使用者 2026-12-25 決定）完成 [Agent Worker 權限縮小第 1 階段](../development/M3-WORKER-PRIVILEGE-DESIGN.md)，並於目標環境確認 Worker 登入不屬於 `agent_runtime`。
 - 以目標專用非 root Worker OS 帳號驗證固定 helper 的 `sudoers` 規則及限定呼叫權限。
 - 核對持久 Fence 目錄、鎖檔、rootfs 與固定版本模型資產的所有權及權限。
 - 在目標 `systemd --system` 實測管理面失聯、核心硬截止、精確 cgroup 回收及跨重啟 Fence。確認原 invocation 結案後才可解除封鎖。
@@ -252,7 +253,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 ### 已知問題與限制
 
 - **M2 英文題庫的引用正確率降為 90.7%，低於 M2 的 95% 目標**（M2 結案時 96.6%）。原因是改為中文回答後的翻譯偏差，見[已知問題](../development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。這不是 M3 規格的門檻，但屬於退步；**使用者決定以中文為主，英文之後有需要再處理**。
-- **Worker 資料庫權限偏大**：**使用者已接受**，[處理方案](../development/issues/M3-WORKER-DB-PRIVILEGE.md)待核准，建議部署前完成第 1 階段。
+- **Worker 資料庫權限偏大**：**使用者已接受**，[處理方案](../development/issues/M3-WORKER-DB-PRIVILEGE.md)第 1 階段已核准，部署前必須完成。
 - 中文題庫 38 題有答案的題目中，3 題被答成「資料不足」。
 - 審查與引用判定均為同模型獨立審查（備援），未取得跨模型審查。
 - `docker-compose.agent.yml` 只驗證設定，未以官方 Ollama 映像實際啟動；Compose 不支援知識問答路徑。
