@@ -153,7 +153,7 @@ def main() -> None:
                 # 用法：RUN_M2_05_BENCH=1 python scripts/testing/run_m2_05_postgres_isolated.py -k w5_empty -s
                 "-e", "RUN_M2_05_BENCH", "-e", "W5_BENCH_CHECKPOINTS", "-e", "W5_BENCH_SEED_BATCH",
                 "-e", "W5_BACKFILL_ROWS", "-e", "W5_BENCH_PRINT_PLAN",
-                "-e", "W5_BENCH_REGISTER_CHUNK", "-e", "W5_BENCH_BACKLOG_PROBE",
+                "-e", "W5_BENCH_REGISTER_CHUNK", "-e", "W5_BENCH_BACKLOG_PROBE", "-e", "W5_BENCH_STATS",
                 api_img,
                 "sh", "-c", cmd,
                 timeout=run_timeout,

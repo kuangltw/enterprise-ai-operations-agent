@@ -133,15 +133,44 @@ def _time_scan(engine, expected_rows=0):
     return samples
 
 
-def _explain(admin):
-    """對 head 函式（0025）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
-    驅動節點，證明查詢由佇列索引的有序掃描驅動。"""
+def _first_page_sql():
+    """取出 head 函式（0025）全租戶、無游標分支的查詢本體，LIMIT 固定為 50。"""
     sql = open(os.path.join(os.path.dirname(__file__), "..", "migrations", "versions",
                             "0025_vector_candidate_queue.sql"), encoding="utf-8").read()
     start = sql.index("RETURN QUERY", sql.index("IF p_tenant_id IS NULL AND p_after_created_at IS NULL"))
-    body = sql[start + len("RETURN QUERY"): sql.index("LIMIT p_limit;", start)] + "LIMIT 50"
+    return sql[start + len("RETURN QUERY"): sql.index("LIMIT p_limit;", start)] + "LIMIT 50"
+
+
+def _print_planned(admin, label):
+    """只做規劃、不執行（計畫很差時執行會花很久）：印出規劃器此刻選的計畫與估計列數，診斷用。"""
+    if os.getenv("W5_BENCH_PRINT_PLAN") != "1":
+        return
     with admin.connect() as db:
-        plan = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + body)).scalar()
+        plan = db.execute(text("EXPLAIN (FORMAT JSON) " + _first_page_sql())).scalar()
+        db.rollback()
+
+    def outline(node):
+        target = node.get("Index Name") or node.get("Relation Name")
+        return {"node": node["Node Type"] + (f" on {target}" if target else ""), "est_rows": node.get("Plan Rows"),
+                "children": [outline(child) for child in node.get("Plans", [])]}
+
+    print(f"W5_PLANNED {label} " + json.dumps(outline(plan[0]["Plan"])), flush=True)
+
+
+def _refresh_stats(admin):
+    """更新統計資訊。W5_BENCH_STATS=all（預設）更新整個資料庫，queue 只更新佇列表，none 不更新。"""
+    mode = os.getenv("W5_BENCH_STATS", "all")
+    if mode == "none":
+        return
+    with admin.begin() as db:
+        db.exec_driver_sql("ANALYZE" if mode == "all" else f"ANALYZE {QUEUE}")
+
+
+def _explain(admin):
+    """對 head 函式（0025）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
+    驅動節點，證明查詢由佇列索引的有序掃描驅動。"""
+    with admin.connect() as db:
+        plan = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _first_page_sql())).scalar()
         db.rollback()
     top = plan[0]
     node = top["Plan"]
@@ -230,13 +259,13 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
             registered = 0
             # 分段建立、分段登錄：一次堆出數十萬筆待登錄時，取第一頁的成本會隨待登錄量成長
             # （見回填量測），登錄過程可能碰到 Registrar 的 statement_timeout。
-            # 每段建完先更新佇列統計再登錄：統計過時（規劃器以為佇列是空的）時，2 萬筆待登錄就可能
-            # 讓 Registrar 的掃描超過 5 秒被取消（2026-12-26 第二輪實際發生，sqlstate 57014）。
+            # 每段建完先更新統計資訊再登錄：統計過時時，2 萬筆待登錄就可能讓 Registrar 的掃描
+            # 超過 5 秒被取消（2026-12-26 第二輪實際發生兩次，sqlstate 57014；只更新佇列表不夠）。
             # 這是為了能建出百萬筆資料的量測手段，不是產品行為；該現象另記於 TEST_EVIDENCE。
             while (have := _completed(admin, ctx.tenant)) < target:
                 _grow_to(admin, ctx, min(target, have + REGISTER_CHUNK))
-                with admin.begin() as db:
-                    db.exec_driver_sql(f"ANALYZE {QUEUE}")
+                _refresh_stats(admin)
+                _print_planned(admin, f"before_register completed={min(target, have + REGISTER_CHUNK)}")
                 registered += _register_all(registrar)
             seed_s = time.perf_counter() - t0
             # 佇列表也更新統計：正式環境的 autovacuum 會在大量入列、出列後把它視為空表，
