@@ -40,9 +40,10 @@ Codex 停用，審查由 Claude 唯讀子代理執行，均為**同模型獨立�
 
 兩個題庫的引用由另一位未參與實作的 Claude 代理逐題判定（同模型獨立判定，備援）。同一位判定者判了修正前後兩輪，因此第二輪不是全新的第二意見。M2 題庫未達 95%，見[已知問題](../../development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。
 
-## 待使用者確認
+## 使用者決定（2026-12-25）
 
-Worker 屬於 `agent_runtime`，權限偏大：Worker 被攻破時，影響等同 API 被攻破，並可簽發任何倉庫的 ERP 唯讀權杖（[SECURITY](../../security/SECURITY.md)）。審查員指出代理不能代為接受此風險；不影響本機開發驗收，部署前須決定。
+- **Worker 資料庫權限偏大：接受**，並要求記錄與提出[處理方案](../../development/issues/M3-WORKER-DB-PRIVILEGE.md)；方案尚未核准實作。
+- **英文來源翻譯偏差：延後**，目前以中文為主，之後有需要再處理。
 
 ## 強化建議（非缺陷，未處理）
 

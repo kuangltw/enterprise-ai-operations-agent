@@ -4,7 +4,7 @@
 
 - **結論：CONDITIONAL PASS**，程式快照 `566b5ff`。規格 §9 全部通過，[驗收](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)、[證據](TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)、[審查](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)。
 - **完成內容**：Demo ERP 四個唯讀端點與服務權杖、確定性補貨計算、Migration 0026 執行佇列、LangGraph 流程與 Agent Worker、Agent API、營運助理畫面、中文題庫與評估腳本。
-- **待使用者決定**：英文來源[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)是否接受、Worker 資料庫權限是否接受、是否推送並合併。
+- **使用者決定（2026-12-25）**：以中文為主，英文來源[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)延後；接受 Worker 資料庫權限偏大，[處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)待核准。是否合併並推送尚待決定。
 - **待辦（P3）**：重答規則對簡體來源與範例字串的兩項限制；審查提出的強化建議。皆列於審查紀錄。
 
 ## 2026-12-03 M2-04-B Codex 獨立驗收與 AGY 修正交接

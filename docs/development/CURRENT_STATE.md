@@ -3,10 +3,10 @@
 ## 最新狀態（2026-12-25）
 
 - **M3 開發驗收 CONDITIONAL PASS**，分支 `dev/m3`（只在本機，尚未推送或合併），程式快照 `566b5ff`。[驗收](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)、[證據](TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)、[審查](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)。
-- **待使用者決定**：
-  1. 英文來源以中文回答時的[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)（M2 英文題庫引用正確率 90.7%，目標 95%）是否接受。
-  2. Agent Worker 資料庫權限偏大是否接受（[SECURITY](../security/SECURITY.md)，部署前須決定）。
-  3. 是否推送並合併到 `main`。
+- **使用者 2026-12-25 決定**：
+  1. 以中文為主；英文來源的[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)延後，之後有需要再處理。
+  2. 接受 Agent Worker 資料庫權限偏大，[處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)已提出，尚未核准實作。
+- **待使用者決定**：是否合併並推送到 `main`；是否核准權限方案第 1 階段，以及是否列為部署阻斷條件。
 - **不得自行進入 M4。** 部署前必要驗收與 W5-0025 壓力測試仍待執行。
 
 ## 前次狀態（2026-12-24）

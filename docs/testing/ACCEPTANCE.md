@@ -229,7 +229,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ## 14. M3 ERP 與 Agent 庫存分析開發驗收
 
-**2026-12-25 開發驗收 CONDITIONAL PASS**，快照 `566b5ff`。M3 規格 §9 的條件與門檻全部通過；條件是下列已知問題與待確認事項須由使用者決定。**不等同正式環境部署驗收。** [審查紀錄](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)。
+**2026-12-25 開發驗收 CONDITIONAL PASS**，快照 `566b5ff`。M3 規格 §9 的條件與門檻全部通過；兩項已知風險已由使用者於同日決定：英文翻譯偏差延後、Worker 權限偏大接受。**不等同正式環境部署驗收。** [審查紀錄](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)、[測試證據](../development/TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)。
 
 | 編號 | 結果 | 依據 |
 |---|---|---|
@@ -251,8 +251,8 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ### 已知問題與限制
 
-- **M2 英文題庫的引用正確率降為 90.7%，低於 M2 的 95% 目標**（M2 結案時 96.6%）。原因是改為中文回答後的翻譯偏差，見[已知問題](../development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。這不是 M3 規格的門檻，但屬於退步，**待使用者決定是否接受**。
-- **Worker 資料庫權限偏大**，見 [SECURITY](../security/SECURITY.md)，**部署前須由使用者決定**。
+- **M2 英文題庫的引用正確率降為 90.7%，低於 M2 的 95% 目標**（M2 結案時 96.6%）。原因是改為中文回答後的翻譯偏差，見[已知問題](../development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。這不是 M3 規格的門檻，但屬於退步；**使用者決定以中文為主，英文之後有需要再處理**。
+- **Worker 資料庫權限偏大**：**使用者已接受**，[處理方案](../development/issues/M3-WORKER-DB-PRIVILEGE.md)待核准，建議部署前完成第 1 階段。
 - 中文題庫 38 題有答案的題目中，3 題被答成「資料不足」。
 - 審查與引用判定均為同模型獨立審查（備援），未取得跨模型審查。
 - `docker-compose.agent.yml` 只驗證設定，未以官方 Ollama 映像實際啟動；Compose 不支援知識問答路徑。
