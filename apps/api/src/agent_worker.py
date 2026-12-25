@@ -70,6 +70,16 @@ def check_database_login(engine: Engine) -> None:
               AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = session_user)"""))
         if grants:
             raise WorkerConfigurationError(f"資料庫登入具有直接授權或物件，請移除（類型：{grants}）")
+        # 誤授權給群組角色時，登入本身看不出異常；規則與 Migration 0027 的 Postflight 相同，CONNECT 除外。
+        extra = db.scalar(text("""SELECT string_agg(DISTINCT classid::regclass::text, ', ') FROM pg_shdepend
+            WHERE refclassid = 'pg_authid'::regclass AND refobjid = 'agent_run_worker'::regrole
+              AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+              AND classid <> 'pg_database'::regclass
+              AND NOT (classid = 'pg_namespace'::regclass AND objid = 'agent_ops'::regnamespace)
+              AND NOT (classid = 'pg_proc'::regclass
+                AND objid IN (SELECT oid FROM pg_proc WHERE pronamespace = 'agent_ops'::regnamespace))"""))
+        if extra:
+            raise WorkerConfigurationError(f"agent_run_worker 角色具有多餘的授權或物件，請移除（類型：{extra}）")
 
 
 def process(services: FlowServices, run: ClaimedRun) -> str:

@@ -52,6 +52,7 @@ def main() -> None:
     cases["其他固定角色"] = (f"GRANT agent_vector_worker TO up_worker WITH {OPTIONS['usage']}", "REVOKE agent_vector_worker FROM up_worker")
     cases["直接授權資料表"] = ("GRANT SELECT ON public.users TO up_worker", "REVOKE SELECT ON public.users FROM up_worker")
     cases["直接授權欄位"] = ("GRANT SELECT (email) ON public.users TO up_worker", "REVOKE SELECT (email) ON public.users FROM up_worker")
+    cases["擁有物件"] = ("CREATE TABLE public.up_owned (id int); ALTER TABLE public.up_owned OWNER TO up_worker", "DROP TABLE public.up_owned")
     for name, (grant, revoke) in cases.items():
         execute(grant)
         result = upgrade("head")
@@ -67,6 +68,9 @@ def main() -> None:
         "內部函式誤授權給 PUBLIC": "GRANT EXECUTE ON FUNCTION document_publication.list_publications_core(uuid, uuid, uuid) TO PUBLIC;",
         "擁有者多出欄位權限": "GRANT SELECT (email) ON public.users TO agent_run_owner;",
         "擁有者多出函式權限": "GRANT EXECUTE ON FUNCTION document_publication.assert_runtime_caller() TO agent_run_owner;",
+        "Worker 角色多出資料表權限": "GRANT SELECT ON public.users TO agent_run_worker;",
+        "Worker 角色多出欄位權限": "GRANT SELECT (email) ON public.users TO agent_run_worker;",
+        "Worker 角色多出函式權限": "GRANT EXECUTE ON FUNCTION document_publication.assert_runtime_caller() TO agent_run_worker;",
         "擁有者角色有成員": f"GRANT agent_run_owner TO up_group WITH {OPTIONS['usage']};",
     }
     for name, statement in tampered.items():

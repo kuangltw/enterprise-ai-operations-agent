@@ -34,7 +34,8 @@ class Database:
 
     def __init__(self):
         self.url = make_url(os.environ["DATABASE_URL"])
-        self.admin = create_engine(self.url)
+        # 產品若把鎖持有到交易外，測試應明確失敗，而不是永久互等。
+        self.admin = create_engine(self.url, connect_args={"options": "-c lock_timeout=10000"})
         self.api_url = self.login("agent_runtime")
         self.worker_url = self.login("agent_run_worker")
         self.api, self.worker = create_engine(self.api_url), create_engine(self.worker_url)

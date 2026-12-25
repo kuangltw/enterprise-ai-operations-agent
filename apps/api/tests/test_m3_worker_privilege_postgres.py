@@ -96,6 +96,52 @@ def test_startup_rejects_direct_grants(db, grant):  # noqa: F811
     engine.dispose()
 
 
+def test_startup_rejects_owned_objects(db):  # noqa: F811
+    engine = _login(db, ("agent_run_worker", USAGE))
+    table = f"public.owned_{uuid.uuid4().hex[:8]}"
+    db.execute(f"CREATE TABLE {table} (id int)")
+    db.execute(f"ALTER TABLE {table} OWNER TO {engine.url.username}")
+    try:
+        with pytest.raises(WorkerConfigurationError, match="pg_class"):
+            check_database_login(engine)
+    finally:
+        db.execute(f"DROP TABLE {table}")
+        engine.dispose()
+
+
+@pytest.mark.parametrize("grant,kind", [
+    ("SELECT ON public.users", "pg_class"), ("SELECT (email) ON public.users", "pg_class"),
+    ("EXECUTE ON FUNCTION document_publication.assert_runtime_caller()", "pg_proc"),
+])
+def test_startup_rejects_grants_on_worker_role_itself(db, grant, kind):  # noqa: F811
+    """授權給群組角色時，登入本身沒有任何直接授權，但同樣能使用。"""
+    db.execute(f"GRANT {grant} TO agent_run_worker")
+    try:
+        with pytest.raises(WorkerConfigurationError, match=kind):
+            check_database_login(db.worker)
+    finally:
+        db.execute(f"REVOKE {grant} FROM agent_run_worker")
+    check_database_login(db.worker)
+
+
+def test_startup_allows_connect_granted_to_worker_role(db):  # noqa: F811
+    database = db.url.database
+    db.execute(f'GRANT CONNECT ON DATABASE "{database}" TO agent_run_worker')
+    try:
+        check_database_login(db.worker)
+    finally:
+        db.execute(f'REVOKE CONNECT ON DATABASE "{database}" FROM agent_run_worker')
+
+
+def test_member_functions_reject_login_with_other_worker_role(db):  # noqa: F811
+    """API 函式改為轉呼叫內部函式後，仍須先檢查呼叫端。"""
+    ids, engine = db.member().ids, _login(db, ("agent_runtime", USAGE), ("agent_vector_worker", USAGE))
+    for call in ("list_authorized_publications(:t,:u,:s)", "verify_query_chunks(:t,:u,:s,NULL,NULL,NULL,NULL)"):
+        with engine.connect() as connection:
+            assert sqlstate(lambda: connection.execute(text(f"SELECT * FROM document_publication.{call}"), ids)) == "42501"
+    engine.dispose()
+
+
 def test_regular_api_logins_still_work(db):  # noqa: F811
     ctx = db.member()
     name = f"m3_{uuid.uuid4().hex[:10]}"
@@ -188,6 +234,28 @@ def test_run_functions_match_member_functions(db, docs):  # noqa: F811
     assert as_run(db, run, stale, True)[1] is KnowledgeContextChanged
 
 
+def one_call(db, run, refs, name):  # noqa: F811
+    """只執行一個函式，確保等待鎖的就是被斷言的那次呼叫。"""
+    authority = RunAuthority(run)
+    with Session(db.worker) as session:
+        if name == "list":
+            return outcome(lambda: authority.list_publications(session))
+        return outcome(lambda: authority.verify_chunks(session, refs, strict_all=name == "strict"))
+
+
+CALLS = ("list", "candidates", "strict")
+def test_wrong_point_and_strict_mode_are_enforced_by_the_database(db, docs):  # noqa: F811
+    run, first = claim(db, docs.ctx), docs.refs[0]
+    wrong = [ChunkAuthorizationRef(first.version_id, 0, first.build_id, 1, uuid.uuid4())]
+    assert as_run(db, run, wrong, False)[1] == []
+    assert as_run(db, run, wrong, True)[1] is KnowledgeContextChanged
+    # 直接呼叫 SQL：嚴格模式不得只靠 Python 端的筆數檢查。
+    with db.worker.connect() as connection:
+        assert sqlstate(lambda: connection.execute(text("""SELECT * FROM agent_ops.verify_run_chunks(
+            :r, :l, ARRAY[CAST(:v AS uuid)], ARRAY[9], ARRAY[CAST(:b AS uuid)], ARRAY[1::bigint], true, NULL)"""),
+            {"r": run.run_id, "l": run.lease, "v": first.version_id, "b": first.build_id})) == "P1207"
+
+
 REVOCATIONS = {
     "停用使用者": ("UPDATE users SET status='disabled' WHERE id=:u", SessionUnauthorized),
     "登出": ("UPDATE sessions SET revoked_at=clock_timestamp() WHERE id=:s", SessionUnauthorized),
@@ -209,26 +277,30 @@ def test_revocations_apply_equally_to_run_functions(db, docs, name):  # noqa: F8
     assert as_run(db, run, docs.refs, True)[1] is expected
 
 
+@pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize("name", REVOCATIONS)
-def test_revocation_committed_while_waiting_is_honoured(db, docs, name):  # noqa: F811
+def test_revocation_committed_while_waiting_is_honoured(db, docs, name, call):  # noqa: F811
     statement, expected = REVOCATIONS[name]
+    if expected is KnowledgeContextChanged and call != "strict":
+        expected = []  # 清單與候選核對只回傳仍有權限的內容。
     run = claim(db, docs.ctx)
     with ThreadPoolExecutor(1) as pool, db.admin.connect() as admin:
         transaction = admin.begin()
         admin.execute(text(statement), _bind(statement, docs.ctx.ids))
-        waiting = pool.submit(as_run, db, run, docs.refs, True)
+        waiting = pool.submit(one_call, db, run, docs.refs, call)
         time.sleep(0.5)
         assert not waiting.done()
         transaction.commit()
-        assert waiting.result(10)[1] is expected
+        assert waiting.result(10) == expected
 
 
-def test_cancel_committed_while_waiting_is_honoured(db, docs):  # noqa: F811
+@pytest.mark.parametrize("call", CALLS)
+def test_cancel_committed_while_waiting_is_honoured(db, docs, call):  # noqa: F811
     run = claim(db, docs.ctx)
     with ThreadPoolExecutor(1) as pool, db.admin.connect() as admin:
         transaction = admin.begin()
         admin.execute(text("UPDATE agent_ops.agent_runs SET cancel_requested=true WHERE id=:r"), {"r": run.run_id})
-        waiting = pool.submit(as_run, db, run, docs.refs, True)
+        waiting = pool.submit(one_call, db, run, docs.refs, call)
         time.sleep(0.5)
         assert not waiting.done()
         transaction.commit()
@@ -258,12 +330,13 @@ def test_lease_decides_identity_and_must_be_current(db, docs):  # noqa: F811
     rejected(again)
 
 
-def test_busy_maintenance_lock_fails_quickly(db, docs):  # noqa: F811
+@pytest.mark.parametrize("call", CALLS)
+def test_busy_maintenance_lock_fails_quickly(db, docs, call):  # noqa: F811
     run = claim(db, docs.ctx)
     with ThreadPoolExecutor(1) as pool, db.admin.connect() as admin:
         admin.execute(text("SELECT pg_advisory_lock(1201201)"))
         try:
-            waiting = pool.submit(sqlstate, lambda: as_run(db, run, docs.refs, True))
+            waiting = pool.submit(sqlstate, lambda: one_call(db, run, docs.refs, call))
             assert waiting.result(4) == "55P03"
         finally:  # 逾時設定若遺失，仍須釋放鎖讓測試失敗而不是卡住。
             admin.execute(text("SELECT pg_advisory_unlock(1201201)"))
