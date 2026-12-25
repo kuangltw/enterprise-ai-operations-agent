@@ -1,9 +1,9 @@
 # M3 規格：ERP 查詢、Agent 與庫存分析（V1）
 
-- 狀態：**使用者 2026-12-25 核准**，Q1～Q3 皆採建議（§13）。全部內容為規劃中，尚未實作，也尚未經獨立設計審查。
+- 狀態：**使用者 2026-12-25 核准**，Q1～Q3 皆採建議（§13）。**已於同日實作並完成開發驗收（CONDITIONAL PASS）**，見 [ACCEPTANCE §14](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)。
 - 日期：2026-12-24。範圍依使用者決定：要有操作畫面、以定時查詢顯示進度、由程式決定工具，並先寫規格。
 - 相關文件：[工作流程](../agent/WORKFLOW.md)、[API 契約](../api/CONTRACT.md)、[Schema](../database/SCHEMA.md)、[驗收](../testing/ACCEPTANCE.md)、[安全](../security/SECURITY.md)
-- 上述文件尚待依本規格同步更新；與它們不同之處列在 §12。
+- 上述文件已同步更新；當初與它們不同之處列在 §12。
 
 ## 1. 目標
 

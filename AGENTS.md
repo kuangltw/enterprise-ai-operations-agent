@@ -1,6 +1,6 @@
 # AI Coding（AI 輔助程式開發）協作規範
 
-本 Repository 的 M1 已於 2026-11-13 標記為 Accepted with Known Issues（有條件驗收通過）。M2 文件與 RAG 開發中，M2-04（SOP 檢索與問答）已於 2026-12-06 結案並合併（PR #4），後續工作與部署前必要驗收依[當前交接](docs/development/CURRENT_STATE.md)進行。開始或恢復工作時，先讀取 `README.md`、自主開發循環及當前交接摘要，再依任務範圍讀取相關架構、Schema、API、Workflow、安全與驗收文件；不得省略適用的安全契約。
+本 Repository 的 M1 已於 2026-11-13 標記為 Accepted with Known Issues（有條件驗收通過）。M2（文件與 RAG）已完成開發驗收並合併，M3（ERP 與 Agent 庫存分析）已於 2026-12-25 完成開發驗收（CONDITIONAL PASS），後續工作與部署前必要驗收依[當前交接](docs/development/CURRENT_STATE.md)進行。開始或恢復工作時，先讀取 `README.md`、自主開發循環及當前交接摘要，再依任務範圍讀取相關架構、Schema、API、Workflow、安全與驗收文件；不得省略適用的安全契約。
 
 ## 語言與版本管理規範
 
@@ -34,7 +34,7 @@
 ## 自主開發循環與機密防護（強制）
 
 - 使用 Codex Desktop 時，必須遵守 [AUTONOMOUS_LOOP.md](docs/development/AUTONOMOUS_LOOP.md)，並以 [PROGRESS.md](docs/development/PROGRESS.md) 記錄每輪任務。
-- M1 階段限制已依[驗收決策](docs/testing/ACCEPTANCE.md)解除；M2 依 [PROGRESS.md](docs/development/PROGRESS.md) 的工作清單逐項進行，不得一次實作完整 RAG。M3 已由使用者於 2026-12-25 核准開始，依 [M3 規格](docs/development/M3-DESIGN.md)與[實作計畫](docs/development/M3-PLAN.md)進行；不得自行進入 M4。
+- M1 階段限制已依[驗收決策](docs/testing/ACCEPTANCE.md)解除；M2 依 [PROGRESS.md](docs/development/PROGRESS.md) 的工作清單逐項進行，不得一次實作完整 RAG。M3 依 [M3 規格](docs/development/M3-DESIGN.md)與[實作計畫](docs/development/M3-PLAN.md)完成；不得自行進入 M4。
 - 每項可驗收的功能工作包（可包含同一安全邊界內多個相關切片）依序執行：檢查規格與初評風險 → 完成必要的高階前置設計或審查（Codex：`gpt-6.1-sol / high`；AGY：Gemini `pro`）→ 實作 → 測試 → 依 Git Diff 重評風險並執行 Code Review（程式碼審查）→ Secret Scan（機密掃描）→ 中文 Commit → 更新進度。
 - 額度若能可靠取得官方剩餘數值，以五小時視窗為停止判斷依據：剩餘 ≤15% 時停止新工作；每週剩餘額度不作為停止門檻。收到速率限制或需額外付費時仍須停止。**無法確認五小時額度時最多完成兩項小任務就停止，要求人工確認**，不得自行估算。
 - 禁止自動 `git push`、Force Push、`git reset --hard`、`git clean`、`docker compose down -v`、修改 Git 歷史或部署到正式環境。

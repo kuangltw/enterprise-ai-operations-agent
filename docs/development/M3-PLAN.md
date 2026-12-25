@@ -1,6 +1,6 @@
 # M3 實作設計與計畫
 
-- 狀態：v3（2026-12-25）。v2 通過架構（PASS）與資安（CONDITIONAL PASS）複驗，v3 補入複驗的 P3 建議；見[審查紀錄](../reviews/m3/DESIGN_REVIEW_LOG.md)。依[已核准的 M3 規格](M3-DESIGN.md)細化，全部內容尚未實作。
+- 狀態：v3（2026-12-25）。v2 通過架構（PASS）與資安（CONDITIONAL PASS）複驗，v3 補入複驗的 P3 建議；見[審查紀錄](../reviews/m3/DESIGN_REVIEW_LOG.md)。依[已核准的 M3 規格](M3-DESIGN.md)細化。**T0～T12 已於 2026-12-25 實作並驗收**，結果見 [ACCEPTANCE §14](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)。
 - 用途：供 `erp-read`、`tool-registry`、`agent-run` 實作前的資安與架構審查，以及逐項實作。
 
 ## 1. 信任邊界

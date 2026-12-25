@@ -79,8 +79,9 @@ Playwright E2E 不直接跑 `npm run test:e2e`；用隔離腳本（tmpfs 容器�
 ## 架構重點
 
 - **兩個獨立後端、兩個資料庫。** `apps/api`（FastAPI，Agent／RAG）使用 Agent PostgreSQL（Alembic）；`apps/demo-erp`（ASP.NET Core）使用獨立 ERP PostgreSQL（EF Core）。兩者僅經 HTTP API 整合，AI 端不得直連 ERP 資料庫。前端經同源 Nginx `/api/` 代理呼叫 FastAPI，JWT 只存於頁面記憶體。
-- **API 模組為平面結構。** `apps/api/src/main.py` 掛載 `auth`、`tenants`、`documents`、`knowledge_search` 四個 Router；租戶情境與角色在 `tenant_context.py`、`role_policy.py`，檢索授權在 `knowledge_auth.py`。`bootstrap_identity`、`create_tenant`、`disable_user`、`register_warehouse` 是僅供資料庫操作員以 `docker compose run --rm --no-deps agent-migrate python -m src.<name>` 執行的 CLI，刻意不提供 API。
+- **API 模組為平面結構。** `apps/api/src/main.py` 掛載 `auth`、`tenants`、`documents`、`knowledge_search`、`knowledge_ask`、`agent_runs` 等 Router；租戶情境與角色在 `tenant_context.py`、`role_policy.py`，檢索授權在 `knowledge_auth.py`。`bootstrap_identity`、`create_tenant`、`disable_user`、`register_warehouse` 是僅供資料庫操作員以 `docker compose run --rm --no-deps agent-migrate python -m src.<name>` 執行的 CLI，刻意不提供 API。
 - **文件／RAG 管線（M2）。** 上傳 → MinIO（Storage Key Registry、Upload Attempt、冪等）→ 索引工作登錄 → `document_index_worker` 領用，經 Broker／Launcher 以 systemd 隔離的 PDF Parser 解析與 Chunking → `vector_index_worker` 以隔離的 BGE-M3 Embedding Runner 寫入 Qdrant（Manifest、對帳、重建）→ 發布 → `POST /api/v1/knowledge/search`（Qdrant RRF Hybrid，每次請求簽發短效唯讀 JWT，再於 PostgreSQL 權威核對 Tenant／Session／Membership／ACL／已發布 build）。PostgreSQL 為權威來源，Qdrant 為可重建索引。
+- **營運助理（M3）。** `POST /agent/runs` 寫入 0026 佇列 → `agent_worker` 領取 → `agent_flow`（LangGraph：驗權、分類、以 `erp_tools` 查 ERP 或 `answer_question` 問知識、`replenishment` 計算、摘要）。模型只決定問題類型與商品代碼，數字由程式計算；摘要只接受 `agent_language` 的固定句型。測試：`scripts/testing/run_m3_isolated.py`、`run_m3_e2e.py`。
 - **Migration 慣例。** 自 0012 起每個 Alembic revision 為 `.py` + 同名 `.sql`：`.py` 讀取 `.sql` 直接執行、拒絕 offline mode，`downgrade()` 以例外禁止降版。只做向前 Migration，不修改已套用的版本。
 - **Worker 隔離契約。** `run_job()` 只接受可信部署層注入的 `IndexWorkerDeployment` 並固定走 systemd；Docker supervisor 路徑僅限隔離回歸。硬截止、可確認回收、撤權後零下載、`waiting_fence` 不等於刪除授權、Cleaner DELETE 禁止啟用等限制詳見 `docs/architecture/ADR-M2-0*` 與 `docs/development/M2-02-*.md`，修改相關程式前必讀。
 

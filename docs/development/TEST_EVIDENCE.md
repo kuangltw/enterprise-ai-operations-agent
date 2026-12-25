@@ -1,5 +1,35 @@
 # 驗收證據索引
 
+## 2026-12-25 M3 ERP 與 Agent 庫存分析（綁定程式快照 `566b5ff`）
+
+- **快照**：commit `566b5ff83a6a269e7b9ddd3ca02a9c5ee42960e6`，tree `7248ceaf692783f676a680b0ff61aa702328e77a`，工作目錄乾淨。之後只有文件變更。
+- **環境**：Windows 11、Docker Desktop Engine 29.9.3；WSL Ubuntu、Python 3.14.7、RTX 5080；Ollama 0.32.14、`qwen3.5:latest`（digest `6488c96f…`）；PostgreSQL 16、Qdrant 1.13.6、MinIO 皆為拋棄式容器。
+- **時間**：08:30:01～08:46:12，另加引用判定與計分。
+
+| 項目 | 指令 | 結果 |
+|---|---|---|
+| M3 整合 | `run_m3_isolated.py` | 271 passed |
+| Demo ERP | `dotnet test`（真實 PostgreSQL） | 68 passed |
+| 前端建置 | `npm run build` | 成功 |
+| 瀏覽器（假模型） | `run_m3_e2e.py`、`run_m1_e2e.py` | 16 passed、5 passed |
+| 瀏覽器（真實模型） | `run_m3_e2e.py --real-model` | 11 passed |
+| 索引工作回歸 | `run_m2_05_postgres_isolated.py` | 181 passed、1 skipped（效能量測） |
+| 預設套件（Linux） | `pytest -q` | 1019 passed、666 skipped、0 failed；略過者需要專用環境，不代表通過 |
+| M2 問答真實模型 | `test_m2_04_c_ollama_real.py`、`test_m2_04_c_postgres_real_ollama.py` | 17 passed、3 skipped（需受控 DNS 環境） |
+| M2 全鏈 | `test_m2_04_d_full_chain.py` | 6 passed |
+| 問題分類 | `run_m3_intent_eval.py` | 61 題計分，96.7%；下單越權 0 |
+| 摘要採用率 | `run_m3_explain_eval.py` | 27／28；未採用者確實寫錯 |
+| M3 中文題庫 | `run_m3_knowledge_eval.py` | Recall@5 100%、引用 97.2%、中文回答 97.1%、拒答 100%、零洩漏；撤權檢查通過 |
+| M2 英文題庫 | `run_m2_04_d_eval.py` | Recall@5 100%、拒答 100%、零洩漏與權限通過；**引用 90.7%，未達 95%** |
+
+- **原始證據**：WSL `~/m3-evidence/final-run4`，檔案清單 `SHA256SUMS` 的 SHA-256 為 `6113e7a0…4dee0d`（產生於計分之後）。證據在本機，未納入 Git。
+- **過程中的失敗**：
+  - 前一快照 `bebe623` 的 M2 英文題庫引用為 87.7%，因此修改重答提示並全部重跑。提示以調校題庫選定，但修正方向來自正式題庫的錯誤，故 90.7% 不是完全獨立的結果。
+  - 驗收腳本變數撞名使流程中止兩次、缺少環境變數中止一次；其中最終輪在中文題庫匯入完成後中止，由同一快照、同一批容器接續執行。
+  - WSL2 時鐘倒退使前一快照的匯入失敗一次；失敗時間與系統日誌的倒退時間相同。
+- **重答路徑覆蓋**：M2 題庫有 82 題走重答，含文件注入 3 題與未發布文件 1 題，全部通過。
+- **未執行**：GitHub Actions、正式環境部署、以官方 Ollama 映像啟動 `docker-compose.agent.yml`、M2-04-D 效能測試。
+
 ## 2026-12-24 W5-0025 候選佇列功能回歸（綁定程式快照 `4699a6a`）
 
 - **快照**：commit `4699a6a732d4ab1b2f9554170644f97cfbbb0598`，tree `0255d72a3e88e95097d960dc88d572f5a65879a2`，工作目錄乾淨。

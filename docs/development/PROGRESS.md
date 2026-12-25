@@ -1,5 +1,12 @@
 # 開發進度（Codex 交接紀錄）
 
+## 2026-12-25 M3 ERP 與 Agent 庫存分析開發驗收（分支 `dev/m3`）
+
+- **結論：CONDITIONAL PASS**，程式快照 `566b5ff`。規格 §9 全部通過，[驗收](../testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收)、[證據](TEST_EVIDENCE.md#2026-12-25-m3-erp-與-agent-庫存分析綁定程式快照-566b5ff)、[審查](../reviews/m3/IMPLEMENTATION_REVIEW_LOG.md)。
+- **完成內容**：Demo ERP 四個唯讀端點與服務權杖、確定性補貨計算、Migration 0026 執行佇列、LangGraph 流程與 Agent Worker、Agent API、營運助理畫面、中文題庫與評估腳本。
+- **待使用者決定**：英文來源[翻譯偏差](issues/M3-ASK-TRANSLATION-FIDELITY.md)是否接受、Worker 資料庫權限是否接受、是否推送並合併。
+- **待辦（P3）**：重答規則對簡體來源與範例字串的兩項限制；審查提出的強化建議。皆列於審查紀錄。
+
 ## 2026-12-03 M2-04-B Codex 獨立驗收與 AGY 修正交接
 
 - 候選 `39837171554fc909a7f009982eb69589b64e8d0b`、基線 `93384aa2d21790a3f7000f6f0ea04effdb83c860`：**Request Changes**。安全覆核確認 P2：API 持有 Qdrant 管理簽章主密鑰；B2／B3 原定整合驗收案例未齊；B4 初始驗權 DB 故障的 503 契約待實測。[完整發現與 AGY 交接](M2-04-B-CODEX-REVIEW-HANDOFF.md)。

@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-12-24）：M2-05 向量工作自動登錄開發驗收 PASS 並已合併；後續的候選查詢效能修正 W5-0025 開發完成並已合併至 `main`，大量資料壓力測試延後。M2-04 SOP 檢索與問答已結案（A～C PASS，D CONDITIONAL PASS）；正式部署前必要驗收尚未執行。** [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
+> **目前階段（2026-12-25）：M3 ERP 查詢、Agent 與庫存分析開發驗收 CONDITIONAL PASS。** 規格門檻全部通過；已知問題為英文文件以中文回答時的[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。M2 已完成開發驗收，W5-0025 大量資料壓力測試延後，正式部署前必要驗收尚未執行。 [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -9,11 +9,11 @@
 | 模組 | 規劃功能 | 狀態 |
 |---|---|---|
 | SOP 知識問答 | 文件上傳、Hybrid Retrieval（混合檢索）、引用來源、ACL（存取控制清單） | **開發驗收完成。** 上傳、授權、隔離解析、切分、自動登錄向量工作、向量索引、Hybrid 檢索、本機問答與來源引用已有開發驗收證據；目標環境部署前驗收待執行。 |
-| 庫存與銷售分析 | 呼叫受控 ERP API、確定性庫存與銷售計算 | 規劃中 |
+| 庫存與銷售分析 | 呼叫受控 ERP API、確定性庫存與銷售計算 | **開發驗收 CONDITIONAL PASS。** 以中文詢問庫存、銷售、未到貨採購與補貨建議；數字由程式計算，AI 只負責分類與摘要，唯讀、不下單。 |
 | 採購與人工核准 | 建議草稿、審核、重新驗證、冪等 ERP 寫入 | 規劃中 |
 | Agent 執行監控 | Run 歷程、Trace（追蹤）、延遲、Token 與成本 | 規劃中 |
 
-## 實作進度與下一里程碑（2026-12-24）
+## 實作進度與下一里程碑（2026-12-25）
 
 > 本表區分「功能已實作」與「正式環境已驗收」。已完成核心不代表全部部署或產品驗收通過。
 
@@ -23,11 +23,12 @@
 | **M2-01：文件上傳** | PDF 上傳至 MinIO、文件版本、ACL、Idempotency（冪等性）、Storage Key Registry（儲存鍵登錄）、持久化 Upload Attempt（上傳嘗試）、同版本安全換鍵與索引工作登錄已實作 | 正式部署角色／憑證切換及故障還原驗證；Cleaner DELETE 尚未放行 |
 | **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成，PR #2 已合併**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 驗證目標部署環境 |
 | **M2-03：Embedding 與向量索引** | **開發驗收 PASS**。固定版本 BGE-M3、Qdrant 寫入、對帳與重建已驗證。[開發驗收](docs/testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收) | 目標環境部署前必要驗收 |
-| **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；Known Issue：[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)；向量工作產品呼叫端已由 M2-05 解決 |
+| **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)已由 M3 解決，但產生[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)；向量工作產品呼叫端已由 M2-05 解決 |
 | **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 專用網路隔離（W19）已完成並經本機部署驗證、候選查詢效能（W5-0025：已實作，大量資料壓力測試未完成）、單一租戶 override 與佈建指引（W17）已完成 |
-| **M3～M6：ERP Agent、採購核准、監控與公開 Demo** | **依里程碑持續開發** | 端到端業務整合、治理及產品驗收 |
+| **M3：ERP 查詢、Agent 與庫存分析** | **開發驗收 CONDITIONAL PASS**。Demo ERP 唯讀端點與短效服務權杖、確定性補貨計算、背景執行佇列、LangGraph 流程、營運助理畫面；分類 96.7%、中文題庫引用 97.2%、下單越權 0。[規格](docs/development/M3-DESIGN.md) · [驗收](docs/testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收) | 英文文件翻譯偏差（M2 英文題庫引用 90.7%，目標 95%）、Worker 權限範圍確認、目標環境部署驗收 |
+| **M4～M6：採購核准、監控與公開 Demo** | **尚未開始** | 端到端業務整合、治理及產品驗收 |
 
-隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12）。正式環境部署前驗收尚未執行。
+隔離環境已驗證授權上傳、Worker 領用、PDF 解析、區塊寫回、向量索引的寫入、對帳與重建，以及版本發布、ACL 檢索、本機 LLM 回答與來源引用；M2-04-D 以 129 題品質資料集完成全鏈評估（Recall@5 1.0、引用正確率 96.6%、拒答 12/12；改為一律中文回答後重跑，引用為 90.7%）。正式環境部署前驗收尚未執行。
 
 ### M2-05 驗收證據
 
@@ -104,7 +105,7 @@ flowchart LR
 | [ADR（架構決策紀錄）](docs/adr/README.md) | 設計取捨及替代方案 |
 | [AGENTS.md](AGENTS.md) | AI Coding（AI 輔助程式開發）及文件規範 |
 | [Codex 自主開發循環](docs/development/AUTONOMOUS_LOOP.md) | 自主開發、額度停止門檻、本機 Hook 與資訊安全 |
-| [開發進度](docs/development/PROGRESS.md) | M1／M2 實測紀錄、風險與任務交接 |
+| [開發進度](docs/development/PROGRESS.md) | M1～M3 實測紀錄、風險與任務交接 |
 
 ## 預定開發順序
 
@@ -146,4 +147,4 @@ python scripts/security/check_staged_secrets.py
 - 原因：修正前（Migration 0024），Registrar 每次輪詢都從頭掃描全部已完成的工作來找候選。2026-12-08 W5 量測（熱快取，結果為下限）：10 萬筆時每次掃描約 1.6 秒，幾乎長期占用一個資料庫 CPU 核心；依線性推估約 30.8 萬筆會碰到 5 秒的 `statement_timeout`，實際臨界值會更低，冷快取時也會更差。[量測紀錄](docs/development/TEST_EVIDENCE.md#2026-12-08-w5-候選查詢空掃描成本量測)
 - 此問題列為**部署阻斷**（使用者 2026-12-17 決定）：修正工作包 W5-0025（Migration 0025，讓查詢只看尚未登錄的工作）已實作並通過功能測試，但 50 萬／100 萬筆壓力測試尚未執行；完成量測前，不視為可正式上線的版本。
 
-**設計基準 v0.1，實作進度更新於 2026-12-24。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
+**設計基準 v0.1，實作進度更新於 2026-12-25。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
