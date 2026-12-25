@@ -143,7 +143,7 @@ def test_failures_are_recorded_with_fixed_codes(execute, member, model, warehous
 
 @pytest.mark.parametrize("statement,at_call", [
     ("DELETE FROM membership_warehouse_scopes WHERE user_id=:u", 1), ("DELETE FROM membership_warehouse_scopes WHERE user_id=:u", 2),
-    ("UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=:u", 2),
+    ("UPDATE sessions SET revoked_at=GREATEST(created_at, clock_timestamp()) WHERE user_id=:u", 2),
 ])
 def test_revocation_during_model_calls_prevents_saving(db, execute, member, statement, at_call):  # noqa: F811
     ctx = member("WH-001")

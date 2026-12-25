@@ -127,6 +127,23 @@ def test_startup_rejects_grants_on_worker_role_itself(db, grant, kind):  # noqa:
     check_database_login(db.worker)
 
 
+@pytest.mark.parametrize("grant,name", [
+    ("SELECT ON public.users", "users"), ("SELECT (email) ON public.users", "users"),
+    ("EXECUTE ON FUNCTION document_publication.list_publications_core(uuid, uuid, uuid)", "list_publications_core"),
+])
+def test_startup_rejects_grants_to_public(db, grant, name):  # noqa: F811
+    """授權給 PUBLIC 不會記在任何角色名下，必須以有效權限檢查。"""
+    db.execute(f"GRANT {grant} TO PUBLIC")
+    db.execute("GRANT USAGE ON SCHEMA document_publication TO PUBLIC")
+    try:
+        with pytest.raises(WorkerConfigurationError, match=name):
+            check_database_login(db.worker)
+    finally:
+        db.execute(f"REVOKE {grant} FROM PUBLIC")
+        db.execute("REVOKE USAGE ON SCHEMA document_publication FROM PUBLIC")
+    check_database_login(db.worker)
+
+
 def test_startup_allows_connect_granted_to_worker_role(db):  # noqa: F811
     database = db.url.database
     db.execute(f'GRANT CONNECT ON DATABASE "{database}" TO agent_run_worker')
@@ -262,7 +279,7 @@ def test_wrong_point_and_strict_mode_are_enforced_by_the_database(db, docs):  # 
 
 REVOCATIONS = {
     "停用使用者": ("UPDATE users SET status='disabled' WHERE id=:u", SessionUnauthorized),
-    "登出": ("UPDATE sessions SET revoked_at=clock_timestamp() WHERE id=:s", SessionUnauthorized),
+    "登出": ("UPDATE sessions SET revoked_at=GREATEST(created_at, clock_timestamp()) WHERE id=:s", SessionUnauthorized),
     "移除成員": ("DELETE FROM memberships WHERE (tenant_id,user_id)=(:t,:u)", DocumentNotFound),
     "撤銷文件授權": ("DELETE FROM document_acl WHERE tenant_id=:t AND role='manager'", KnowledgeContextChanged),
 }

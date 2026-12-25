@@ -127,7 +127,7 @@ def test_revocations_take_effect_on_read(api, db):  # noqa: F811
     assert api.get(f"{URL}/{run}", headers=headers(ctx)).status_code == 200
     db.execute("DELETE FROM membership_warehouse_scopes WHERE user_id=:u", u=ctx.user)
     assert api.get(f"{URL}/{run}", headers=headers(ctx)).status_code == 404
-    db.execute("UPDATE sessions SET revoked_at=clock_timestamp() WHERE id=:s", s=ctx.session)
+    db.execute("UPDATE sessions SET revoked_at=GREATEST(created_at, clock_timestamp()) WHERE id=:s", s=ctx.session)
     assert api.get(f"{URL}/{run}", headers=headers(ctx)).status_code == 401
 
 

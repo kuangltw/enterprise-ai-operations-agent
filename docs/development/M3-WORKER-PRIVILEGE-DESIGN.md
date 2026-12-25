@@ -50,6 +50,8 @@
 
 誤授權給 `agent_run_worker` 角色本身時，登入看不出異常，因此 Postflight 與啟動檢查也核對角色：只能有 `agent_ops` 的 `USAGE` 與白名單函式。資料庫層級只禁止 `CREATE`：`CONNECT` 是部署設定，`TEMPORARY` 預設已授給 `PUBLIC`。
 
+授權給 `PUBLIC` 不會記在任何角色名下，因此兩處另以有效權限檢查：Worker 不得直接存取任何資料表、欄位或序列；啟動檢查並確認可執行的函式只有白名單。其他資料庫不在檢查範圍。
+
 Preflight 對所有屬於 `agent_run_worker` 的非 superuser 登入檢查以上條件，不符就中止升級並提示先撤銷。
 
 限制：這些檢查只涵蓋 `agent_ops`，作用是讓錯誤設定無法運作，不是額外的隔離。升級後才被授予兩種角色的登入，仍可直接使用 `agent_runtime` 的權限。

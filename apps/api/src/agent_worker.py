@@ -85,12 +85,24 @@ def check_database_login(engine: Engine) -> None:
                 AND objid IN (SELECT oid FROM pg_proc WHERE pronamespace = 'agent_ops'::regnamespace))"""))
         if extra:
             raise WorkerConfigurationError(f"agent_run_worker 角色具有多餘的授權或物件，請移除（類型：{extra}）")
-        # 上面略過整個 agent_ops 與資料庫層級，這裡補查實際權限。TEMPORARY 預設已授給 PUBLIC，不檢查。
-        functions = db.scalar(text("""SELECT string_agg(proname, ', ' ORDER BY proname) FROM pg_proc
-            WHERE pronamespace = 'agent_ops'::regnamespace AND has_function_privilege(session_user, oid, 'EXECUTE')
-              AND proname <> ALL (:allowed)"""), {"allowed": list(WORKER_FUNCTIONS)})
+        # 授權給 PUBLIC 不會記在任何角色名下，且上面略過 agent_ops 與資料庫層級，因此再查實際有效的權限。
+        # 觸發器函式不能直接呼叫；TEMPORARY 預設已授給 PUBLIC，不檢查。
+        relations = db.scalar(text("""SELECT string_agg(c.oid::regclass::text, ', ') FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_t%'
+              AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'USAGE,SELECT,UPDATE')
+                WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
+                  has_table_privilege(c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                  OR has_any_column_privilege(c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END"""))
+        if relations:
+            raise WorkerConfigurationError(f"資料庫登入可直接存取資料表或序列，請撤銷（可能授權給 PUBLIC）：{relations}")
+        functions = db.scalar(text("""SELECT string_agg(p.oid::regproc::text, ', ') FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND p.prorettype <> 'trigger'::regtype
+              AND has_schema_privilege(n.oid, 'USAGE') AND has_function_privilege(p.oid, 'EXECUTE')
+              AND NOT (n.nspname = 'agent_ops' AND p.proname = ANY (:allowed))"""), {"allowed": list(WORKER_FUNCTIONS)})
         if functions:
-            raise WorkerConfigurationError(f"資料庫登入可執行多餘的函式，請撤銷：{functions}")
+            raise WorkerConfigurationError(f"資料庫登入可執行多餘的函式，請撤銷（可能授權給 PUBLIC）：{functions}")
         if db.scalar(text("""SELECT has_schema_privilege(session_user, 'agent_ops', 'CREATE')
             OR has_database_privilege(session_user, current_database(), 'CREATE')""")):
             raise WorkerConfigurationError("資料庫登入具有 CREATE 權限，請撤銷")

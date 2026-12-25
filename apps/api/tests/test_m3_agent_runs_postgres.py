@@ -110,7 +110,7 @@ def test_warehouse_rules_on_create(db):
 
 @pytest.mark.parametrize("statement,expected", [
     ("UPDATE users SET status='disabled' WHERE id=:u", "P1206"),
-    ("UPDATE sessions SET revoked_at=clock_timestamp() WHERE id=:s", "P1206"),
+    ("UPDATE sessions SET revoked_at=GREATEST(created_at, clock_timestamp()) WHERE id=:s", "P1206"),
     ("UPDATE tenants SET status='suspended' WHERE id=:t", "P1204"),
     ("DELETE FROM memberships WHERE tenant_id=:t AND user_id=:u", "P1204"),
 ])

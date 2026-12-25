@@ -547,4 +547,15 @@ BEGIN
      OR has_database_privilege('agent_run_worker', current_database(), 'CREATE') THEN
     RAISE EXCEPTION '0027 Postflight：agent_run_worker 具有多餘的授權或物件（類型：%）', actual;
   END IF;
+
+  -- 授權給 PUBLIC 不會記在任何角色名下，因此另以有效權限確認：Worker 不得直接存取任何資料表、欄位或序列。
+  SELECT string_agg(c.oid::regclass::text, ', ') INTO actual FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_t%'
+      AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('agent_run_worker', c.oid, 'USAGE,SELECT,UPDATE')
+        WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
+          has_table_privilege('agent_run_worker', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          OR has_any_column_privilege('agent_run_worker', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') ELSE false END;
+  IF actual IS NOT NULL THEN
+    RAISE EXCEPTION '0027 Postflight：Worker 可直接存取資料表或序列（可能授權給 PUBLIC）：%', actual;
+  END IF;
 END $$;
