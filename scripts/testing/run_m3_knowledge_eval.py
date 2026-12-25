@@ -83,8 +83,7 @@ def agent(out: Path) -> int:
         login, password = f"m3_worker_{secrets.token_hex(6)}", secrets.token_hex(24)
         with pipe.admin.begin() as db:
             db.exec_driver_sql(f"CREATE ROLE {login} LOGIN PASSWORD '{password}'")
-            for role in ("agent_runtime", "agent_run_worker"):
-                db.exec_driver_sql(f"GRANT {role} TO {login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
+            db.exec_driver_sql(f"GRANT agent_run_worker TO {login} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
         engine = create_engine(pipe.admin.url.set(username=login, password=password), hide_parameters=True)
         # 知識問題不會呼叫 ERP；位址刻意無法連線，若誤用會直接失敗。
         erp = load_erp_config({"ERP_BASE_URL": "http://127.0.0.1:1", "ERP_SERVICE_SIGNING_KEY": secrets.token_hex(32)})

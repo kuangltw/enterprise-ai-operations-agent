@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .agent_analysis import Analysis, analyze
 from .agent_errors import RunFailed
 from .agent_language import ERP_INTENTS, classify, explain
-from .agent_store import ClaimedRun, RunStore
+from .agent_store import ClaimedRun, RunAuthority, RunStore
 from .auth import AuthError, Principal
 from .erp_tools import ErpClient, ErpConfig
 from .knowledge_ask import _AskTrace, answer_question
@@ -157,7 +157,7 @@ class RunFlow:
                 answer = answer_question(
                     db, TenantContext(run.tenant_id, run.user_id, "", ""), Principal(run.user_id, run.session_id, ""),
                     run.message, KNOWLEDGE_TOP_K, embedder=services.embedder(), store_factory=services.vector_store,
-                    client=services.ollama(), trace=trace, deadline=self._deadline)
+                    client=services.ollama(), trace=trace, deadline=self._deadline, authority=RunAuthority(run))
             outcome = answer.evidence_status
         except AuthError as error:
             outcome = f"http_{error.status_code}"

@@ -87,7 +87,7 @@ def test_upgrade_backfills_only_unregistered_completed_jobs(admin, logins):
 
 def test_head_is_0025_and_queue_objects_are_locked_down(admin):
     with admin.connect() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0026_agent_runs"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0027_agent_worker_privilege"
         table = db.execute(text(f"""SELECT c.oid, c.relowner::regrole::text AS owner FROM pg_class c
             WHERE c.oid = to_regclass('{QUEUE}')""")).mappings().one()
         assert table["owner"] == "agent_vector_owner"

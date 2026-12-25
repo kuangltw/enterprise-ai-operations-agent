@@ -735,7 +735,8 @@ def api(monkeypatch):
     app.dependency_overrides[get_query_embedder] = lambda: _Embedder()
     state: dict[str, Any] = {"ranked": [ScoredChunk(_chunk(0), 0.9), ScoredChunk(_chunk(1), 0.8)], "verify": []}
 
-    def _retrieve(db, context, principal, question, top_k, embedder, store_factory):
+    def _retrieve(db, context, principal, question, top_k, embedder, store_factory, authority=None):
+        assert authority is None  # API 必須以登入者身分查詢，不得帶入 Worker 的授權來源
         state["retrieve_question"] = question
         return list(state["ranked"])
 

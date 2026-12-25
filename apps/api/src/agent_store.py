@@ -1,5 +1,6 @@
-"""Worker 端的執行紀錄存取；只呼叫 Migration 0026 的受控函式。"""
+"""Worker 端的執行紀錄與知識授權；只呼叫 Migration 0026、0027 的受控函式。"""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import json
 from typing import Any
@@ -7,10 +8,23 @@ from uuid import UUID
 
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from .agent_errors import LeaseLost, RunCancelled, RunFailed
+from .knowledge_auth import (
+    AuthorizedChunk, AuthorizedPublication, ChunkAuthorizationRef, run_chunk_verification, run_publication_query,
+)
 
 _AUTH_STATES = {"P1204", "P1205", "P1206"}
+
+
+def _raise_run_state(error: DBAPIError) -> None:
+    """取消與失去租約不是資料庫故障，必須與一般錯誤分開，否則會被記成服務無法使用。"""
+    state = getattr(error.orig, "sqlstate", None)
+    if state == "P1210":
+        raise RunCancelled from None
+    if state == "P1211":
+        raise LeaseLost from None
 
 
 @dataclass(frozen=True)
@@ -42,10 +56,7 @@ class RunStore:
             state = getattr(error.orig, "sqlstate", None)
             if state in _AUTH_STATES:
                 raise RunFailed("AUTHORIZATION_REVOKED") from None
-            if state == "P1210":
-                raise RunCancelled from None
-            if state == "P1211":
-                raise LeaseLost from None
+            _raise_run_state(error)
             raise
 
     def claim(self) -> ClaimedRun | None:
@@ -73,3 +84,33 @@ class RunStore:
         row = self._call("SELECT agent_ops.fail_run(:run, :lease, :code, :warehouse) AS status",
                          {"run": run.run_id, "lease": run.lease, "code": code, "warehouse": warehouse})
         return row["status"]
+
+
+class RunAuthority:
+    """以執行租約查詢知識文件；租戶、使用者與工作階段由資料庫依該筆執行決定。
+
+    每次呼叫都立即提交：函式會鎖定執行列，若持有到模型推論期間，取消與後續驗權都會逾時。
+    """
+
+    def __init__(self, run: ClaimedRun) -> None:
+        self._identity = {"run": run.run_id, "lease": run.lease}
+
+    def list_publications(self, db: Session) -> list[AuthorizedPublication]:
+        try:
+            return run_publication_query(db, "SELECT * FROM agent_ops.list_run_publications(:run, :lease)", self._identity)
+        except DBAPIError as error:
+            _raise_run_state(error)
+            raise
+
+    def verify_chunks(
+        self, db: Session, refs: Sequence[ChunkAuthorizationRef], *, strict_all: bool,
+    ) -> list[AuthorizedChunk]:
+        try:
+            return run_chunk_verification(db, """
+                SELECT * FROM agent_ops.verify_run_chunks(
+                    :run, :lease, :version_ids, :chunk_indices, :build_ids, :revisions, :strict_all, :point_ids
+                )
+            """, self._identity, refs, strict_all)
+        except DBAPIError as error:
+            _raise_run_state(error)
+            raise

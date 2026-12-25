@@ -2031,10 +2031,16 @@ def test_0022_old_revision_upgrade_to_0023_preserves_data_and_fixes_acl_race():
         assert conn.execute(text("SELECT count(*) FROM public.documents WHERE id = :d"), {"d": str(doc_id)}).scalar_one() == 1
         assert conn.execute(text("SELECT profile_version FROM vector_index.manifests WHERE build_id = :b"), {"b": str(cl_old.build_id)}).scalar_one() == "dense_v1"
         assert conn.execute(text("SELECT count(*) FROM vector_index.manifest_chunks WHERE build_id = :b"), {"b": str(cl_old.build_id)}).scalar_one() == 1
-        for fname in ("list_authorized_publications", "verify_query_chunks"):
+        # 0027 起授權規則移到內部函式；公開函式必須先檢查呼叫端，再轉呼叫同一份規則。
+        for fname, required in (
+            ("list_publications_core", ("allowed_doc_ids",)),
+            ("verify_chunks_core", ("allowed_doc_ids",)),
+            ("list_authorized_publications", ("assert_runtime_caller()", "list_publications_core(")),
+            ("verify_query_chunks", ("assert_runtime_caller()", "verify_chunks_core(")),
+        ):
             prosrc = conn.execute(text("""
                 SELECT prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                 WHERE n.nspname = 'document_publication' AND p.proname = :fn
             """), {"fn": fname}).scalar_one()
-            assert "allowed_doc_ids" in prosrc
+            assert all(part in prosrc for part in required), fname
     tmp_engine.dispose()

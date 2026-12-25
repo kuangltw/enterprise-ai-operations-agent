@@ -1,7 +1,7 @@
 """Agent 背景 Worker：從 PostgreSQL 領取執行並保存結果。
 
 啟動：``python -m src.agent_worker``。單一行程一次處理一筆；要提高處理量時增加行程數。
-使用獨立資料庫登入（`agent_runtime` 與 `agent_run_worker` 成員），不與 API 共用。
+使用獨立資料庫登入，只屬於 `agent_run_worker`；不得具有其他角色、直接授權或物件，也不與 API 共用。
 """
 
 from collections.abc import Mapping
@@ -54,10 +54,22 @@ def build_services(environment: Mapping[str, str]) -> FlowServices:
 
 
 def check_database_login(engine: Engine) -> None:
-    """登入必須能領取工作；權限不足時立即結束，而不是無限重試。"""
+    """登入必須能領取工作，且不得有其他權限；不符時立即結束，而不是無限重試或帶著過大權限執行。
+
+    以 MEMBER 判斷角色：USAGE 會漏掉 INHERIT FALSE 的登入，之後仍可用 SET ROLE 取得權限。
+    """
     with engine.connect() as db:
         if not db.scalar(text("SELECT has_function_privilege(session_user, 'agent_ops.claim_run()', 'EXECUTE')")):
             raise WorkerConfigurationError("資料庫登入沒有 Worker 權限")
+        roles = db.scalar(text("""SELECT string_agg(rolname, ', ' ORDER BY rolname) FROM pg_roles
+            WHERE rolname NOT IN (session_user, 'agent_run_worker') AND pg_has_role(session_user, oid, 'MEMBER')"""))
+        if roles:
+            raise WorkerConfigurationError(f"資料庫登入具有多餘的角色，請撤銷：{roles}")
+        grants = db.scalar(text("""SELECT string_agg(DISTINCT classid::regclass::text, ', ') FROM pg_shdepend
+            WHERE refclassid = 'pg_authid'::regclass AND deptype IN ('a', 'o')
+              AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = session_user)"""))
+        if grants:
+            raise WorkerConfigurationError(f"資料庫登入具有直接授權或物件，請移除（類型：{grants}）")
 
 
 def process(services: FlowServices, run: ClaimedRun) -> str:

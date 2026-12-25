@@ -36,7 +36,7 @@ class Database:
         self.url = make_url(os.environ["DATABASE_URL"])
         self.admin = create_engine(self.url)
         self.api_url = self.login("agent_runtime")
-        self.worker_url = self.login("agent_runtime", "agent_run_worker")
+        self.worker_url = self.login("agent_run_worker")
         self.api, self.worker = create_engine(self.api_url), create_engine(self.worker_url)
 
     def login(self, *roles, attributes=""):

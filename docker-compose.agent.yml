@@ -7,7 +7,7 @@ services:
       context: ./apps/api
     command: ["python", "-m", "src.agent_worker"]
     environment:
-      # 專用登入須同時屬於 agent_runtime 與 agent_run_worker，不得與 API 共用。
+      # 專用登入只能屬於 agent_run_worker，不得具有其他角色或直接授權，也不得與 API 共用。
       DATABASE_URL: ${AGENT_WORKER_DATABASE_URL:?請設定 Agent Worker 專用的資料庫登入}
       ERP_BASE_URL: http://demo-erp:8080
       ERP_SERVICE_SIGNING_KEY: ${ERP_SERVICE_SIGNING_KEY:?請設定 ERP 服務權杖密鑰}

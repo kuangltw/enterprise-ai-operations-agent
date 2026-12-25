@@ -52,7 +52,7 @@ def main() -> int:
         run("exec", "-T", "agent-db", "psql", "-U", "e2e", "-d", "e2e", "-v", "ON_ERROR_STOP=1", text=True, input=(
             f"CREATE ROLE e2e_api LOGIN PASSWORD '{env['E2E_API_DB_PASSWORD']}';\nGRANT agent_runtime TO e2e_api {member}\n"
             f"CREATE ROLE e2e_worker LOGIN PASSWORD '{worker_password}';\n"
-            f"GRANT agent_runtime TO e2e_worker {member}\nGRANT agent_run_worker TO e2e_worker {member}\n"))
+            f"GRANT agent_run_worker TO e2e_worker {member}\n"))
         run("run", "--rm", "-T", "demo-erp", "seed-demo")
         run("up", "-d", "--wait")
         for script in ("tests/e2e_seed.py", "tests/m3_e2e_seed.py"):

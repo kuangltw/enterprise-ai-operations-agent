@@ -1,7 +1,7 @@
 """以拋棄式容器執行 M3 整合測試：PostgreSQL 16、真實 Demo ERP 與 Linux 測試環境。
 
 - API 含只能在 Linux 執行的模組（fcntl），因此測試在容器內以一般帳號執行；原始碼以唯讀方式掛載。
-- 完整升級（0001～head）在任何測試連線之前完成：Migration 要求沒有其他連線。
+- 先以 `m3_upgrade_check.py` 驗證升級與中止行為，再執行測試：Migration 要求沒有其他連線。
 - 密碼與密鑰每次隨機產生，只放環境變數，不出現在命令列。
 - 任一步驟失敗即非零結束；只清理本次建立的容器與網路。映像保留供下次加速。
 
@@ -68,7 +68,7 @@ def main() -> int:
             "docker", "run", "--rm", "--user", "1000:1000", "--network", network, "-v", f"{ROOT}:/repo:ro", "-w", "/repo/apps/api",
             "-e", "DATABASE_URL", "-e", "ERP_SERVICE_SIGNING_KEY", "-e", "JWT_SIGNING_KEY", "-e", "RUN_M3_POSTGRES_TESTS=1",
             "-e", "ERP_BASE_URL=http://demo-erp:8080", "-e", "PYTHONDONTWRITEBYTECODE=1", TEST_IMAGE,
-            "sh", "-c", 'alembic upgrade head 2>/tmp/alembic.log || { cat /tmp/alembic.log; exit 1; }; '
+            "sh", "-c", 'python tests/m3_upgrade_check.py || exit 1; '
             'exec python -m pytest -p no:cacheprovider -q -rs --tb=short "$@"', "run", *arguments], env=env).returncode
     finally:
         for name in started:

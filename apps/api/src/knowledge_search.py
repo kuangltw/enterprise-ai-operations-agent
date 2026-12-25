@@ -34,6 +34,7 @@ from .document_uploads import (
 from .embedding_provider import HybridEmbedding, ModelSpec
 from .knowledge_auth import (
     MAX_VERIFY_CHUNKS,
+    QueryAuthority,
     AuthorizedChunk,
     AuthorizedPublication,
     ChunkAuthorizationRef,
@@ -483,6 +484,7 @@ def verify_chunks_or_raise(
     context: TenantContext,
     principal: Principal,
     chunks: list[AuthorizedChunk],
+    authority: QueryAuthority | None = None,
 ) -> list[AuthorizedChunk]:
     """以新短交易 strict_all=True 重驗固定來源集合（含預期 revision 與 point_id）。
 
@@ -500,6 +502,8 @@ def verify_chunks_or_raise(
         for chunk in chunks
     ]
     try:
+        if authority is not None:
+            return authority.verify_chunks(db, refs, strict_all=True)
         return verify_query_chunks(
             db,
             context.tenant_id,
@@ -520,15 +524,17 @@ def retrieve_authorized_candidates(
     top_k: int,
     embedder: QueryEmbedder,
     store_factory: Callable[[UUID, str], QdrantVectorStore],
+    authority: QueryAuthority | None = None,
 ) -> list[ScoredChunk]:
     """執行授權前置過濾的混合檢索與候選驗權（strict_all=False），回傳排名前 top_k 筆。
 
     呼叫端須已完成 `knowledge.ask` 角色與查詢驗證。本函式不做最終放行：Search 與 Ask
     必須各自以 `verify_chunks_or_raise` 對要回傳或送出的固定來源集合再重驗。
     錯誤以 AuthError 回報（401／403／404／409／503），不揭露文件資訊。
+    `authority` 未提供時以 `principal` 的身分查詢；Agent Worker 必須提供，其登入無權使用預設路徑。
     """
     try:
-        pubs = list_authorized_publications(
+        pubs = authority.list_publications(db) if authority is not None else list_authorized_publications(
             db, context.tenant_id, principal.user_id, principal.session_id
         )
     except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
@@ -592,7 +598,9 @@ def retrieve_authorized_candidates(
     score_by_key = {(h.version_id, h.chunk_index, h.build_id): h.score for h in deduped}
 
     try:
-        fetched = verify_query_chunks(
+        fetched = authority.verify_chunks(
+            db, candidate_refs, strict_all=False
+        ) if authority is not None else verify_query_chunks(
             db,
             context.tenant_id,
             principal.user_id,

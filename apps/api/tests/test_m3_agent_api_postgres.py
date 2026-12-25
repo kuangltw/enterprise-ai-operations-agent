@@ -164,8 +164,10 @@ def test_failure_message_is_fixed(api, db):  # noqa: F811
 
 
 def test_api_login_with_worker_role_disables_feature(api, db):  # noqa: F811
+    both = create_engine(db.login("agent_runtime", "agent_run_worker"))
+
     def session():
-        with Session(db.worker) as value:
+        with Session(both) as value:
             yield value
     app.dependency_overrides[get_db] = session
     response = api.get(URL, headers=headers(db.member()))

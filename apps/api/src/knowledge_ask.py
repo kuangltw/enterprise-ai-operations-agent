@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from .answer_language import is_traditional_chinese
 from .auth import AuthError, Principal, get_current_user, get_db
-from .knowledge_auth import AuthorizedChunk
+from .knowledge_auth import AuthorizedChunk, QueryAuthority
 from .knowledge_search import (
     QueryEmbedder,
     ScoredChunk,
@@ -230,9 +230,10 @@ def _reverify_same(
     context: TenantContext,
     principal: Principal,
     expected: list[AuthorizedChunk],
+    authority: QueryAuthority | None,
 ) -> list[AuthorizedChunk]:
     """strict_all 重驗並要求每個來源的 build、revision、point 與內容雜湊都與預期相同，否則 409。"""
-    verified = verify_chunks_or_raise(db, context, principal, expected)
+    verified = verify_chunks_or_raise(db, context, principal, expected, authority)
     by_key = {(c.version_id, c.chunk_index): c for c in verified}
     ordered: list[AuthorizedChunk] = []
     for chunk in expected:
@@ -334,15 +335,17 @@ def answer_question(
     client: OllamaChatClient,
     trace: _AskTrace,
     deadline: float | None = None,
+    authority: QueryAuthority | None = None,
 ) -> AnswerResult:
     """執行 R0～R2 的完整問答；呼叫端須先確認角色具有 `knowledge.ask`。
 
     `deadline` 為呼叫端的整體期限（單調時鐘），與模型自身期限取較早者；首次與語言重試共用同一期限。
+    `authority` 為 None 時以 `principal` 查詢；Agent Worker 以執行租約取代，全部驗權時點都使用同一來源。
     授權或依賴失敗以 AuthError／OllamaUnavailable 拋出，不回傳任何生成文字。
     """
     question = validate_knowledge_query(raw_question, embedder)
     t = time.monotonic()
-    ranked = retrieve_authorized_candidates(db, context, principal, question, top_k, embedder, store_factory)
+    ranked = retrieve_authorized_candidates(db, context, principal, question, top_k, embedder, store_factory, authority)
     t = trace.mark("retrieve", t)
     if not ranked:
         return AnswerResult(INSUFFICIENT_ANSWER, "insufficient", [], [])
@@ -364,7 +367,7 @@ def answer_question(
         client.preflight(limit)
         t = trace.mark("preflight", t)
         # R1 放行：緊接在送出前，以新交易重驗全部 Context 來源；失敗時模型零接收。
-        released = _reverify_same(db, context, principal, context_chunks)
+        released = _reverify_same(db, context, principal, context_chunks, authority)
         t = trace.mark("release", t)
         raw = _chat(client, trace, question, released, SYSTEM_PROMPT, limit)
         t = trace.mark("model", t)
@@ -376,7 +379,7 @@ def answer_question(
         try:
             with client.slot():
                 # 再次送出來源前必須重做 R1。授權失敗（AuthError）直接拋出，第一次的答案也一併丟棄。
-                released = _reverify_same(db, context, principal, released)
+                released = _reverify_same(db, context, principal, released, authority)
                 raw = _chat(client, trace, question, released, RETRY_SYSTEM_PROMPT, limit)
             retry = parse_model_answer(raw, allowed_labels)
             if retry.evidence_status == "supported" and is_traditional_chinese(retry.answer):
@@ -386,7 +389,7 @@ def answer_question(
         t = trace.mark("language_retry", t)
 
     # R2 最終重驗：全部 Context 來源（含未被引用者）；任一失效即丟棄整份答案。
-    _reverify_same(db, context, principal, released)
+    _reverify_same(db, context, principal, released, authority)
     trace.mark("final_verify", t)
 
     labels = {_label(i): chunk for i, chunk in enumerate(released)}

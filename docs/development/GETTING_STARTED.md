@@ -88,15 +88,18 @@ Worker 與本機模型定義在獨立的 `docker-compose.agent.yml`。**此 Comp
    SELECT "Id", "Sku" FROM erp_products WHERE "Sku" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$';
    ```
 
-2. 執行 `docker compose run --rm agent-migrate`，資料庫版本需為 `0026_agent_runs`。升級時不得有其他資料庫連線。
+2. 執行 `docker compose run --rm agent-migrate`，資料庫版本需為 `0027_agent_worker_privilege`。升級時不得有其他資料庫連線。
+
+   由 0026 升級時，若既有 Worker 登入屬於 `agent_runtime`，須先執行 `REVOKE agent_runtime FROM agent_worker;` 並關閉該連線，否則升級會中止。
 3. 以資料庫管理員建立 Worker 專用登入，不得與 API 共用，也不得使用 `IN ROLE`：
 
    ```sql
    CREATE ROLE agent_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
    \password agent_worker
-   GRANT agent_runtime TO agent_worker WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
    GRANT agent_run_worker TO agent_worker WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
    ```
+
+   Worker 登入只能屬於 `agent_run_worker`；具有其他角色、直接授權或物件時，Worker 會拒絕啟動。若需限制 `CONNECT`，請授給 `agent_run_worker` 角色，不要直接授給登入。
 
 4. 在 `.env` 設定 `AGENT_WORKER_DATABASE_URL`、`ERP_SERVICE_SIGNING_KEY`（至少 32 位元組的隨機值，不得與 `JWT_SIGNING_KEY` 相同）、`OLLAMA_MODEL` 與 `OLLAMA_MODEL_DIGEST`。
 5. 把模型載入資料卷。`ollama` 服務不能連外，因此使用可連外的暫時容器：

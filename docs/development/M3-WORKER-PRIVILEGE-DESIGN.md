@@ -1,13 +1,13 @@
 # M3 後續：Agent Worker 權限縮小（第 1 階段）設計
 
-- 狀態：v2（2026-12-25），已納入第 1 輪資安與架構審查意見（[審查紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)）。使用者已核准開始，並列為正式部署前的必要條件；實作前須通過資安與架構設計審查。
+- 狀態：v2（2026-12-25），設計審查 PASS，已實作，待實作審查與最終驗收。已納入第 1 輪資安與架構審查意見（[審查紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)）。使用者已核准開始，並列為正式部署前的必要條件。
 - 背景與第 2 階段：見[風險接受與處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)。
 - 目標：Worker 登入只屬於 `agent_run_worker`，不再屬於 `agent_runtime`。
 - 不做：ERP 簽章移出 Worker（第 2 階段）、變更 API 行為、改寫檢索或授權規則。
 
 ## 1. Migration `0027_agent_worker_privilege`（只向前）
 
-沿用 0026 的維護視窗、`1201201` 鎖、單交易與禁止降版。Preflight 改為確認已套用 0026 且 0027 物件不存在；Postflight 只要求兩個擁有者角色沒有成員，`agent_run_worker` 可以有既有登入。
+沿用 0026 的維護視窗、`1201201` 鎖、單交易與禁止降版。Preflight 改為確認已套用 0026 且 0027 物件不存在；Postflight 沿用 0026 的白名單核對：所有新增與改寫函式（含 `assert_caller`）的擁有者、`SECURITY DEFINER`、`search_path` 與完整授權，以及 `agent_run_owner` 的全部資料表、欄位、Schema 與函式權限。角色成員方面，只要求兩個擁有者角色沒有成員，`agent_run_worker` 可以有既有登入。
 
 **「屬於某角色」一律指 `pg_has_role(登入, 角色, 'MEMBER')`**，涵蓋 `INHERIT FALSE`、只有 `SET` 或 `ADMIN`、以及間接成員。不得用 `USAGE` 判斷互斥，否則這些登入會漏掉，再以 `SET ROLE` 取得權限。
 
@@ -77,7 +77,7 @@ Preflight 對所有屬於 `agent_run_worker` 的非 superuser 登入檢查以上
 - **領取新提問**：持續領取佇列中的提問（跨租戶），並以提問者身分讀取其有權看的文件。
 - **偽造與轉送結果**：保存任意答案或庫存數字；也能把某租戶的內容寫進另一租戶的執行結果，使後者的使用者讀到。
 - **簽發 ERP 唯讀權杖**：任何倉庫（第 2 階段處理）。
-- **讀取向量庫**：可向 Qdrant Token Broker 取得整個 Collection 的短效唯讀權杖。向量庫沒有逐字原文，但稀疏向量的索引就是內文的 token 編號，可還原每段用了哪些詞，`content_hash` 也可驗證猜測；這條路徑不受文件權限與發布狀態限制。
+- **讀取向量庫**：可向 Qdrant Token Broker 取得**任一租戶** Collection 的短效唯讀權杖，不需要該租戶有提問。向量庫沒有逐字原文，但稀疏向量的索引就是內文的 token 編號，可還原每段用了哪些詞，`content_hash` 也可驗證猜測；這條路徑不受文件權限與發布狀態限制。
 - **阻斷服務**：長時間占用 `1201201` 鎖，使 API 的檢索與執行功能逾時。
 
 ## 5. 同步修改清單
@@ -86,6 +86,7 @@ Preflight 對所有屬於 `agent_run_worker` 的非 superuser 登入檢查以上
 |---|---|
 | `tests/test_m2_04_b_postgres_qdrant.py`（檢查 `allowed_doc_ids`） | 改查內部函式，並另外斷言原函式呼叫內部函式與 `assert_runtime_caller()`；不得刪除 |
 | `tests/test_m2_05_candidates_postgres.py`、`test_m2_05_queue_postgres.py` | 固定 head 改為 0027 |
+| `tests/test_m2_04_c_ask_unit.py`（檢索的假函式） | 接受 `authority` 並斷言 API 路徑為 `None`；其他斷言不放寬 |
 | `tests/m3_support.py`、`scripts/testing/run_m3_e2e.py`、`run_m3_knowledge_eval.py` | Worker 登入改為單一角色 |
 | `tests/test_m3_agent_api_postgres.py`（API 登入具有 Worker 角色時停用功能） | 另建雙角色登入 |
 | `docker-compose.agent.yml`、`GETTING_STARTED.md`、`agent_worker.py` 檔頭、`SCHEMA.md`、`SECURITY.md`、`M3-PLAN.md` | 說明改為單一角色 |
@@ -95,10 +96,11 @@ Preflight 對所有屬於 `agent_run_worker` 的非 superuser 登入檢查以上
 - **權限盤點**：列舉所有非系統 Schema，Worker 登入對資料表、欄位與序列沒有任何權限；可執行的函式只有 `agent_ops` 的七個 Worker 函式與 `public` 的觸發器函式。實際讀 `users` 得到 `42501`。
 - **錯誤設定**：只有 `SET`、只有 `ADMIN`、間接成員、其他固定角色 → `assert_caller`、Preflight、啟動檢查都拒絕；直接授權資料表或欄位 → Preflight 與啟動檢查拒絕。正常 API 登入（含 `IN ROLE`）與正常 Worker 登入通過。
 - **升級**：已有單一角色 Worker 登入時可由 0026 升到 0027；有錯誤設定時中止並維持 0026。
+- **Postflight**：函式擁有者錯誤或多出授權時，升級中止並維持 0026。
 - **內部函式**：兩種擁有者角色的成員與 superuser 直接呼叫都被拒。
 - **租約**：錯誤、過期、已被接手、已完成、A 的執行配 B 的租約 → `P1211`；要求取消 → `P1210`。鎖被占用時約 2 秒失敗。
 - **等價**：以真實已發布文件比對新舊函式，逐欄相同；停用使用者、登出、移除成員、撤銷文件授權、改版後的結果或錯誤碼也相同。
-- **併發**：等待鎖期間發生停用、登出、撤銷文件授權、取消 → 不回傳文件。
+- **併發**：等待執行列或身分資料的鎖期間發生停用、登出、撤銷文件授權、取消 → 不回傳文件。
 - **跨租戶**：以有效租約帶入其他租戶或無權文件的版本 → `strict_all=false` 為空、`true` 為 `P1207`。
 - **流程**：以單一角色登入、真實 PostgreSQL 與假的向量庫及模型執行 `RunFlow`：
   - 正常完成（含語言重試）時，所有驗權都使用新函式。

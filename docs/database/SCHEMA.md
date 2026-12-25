@@ -189,9 +189,9 @@ CREATE TABLE document_chunks (
 
 目前資料庫保證 `current_version` 指向現有且同租戶的版本、儲存狀態值有效，以及同租戶非空冪等鍵不重複；`0011` 鍵登錄限制詳見第 8 節。既有版本在 Migration 後保守標為 `pending_upload`，不能據此判定物件已存在；上傳流程須先對帳 MinIO 才可標為 `stored`。`failed` 僅代表某次上傳尚未確認成功、允許以同一冪等鍵重試；由於先前逾時的 MinIO PUT 可能晚到，`failed` 不代表物件不存在，也不能作為刪除授權。資料庫提交結果不明時，須以同鍵重新讀取狀態並對帳。孤兒物件候選登錄、鍵輪替及安全清理尚未實作，無法以目前 Schema 安全辨認或刪除候選物件。**`ready` 後發布、Owner 成員資格、同 SHA256 去重與檢索時 ACL 重驗尚未實作**。現行單一文件 Metadata 讀取已有 Tenant Membership 與 ACL 檢查；在對應 API／交易測試完成前，不可開放原文讀取或知識檢索。
 
-## 5. Agent 執行歷程（Migration `0026_agent_runs`，已實作）
+## 5. Agent 執行歷程（Migration `0026_agent_runs`、`0027_agent_worker_privilege`，已實作）
 
-DDL 以 [`0026_agent_runs.sql`](../../apps/api/migrations/versions/0026_agent_runs.sql) 為準，不在此重複。
+DDL 以 [`0026_agent_runs.sql`](../../apps/api/migrations/versions/0026_agent_runs.sql) 與 [`0027_agent_worker_privilege.sql`](../../apps/api/migrations/versions/0027_agent_worker_privilege.sql) 為準，不在此重複。
 
 | 資料表 | 主要內容 |
 |---|---|
@@ -199,7 +199,8 @@ DDL 以 [`0026_agent_runs.sql`](../../apps/api/migrations/versions/0026_agent_ru
 | `agent_ops.agent_run_events` | 每個步驟的開始、完成、失敗與耗時；不含問題與業務資料 |
 
 - **沒有任何登入可直接讀寫這兩張表**，只能呼叫 `agent_ops` 的受控函式。函式由 `agent_run_owner`（不可登入、最小權限）擁有，每次都在資料庫內重新檢查使用者、工作階段、租戶、成員資格與倉庫授權。
-- `agent_runtime`（API）只能建立、讀取、列出與取消自己的執行；`agent_run_worker`（Worker）只能領取、檢查、記錄與保存。
+- `agent_runtime`（API）只能建立、讀取、列出與取消自己的執行；`agent_run_worker`（Worker）只能領取、檢查、記錄與保存，以及用執行租約查詢文件。兩種角色不得同時授予同一登入。
+- 知識查詢的授權規則只有一份，位於 `document_publication` 的 `list_publications_core` 與 `verify_chunks_core`。API 以登入者身分、Worker 以執行租約呼叫，兩者都不能直接使用內部函式。
 - 工作佇列以 `FOR UPDATE SKIP LOCKED` 領取，並以租約權杖防止舊 Worker 覆蓋結果。中斷的執行最多處理 2 次。
 - `UNIQUE (tenant_id, user_id, request_id)` 保證冪等。
 - 結果的倉庫範圍由資料庫依問題類型寫入，不由 Worker 回報，因此結果為空時撤權仍會生效。

@@ -9,11 +9,11 @@
 |---|---|
 | 瀏覽器 → API | 沿用現有登入、`X-Tenant-ID` 與 CSRF 標頭 |
 | API → 資料庫 | API 登入只屬於 `agent_runtime`，只能經受控函式建立、讀取與取消自己的執行 |
-| Worker → 資料庫 | 獨立登入，屬於 `agent_runtime`（知識檢索函式要求）與 `agent_run_worker`（領取與保存） |
+| Worker → 資料庫 | 獨立登入，只屬於 `agent_run_worker`；知識檢索使用綁定執行租約的函式（Migration 0027） |
 | Worker → ERP | 每次呼叫簽發 60 秒權杖；簽章密鑰只放在 Worker 與 ERP，**API 行程不持有** |
 | 模型 | 輸入與輸出都不可信；模型只決定問題類型與商品代碼，無法影響工具、倉庫、期間或路徑 |
 
-**Worker 的實際權限很大；使用者 2026-12-25 接受，[處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)待核准。** `agent_runtime` 依 Migration 0012 可讀 `users`（含密碼雜湊），也可新增與修改工作階段、成員資格與倉庫授權；因此能冒用任何使用者讀取其提問與結果。Worker 若被攻破，影響等同 API 被攻破，且能以 ERP 密鑰簽發任何倉庫的唯讀權杖。知識檢索函式要求此成員資格，M3 不拆分既有角色，改以下列方式降低風險：不連外的專用網路、非 root、唯讀檔案系統、沒有 JWT 密鑰，以及模型輸出不能執行任何動作。反方向（API 領取或完成執行）由資料庫權限禁止。
+**Worker 權限（2026-12-25 更新）：** 初版的 Worker 因知識檢索函式而屬於 `agent_runtime`，影響等同 API 被攻破。Migration 0027 已移除此需求，[設計](M3-WORKER-PRIVILEGE-DESIGN.md)；仍存在的風險見該文件 §4。其他緩解：不連外的專用網路、非 root、唯讀檔案系統、沒有 JWT 密鑰，以及模型輸出不能執行任何動作。
 
 ## 2. Demo ERP（`erp-read`）
 
@@ -100,7 +100,7 @@
 
 - 內部函式（`assert_member`、`assert_caller`、收斂）不授權給任何執行角色。
 - 每個對外函式先執行 `assert_caller(kind)`：隔離等級為 READ COMMITTED、未使用 `SET ROLE`、登入不是特權角色，且不是 `agent_run_owner` 成員。API 函式要求 `agent_runtime` 成員；Worker 函式要求 `agent_run_worker` 成員。
-- `agent_run_worker` 成員也能呼叫 API 函式（見 §1）。部署指引要求 API 登入不得是 `agent_run_worker` 成員，API 的執行紀錄端點於啟動後首次使用時檢查，不符即回 `503`。
+- 0027 起兩種角色互斥，Worker 登入也不得屬於任何其他角色，不符一律 `42501`。API 的執行紀錄端點另外於啟動後首次使用時檢查登入，屬於 `agent_run_worker` 即回 `503`。
 - Postflight 逐項核對擁有者、`search_path`、函式與資料表 ACL，以及上表的欄位權限，多或少都失敗。
 
 **鎖序：** `1201201`（共享）→ 使用者 advisory lock → 執行列 → `users` → `sessions` → `tenants` → `memberships` → 倉庫授權。
@@ -144,7 +144,7 @@
 ### 4.4 Worker
 
 - 指令 `python -m src.agent_worker`，單行程一次處理一筆，沒有工作時每秒查詢一次。資料庫暫時失敗時退避重試，最長 30 秒。收到 SIGTERM 後不再領取，等目前工作完成或期限到。
-- 啟動檢查：登入具有 `agent_run_worker` 的執行權、ERP 密鑰有效，且 `langsmith.utils.tracing_is_enabled()` 為否，**避免 LangGraph 相依套件把問題與 ERP 資料送到外部**。任一不符即結束。測試涵蓋 `LANGSMITH_TRACING`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_TRACING_V2`。
+- 啟動檢查：登入具有 `agent_run_worker` 的執行權且沒有其他角色、直接授權或物件、ERP 密鑰有效，且 `langsmith.utils.tracing_is_enabled()` 為否，**避免 LangGraph 相依套件把問題與 ERP 資料送到外部**。任一不符即結束。測試涵蓋 `LANGSMITH_TRACING`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_TRACING_V2`。
 - ERP 密鑰與 ERP 位址由 Worker 專用設定類別讀取，只讀環境變數、不讀 `.env`，也不加入共用 `Settings`，以免 API 行程載入。Worker 使用自己的資料庫 Engine（隱藏參數），不使用共用 Engine。
 - 單次執行上限 120 秒，以單調時鐘計，**最後 10 秒保留給驗權與保存**。其他步驟只能使用扣除後的時間：分類最多 40 秒、說明最多 30 秒，模型與 ERP 呼叫再取自身時限的較小值。說明逾時即改用範本並正常完成。
 - 目前工作最長 120 秒，因此容器的 `stop_grace_period` 為 130 秒。
