@@ -545,7 +545,7 @@ BEGIN
         AND d.objid IN (SELECT oid FROM pg_proc WHERE pronamespace = 'agent_ops'::regnamespace));
   IF actual IS NOT NULL OR has_schema_privilege('agent_run_worker', 'agent_ops', 'CREATE')
      OR has_database_privilege('agent_run_worker', current_database(), 'CREATE') THEN
-    RAISE EXCEPTION '0027 Postflight：agent_run_worker 具有多餘的授權或物件（類型：%）', actual;
+    RAISE EXCEPTION '0027 Postflight：agent_run_worker 具有多餘的授權或物件（類型：%）', COALESCE(actual, 'CREATE');
   END IF;
 
   -- 授權給 PUBLIC 不會記在任何角色名下，因此另以有效權限確認：Worker 不得直接存取任何資料表、欄位或序列。
