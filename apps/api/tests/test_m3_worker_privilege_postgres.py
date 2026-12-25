@@ -112,9 +112,12 @@ def test_startup_rejects_owned_objects(db):  # noqa: F811
 @pytest.mark.parametrize("grant,kind", [
     ("SELECT ON public.users", "pg_class"), ("SELECT (email) ON public.users", "pg_class"),
     ("EXECUTE ON FUNCTION document_publication.assert_runtime_caller()", "pg_proc"),
+    ("EXECUTE ON FUNCTION agent_ops.list_runs(uuid, uuid, uuid)", "list_runs"),
+    ("CREATE ON SCHEMA agent_ops", "CREATE"), ("CREATE ON DATABASE {database}", "CREATE"),
 ])
 def test_startup_rejects_grants_on_worker_role_itself(db, grant, kind):  # noqa: F811
     """授權給群組角色時，登入本身沒有任何直接授權，但同樣能使用。"""
+    grant = grant.format(database=f'"{db.url.database}"')
     db.execute(f"GRANT {grant} TO agent_run_worker")
     try:
         with pytest.raises(WorkerConfigurationError, match=kind):
@@ -244,6 +247,7 @@ def one_call(db, run, refs, name):  # noqa: F811
 
 
 CALLS = ("list", "candidates", "strict")
+
 def test_wrong_point_and_strict_mode_are_enforced_by_the_database(db, docs):  # noqa: F811
     run, first = claim(db, docs.ctx), docs.refs[0]
     wrong = [ChunkAuthorizationRef(first.version_id, 0, first.build_id, 1, uuid.uuid4())]

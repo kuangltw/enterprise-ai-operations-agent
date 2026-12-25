@@ -71,6 +71,8 @@ def main() -> None:
         "Worker 角色多出資料表權限": "GRANT SELECT ON public.users TO agent_run_worker;",
         "Worker 角色多出欄位權限": "GRANT SELECT (email) ON public.users TO agent_run_worker;",
         "Worker 角色多出函式權限": "GRANT EXECUTE ON FUNCTION document_publication.assert_runtime_caller() TO agent_run_worker;",
+        "Worker 角色可建立 Schema": f'GRANT CREATE ON DATABASE "{value("SELECT current_database()")}" TO agent_run_worker;',
+        "Worker 角色可在 agent_ops 建立物件": "GRANT CREATE ON SCHEMA agent_ops TO agent_run_worker;",
         "擁有者角色有成員": f"GRANT agent_run_owner TO up_group WITH {OPTIONS['usage']};",
     }
     for name, statement in tampered.items():

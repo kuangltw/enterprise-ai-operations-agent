@@ -48,7 +48,7 @@
 
 另外，Worker 登入不得擁有物件或被直接授權（`pg_shdepend` 中 `deptype` 為 `a` 或 `o`）。這項由 Preflight 與 Worker 啟動檢查執行，不放在每次呼叫。
 
-誤授權給 `agent_run_worker` 角色本身時，登入看不出異常，因此 Postflight 與啟動檢查也核對角色：只能有 `agent_ops` 的 `USAGE` 與白名單函式，`CONNECT` 除外。
+誤授權給 `agent_run_worker` 角色本身時，登入看不出異常，因此 Postflight 與啟動檢查也核對角色：只能有 `agent_ops` 的 `USAGE` 與白名單函式。資料庫層級只禁止 `CREATE`：`CONNECT` 是部署設定，`TEMPORARY` 預設已授給 `PUBLIC`。
 
 Preflight 對所有屬於 `agent_run_worker` 的非 superuser 登入檢查以上條件，不符就中止升級並提示先撤銷。
 

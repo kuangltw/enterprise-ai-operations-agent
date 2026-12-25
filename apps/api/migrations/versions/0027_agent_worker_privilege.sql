@@ -535,7 +535,7 @@ BEGIN
   END IF;
 
   -- 授權給群組角色時，登入本身看不出異常，因此直接核對角色：只能有 agent_ops 的 USAGE 與上面已核對的函式。
-  -- CONNECT 屬於整個叢集的部署設定，允許授給此角色。
+  -- 資料庫層級只禁止 CREATE：CONNECT 是部署設定，TEMPORARY 則預設就已授給 PUBLIC。
   SELECT string_agg(DISTINCT d.classid::regclass::text, ', ') INTO actual FROM pg_shdepend d
     WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = 'agent_run_worker'::regrole
       AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
@@ -543,7 +543,8 @@ BEGIN
       AND NOT (d.classid = 'pg_namespace'::regclass AND d.objid = 'agent_ops'::regnamespace)
       AND NOT (d.classid = 'pg_proc'::regclass
         AND d.objid IN (SELECT oid FROM pg_proc WHERE pronamespace = 'agent_ops'::regnamespace));
-  IF actual IS NOT NULL OR has_schema_privilege('agent_run_worker', 'agent_ops', 'CREATE') THEN
+  IF actual IS NOT NULL OR has_schema_privilege('agent_run_worker', 'agent_ops', 'CREATE')
+     OR has_database_privilege('agent_run_worker', current_database(), 'CREATE') THEN
     RAISE EXCEPTION '0027 Postflight：agent_run_worker 具有多餘的授權或物件（類型：%）', actual;
   END IF;
 END $$;

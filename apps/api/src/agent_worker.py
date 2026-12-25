@@ -53,6 +53,11 @@ def build_services(environment: Mapping[str, str]) -> FlowServices:
     return FlowServices(engine, RunStore(engine), erp, get_ollama_client, get_query_embedder, get_qdrant_search_store)
 
 
+# Worker 可執行的全部資料庫函式；與 Migration 0027 的白名單一致。
+WORKER_FUNCTIONS = ("append_event", "authorize_step", "claim_run", "fail_run", "finish_run",
+                    "list_run_publications", "verify_run_chunks")
+
+
 def check_database_login(engine: Engine) -> None:
     """登入必須能領取工作，且不得有其他權限；不符時立即結束，而不是無限重試或帶著過大權限執行。
 
@@ -70,7 +75,7 @@ def check_database_login(engine: Engine) -> None:
               AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = session_user)"""))
         if grants:
             raise WorkerConfigurationError(f"資料庫登入具有直接授權或物件，請移除（類型：{grants}）")
-        # 誤授權給群組角色時，登入本身看不出異常；規則與 Migration 0027 的 Postflight 相同，CONNECT 除外。
+        # 誤授權給群組角色時，登入本身看不出異常；升級後才發生的誤授權也由此擋下。
         extra = db.scalar(text("""SELECT string_agg(DISTINCT classid::regclass::text, ', ') FROM pg_shdepend
             WHERE refclassid = 'pg_authid'::regclass AND refobjid = 'agent_run_worker'::regrole
               AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
@@ -80,6 +85,15 @@ def check_database_login(engine: Engine) -> None:
                 AND objid IN (SELECT oid FROM pg_proc WHERE pronamespace = 'agent_ops'::regnamespace))"""))
         if extra:
             raise WorkerConfigurationError(f"agent_run_worker 角色具有多餘的授權或物件，請移除（類型：{extra}）")
+        # 上面略過整個 agent_ops 與資料庫層級，這裡補查實際權限。TEMPORARY 預設已授給 PUBLIC，不檢查。
+        functions = db.scalar(text("""SELECT string_agg(proname, ', ' ORDER BY proname) FROM pg_proc
+            WHERE pronamespace = 'agent_ops'::regnamespace AND has_function_privilege(session_user, oid, 'EXECUTE')
+              AND proname <> ALL (:allowed)"""), {"allowed": list(WORKER_FUNCTIONS)})
+        if functions:
+            raise WorkerConfigurationError(f"資料庫登入可執行多餘的函式，請撤銷：{functions}")
+        if db.scalar(text("""SELECT has_schema_privilege(session_user, 'agent_ops', 'CREATE')
+            OR has_database_privilege(session_user, current_database(), 'CREATE')""")):
+            raise WorkerConfigurationError("資料庫登入具有 CREATE 權限，請撤銷")
 
 
 def process(services: FlowServices, run: ClaimedRun) -> str:

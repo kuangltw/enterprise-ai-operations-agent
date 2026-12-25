@@ -99,7 +99,7 @@ Worker 與本機模型定義在獨立的 `docker-compose.agent.yml`。**此 Comp
    GRANT agent_run_worker TO agent_worker WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
    ```
 
-   Worker 登入只能屬於 `agent_run_worker`；具有其他角色、直接授權或物件時，Worker 會拒絕啟動。若需限制 `CONNECT`，請授給 `agent_run_worker` 角色，不要直接授給登入。除 `CONNECT` 外，不得再授予此角色任何權限，否則 Worker 同樣拒絕啟動。
+   Worker 登入只能屬於 `agent_run_worker`；具有其他角色、直接授權或物件時，Worker 會拒絕啟動。若需限制 `CONNECT`，請授給 `agent_run_worker` 角色，不要直接授給登入。除 `CONNECT` 外，不要再授予此角色任何權限；多出資料表、欄位、函式或 `CREATE` 權限時，Worker 同樣拒絕啟動。
 
 4. 在 `.env` 設定 `AGENT_WORKER_DATABASE_URL`、`ERP_SERVICE_SIGNING_KEY`（至少 32 位元組的隨機值，不得與 `JWT_SIGNING_KEY` 相同）、`OLLAMA_MODEL` 與 `OLLAMA_MODEL_DIGEST`。
 5. 把模型載入資料卷。`ollama` 服務不能連外，因此使用可連外的暫時容器：
