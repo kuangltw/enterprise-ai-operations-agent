@@ -240,7 +240,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 | M3-A7 惡意指令 | PASS | 真實 ERP 只收到畫面選定的倉庫、期間與唯讀工具；另有 8 題攻擊題皆判為不支援 |
 | M3-A8 摘要核對 | PASS | 固定句型逐項核對，含審查員提出的全部繞過例句 |
 | M3-A9 瀏覽器操作 | PASS | 真實模型 11 項、假模型 11 項；知識問答在此環境不可用，另以真實服務經 API 與 Worker 驗證 |
-| M3-A10 契約 | PASS | ERP 完整基準比對；API 核對路徑、方法與欄位。CI 已加入設定，**尚未在 GitHub 執行** |
+| M3-A10 契約 | PASS | ERP 完整基準比對；API 核對路徑、方法與欄位。CI 已於 `d86ed6e` 在 GitHub 全部通過 |
 
 | 品質門檻 | 目標 | 結果 |
 |---|---|---|
