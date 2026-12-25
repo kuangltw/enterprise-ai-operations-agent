@@ -93,4 +93,5 @@
 | P6 | 佇列 autovacuum 調校、流失測試、觸發器延遲測試 | architect 第 1 輪 | 高流量時佇列可能膨脹，先以量測觀察 |
 | P7 | 佇列對 `document_index_jobs(id)` 加 FK（只能參照主鍵，`(id, tenant_id)` 沒有對應唯一約束） | 主代理第 2 輪 | 原表沒有刪除路徑，現況不會產生孤兒列 |
 | P9 | `accept_internal`（0021）的閉包清單也加入佇列表 | security 實作審查疑慮 | DBA 誤授 Registrar 佇列權限時，候選查詢會拒絕，但 `accept_initial` 不會；誤授本身可讀到跨租戶的工作識別欄位。屬部署誤授權情境，不是 0025 造成 |
+| P10 | 新增 Migration 改寫候選查詢：固定沿佇列索引依序取列、逐筆驗權、取滿即停，並限制單次掃描列數（[問題與選項](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)） | 2026-12-26 壓力測試 | 待登錄量很大時（實測 100 萬筆 20.3 秒）取第一頁逾時，Registrar 無法開始消化；部署限制無法解除 |
 | P8 | 部署文件禁止 `pg_restore --disable-triggers`，並提供還原後檢查所有 ALWAYS 觸發器仍為 `A` 的 SQL | security 第 3 輪實測（既有風險，不是 0025 造成） | 以該旗標還原後，0017／0018 既有保護觸發器會被降級，replica 模式下可刪除 grants |

@@ -75,7 +75,9 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
 
    Registrar 遇到設定錯誤或權限不符時，會以非零碼退出，而且刻意不自動重啟（Fail-Closed）。如果狀態是 `exited`，查看 `logs vector-registrar` 的 `stage=` 與 `sqlstate=`。
 6. **選用：限定單一租戶。** 預設處理全部有效租戶。只有需要限定時，才加上 `-f docker-compose.workers.tenant.yml`，並設定 `VECTOR_REGISTRAR_TENANT_ID`。加了這個檔案卻沒設定時，Compose 會直接失敗。
-7. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
+7. **已有大量文件、第一次啟用 Registrar 之前先確認待登錄量。** 升級到 0025 時，所有「解析完成、還沒有向量工作」的文件會回填進佇列。待登錄量很大時（實測 100 萬筆），Registrar 取第一頁會超過 5 秒逾時而無法開始處理，日誌會持續出現 `scan_failed … sqlstate=57014`。此問題尚未修正，見[說明](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)；預期存量超過約 5 萬筆且尚未啟用 Registrar 的部署，先不要啟用。待登錄量可由資料庫管理員查詢：`SELECT count(*) FROM vector_index.initial_candidate_queue;`
+8. **升級 0025 失敗於鎖定時可直接重試。** Migration 0025 以 `LOCK TABLE … NOWAIT` 鎖表，autovacuum 正在處理相關資料表時會以 `LockNotAvailable` 立即失敗；整個 Migration 會回復，不留殘餘。大量寫入後先等 autovacuum 結束（或手動 `VACUUM ANALYZE`）再升級。回填 100 萬筆時約持有鎖 5 秒。
+9. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
 
 ## 啟用營運助理（M3 Agent Worker）
 

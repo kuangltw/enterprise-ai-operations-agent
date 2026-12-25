@@ -1,6 +1,6 @@
 # Enterprise AI Operations Agent（企業 AI 營運代理系統）
 
-> **目前階段（2026-12-25）：M3 ERP 查詢、Agent 與庫存分析開發驗收 CONDITIONAL PASS，已合併至 `main`；背景程式的資料庫權限已縮小（第 1 階段 CONDITIONAL PASS）。** 最新版本的中文題庫引用正確率為 91.9%，未達 95% 目標；扣分的變動來自英文文件以中文回答時的[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。M2 已完成開發驗收，W5-0025 大量資料壓力測試延後，正式部署前必要驗收尚未執行。 [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
+> **目前階段（2026-12-25）：M3 ERP 查詢、Agent 與庫存分析開發驗收 CONDITIONAL PASS，已合併至 `main`；背景程式的資料庫權限已縮小（第 1 階段 CONDITIONAL PASS）。** 最新版本的中文題庫引用正確率為 91.9%，未達 95% 目標；扣分的變動來自英文文件以中文回答時的[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)。M2 已完成開發驗收；W5-0025 大量資料壓力測試已於 2026-12-26 完成，平常運作的成本不再隨存量成長，但發現[待登錄量很大時會逾時](docs/development/issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)，資料量上限的部署限制維持。正式部署前必要驗收尚未執行。 [當前交接](docs/development/CURRENT_STATE.md) · [驗收紀錄](docs/testing/ACCEPTANCE.md)
 
 本專案是可公開檢視的企業 AI Agent + RAG（檢索增強生成）參考實作，包含 **SOP 知識問答、庫存與銷售分析、採購建議及人工核准、Agent 執行監控**。重點為跨系統整合、權限、安全交易與可復原性。
 
@@ -24,7 +24,7 @@
 | **M2-02：索引 Worker 與 PDF 解析／Chunking** | **獨立最終覆核與本機隔離驗收完成，PR #2 已合併**。單租戶 Worker 領用、systemd Parser 隔離、硬截止與回收、具頁碼與版本的區塊寫回 | 驗證目標部署環境 |
 | **M2-03：Embedding 與向量索引** | **開發驗收 PASS**。固定版本 BGE-M3、Qdrant 寫入、對帳與重建已驗證。[開發驗收](docs/testing/ACCEPTANCE.md#11-m2-03-embedding-與向量索引開發驗收) | 目標環境部署前必要驗收 |
 | **M2-04：SOP 檢索與問答** | **已結案，PR #4 已合併**。A 新版上傳、B Hybrid 檢索（Qdrant RRF＋PostgreSQL 權威核對）PASS；C 知識問答 Ask、本機 Ollama 與引用 PASS；D 全鏈整合、品質資料集與效能 CONDITIONAL PASS（P3 接受風險）。[驗收矩陣](docs/development/M2-04-ACCEPTANCE.md) · [D 替代驗收](docs/development/M2-04-D-ALTERNATIVE-ACCEPTANCE.md) | 目標環境部署前必要驗收（Broker 帳號隔離、Ollama 設定等）；[回答語言](docs/development/issues/M2-04-ASK-ANSWER-LANGUAGE.md)已由 M3 解決，但產生[翻譯偏差](docs/development/issues/M3-ASK-TRANSLATION-FIDELITY.md)；向量工作產品呼叫端已由 M2-05 解決 |
-| **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 專用網路隔離（W19）已完成並經本機部署驗證、候選查詢效能（W5-0025：已實作，大量資料壓力測試未完成）、單一租戶 override 與佈建指引（W17）已完成 |
+| **M2-05：向量工作自動登錄** | **開發驗收 PASS，[PR #5](https://github.com/kuangltw/enterprise-ai-operations-agent/pull/5) 已合併**。獨立 Registrar、受限角色、冪等登錄、唯讀候選查詢、錯誤退避與租戶限定；已驗證產品路徑自動登錄及跨租戶隔離。[設計](docs/development/M2-05-DESIGN.md) · [實作紀錄](docs/reviews/m2-05/IMPLEMENTATION_LOG.md) | 專用網路隔離（W19）已完成並經本機部署驗證、候選查詢效能（W5-0025：已實作；2026-12-26 壓力測試發現待登錄量很大時逾時，待修正）、單一租戶 override 與佈建指引（W17）已完成 |
 | **M3：ERP 查詢、Agent 與庫存分析** | **開發驗收 CONDITIONAL PASS**。Demo ERP 唯讀端點與短效服務權杖、確定性補貨計算、背景執行佇列、LangGraph 流程、營運助理畫面；分類 96.7%、中文題庫引用 97.2%（權限縮小後的最新版本為 91.9%，未達標）、下單越權 0。[規格](docs/development/M3-DESIGN.md) · [驗收](docs/testing/ACCEPTANCE.md#14-m3-erp-與-agent-庫存分析開發驗收) | 英文文件翻譯偏差（M2 英文題庫引用 89.2%，目標 95%）、[Worker 權限縮小](docs/development/issues/M3-WORKER-DB-PRIVILEGE.md)（第 1 階段已完成；部署前須在目標環境確認）、目標環境部署驗收 |
 | **M4～M6：採購核准、監控與公開 Demo** | **尚未開始** | 端到端業務整合、治理及產品驗收 |
 
@@ -145,6 +145,8 @@ python scripts/security/check_staged_secrets.py
 
 - **目前支援的資料量上限：已完成的索引工作約 5 萬筆以內。** 預期存量超過約 5 萬筆的部署，在修正完成前不要啟用 `VectorJobRegistrar`（向量工作自動登錄）。
 - 原因：修正前（Migration 0024），Registrar 每次輪詢都從頭掃描全部已完成的工作來找候選。2026-12-08 W5 量測（熱快取，結果為下限）：10 萬筆時每次掃描約 1.6 秒，幾乎長期占用一個資料庫 CPU 核心；依線性推估約 30.8 萬筆會碰到 5 秒的 `statement_timeout`，實際臨界值會更低，冷快取時也會更差。[量測紀錄](docs/development/TEST_EVIDENCE.md#2026-12-08-w5-候選查詢空掃描成本量測)
-- 此問題列為**部署阻斷**（使用者 2026-12-17 決定）：修正工作包 W5-0025（Migration 0025，讓查詢只看尚未登錄的工作）已實作並通過功能測試，但 50 萬／100 萬筆壓力測試尚未執行；完成量測前，不視為可正式上線的版本。
+- 此問題列為**部署阻斷**（使用者 2026-12-17 決定）：修正工作包 W5-0025（Migration 0025，讓查詢只看尚未登錄的工作）已實作並通過功能測試，2026-12-26 完成 50 萬／100 萬筆壓力測試。[量測紀錄](docs/development/TEST_EVIDENCE.md#2026-12-26-w5-0025-壓力測試綁定程式快照-3b0dd16-與-a555c67)
+  - **已改善**：Registrar 持續運作時，100 萬筆存量下每次輪詢的掃描約 0.5 ms，不再隨存量成長。
+  - **尚未解決**：待登錄量本身很大時（實測 100 萬筆）取第一頁要 20.3 秒，超過逾時。已有大量存量、才第一次啟用 Registrar 的部署會卡住，因此上述上限維持；修正方案待決定。[說明](docs/development/issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)
 
 **設計基準 v0.1，實作進度更新於 2026-12-25。** 實作時若改變設計，必須同步更新文件、測試與 ADR。
