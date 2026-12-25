@@ -1,6 +1,6 @@
 # M3 後續：Agent Worker 權限縮小（第 1 階段）設計
 
-- 狀態：v2（2026-12-25），設計與實作審查 PASS，已實作；最終驗收的權限項目通過，中文題庫未達標，待使用者決定（[驗收](../testing/ACCEPTANCE.md#141-worker-權限縮小第-1-階段)）。已納入第 1 輪資安與架構審查意見（[審查紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)）。使用者已核准開始，並列為正式部署前的必要條件。
+- 狀態：v2（2026-12-25），設計與實作審查 PASS，已實作；最終驗收的權限項目通過，中文題庫未達標，使用者 2026-12-25 決定列為已知問題，以 CONDITIONAL PASS 結案（[驗收](../testing/ACCEPTANCE.md#141-worker-權限縮小第-1-階段)）。已納入第 1 輪資安與架構審查意見（[審查紀錄](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)）。使用者已核准開始，並列為正式部署前的必要條件。
 - 背景與第 2 階段：見[風險接受與處理方案](issues/M3-WORKER-DB-PRIVILEGE.md)。
 - 目標：Worker 登入只屬於 `agent_run_worker`，不再屬於 `agent_runtime`。
 - 不做：ERP 簽章移出 Worker（第 2 階段）、變更 API 行為、改寫檢索或授權規則。

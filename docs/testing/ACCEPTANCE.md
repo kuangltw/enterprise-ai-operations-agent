@@ -261,7 +261,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 
 ### 14.1 Worker 權限縮小第 1 階段
 
-**2026-12-25，快照 `2ce95c5`：權限目標全部通過；中文題庫引用正確率 91.9%，未達 95%，待使用者決定，尚未結案。** [設計](../development/M3-WORKER-PRIVILEGE-DESIGN.md)、[審查](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)、[證據](../development/TEST_EVIDENCE.md#2026-12-25-worker-權限縮小與檢索同分排序綁定程式快照-2ce95c5)。
+**2026-12-25，快照 `2ce95c5`：CONDITIONAL PASS。** 權限目標全部通過；中文題庫引用正確率 91.9%，未達 95%。使用者 2026-12-25 決定將英文文件的翻譯偏差列為已知問題並結案，門檻未調整。 [設計](../development/M3-WORKER-PRIVILEGE-DESIGN.md)、[審查](../reviews/m3/WORKER_PRIVILEGE_REVIEW_LOG.md)、[證據](../development/TEST_EVIDENCE.md#2026-12-25-worker-權限縮小與檢索同分排序綁定程式快照-2ce95c5)。
 
 | 條件 | 結果 | 依據 |
 |---|---|---|
