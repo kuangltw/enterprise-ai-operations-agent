@@ -611,10 +611,16 @@ def retrieve_authorized_candidates(
     except (SessionUnauthorized, DocumentNotFound, ActionForbidden, KnowledgeContextChanged, SQLAlchemyError) as exc:
         raise _map_auth_or_db_error(exc) from exc
 
-    return [
+    # 同分時以內容決定先後。識別碼每次匯入都會重新產生，若用來排序，同一批文件會取到不同來源或順序，
+    # 使回答與驗收結果無法比較。必須在驗權之後排序：只有通過核對的內容才有雜湊可用。
+    ranked = [
         ScoredChunk(chunk=chunk, score=score_by_key[(chunk.version_id, chunk.chunk_index, chunk.build_id)])
-        for chunk in fetched[:top_k]
+        for chunk in fetched
     ]
+    ranked.sort(key=lambda item: (
+        -item.score, item.chunk.content_hash, item.chunk.chunk_index, str(item.chunk.version_id),
+    ))
+    return ranked[:top_k]
 
 
 @router.post(
