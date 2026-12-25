@@ -220,7 +220,7 @@ class _SummaryChecker:
     def _reset(self) -> None:
         self.warehouse: str | None = None
         self.sku: str | None = None
-        self.after_count = False  # 前一子句是「共 N 項商品」，或仍在列舉其狀態
+        self.after_count = False  # 前一子句是「共 N 項商品」
 
     def check(self, text: str) -> None:
         for sentence in re.split(r"[。!?;\n]", text):
@@ -232,7 +232,7 @@ class _SummaryChecker:
                     self._clause(clause)
 
     def _clause(self, rest: str) -> None:
-        among = named_warehouse = False
+        among = False
         while match := _LEAD.match(rest) or _PERIOD.match(rest) or _AMONG.match(rest):
             _require(match.re is not _PERIOD or int(match[1]) == self.facts.period_days)
             among = among or match.re is _AMONG
@@ -241,18 +241,18 @@ class _SummaryChecker:
             _require(not among)
             return
         if self.warehouse_at and (match := self.warehouse_at.match(rest)):
-            self.warehouse, self.sku, named_warehouse = self.warehouses[match[1]], None, True
+            self.warehouse, self.sku = self.warehouses[match[1]], None
             rest = rest[match.end():]
         if self.sku_at and (match := self.sku_at.match(rest)):
             self.sku = match[1]
             rest = rest[match.end():]
+        # 「其中」所指的範圍必須是緊接在前的商品總數，否則從屬關係無法核對。
+        _require(not among or self.after_count)
+        self.after_count = False
         if self.sku is not None:
             self._about_item(self.sku, rest)
-            self.after_count = False
-            return
-        # 「其中」所指的範圍必須是緊接在前的商品總數；另外寫明倉庫時不受此限。
-        _require(not among or self.after_count or named_warehouse)
-        self._about_totals(rest)
+        else:
+            self._about_totals(rest)
 
     def _item(self, sku: str) -> Fact | None:
         """唯一對應的（倉庫、商品）；沒寫倉庫而商品在多個倉庫時為 None。"""
