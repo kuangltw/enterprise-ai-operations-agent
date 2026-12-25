@@ -53,6 +53,10 @@ def main() -> None:
         if os.getenv("M2_05_PG_FAST") == "1" else []
     )
     backfill_seed = "tests/test_m2_05_scan_bench_postgres.py" if os.getenv("W5_BACKFILL_ROWS") else ""
+    # 量測測試只在 RUN_M2_05_BENCH=1 時執行。只設回填筆數會讓量測被略過、結束碼仍為 0，還印出一筆
+    # 沒有回填資料的 W5_MIGRATION_0025_MS，容易被誤當成回填數字，所以直接拒絕。
+    if backfill_seed and os.getenv("RUN_M2_05_BENCH") != "1":
+        raise SystemExit("W5_BACKFILL_ROWS 需要同時設定 RUN_M2_05_BENCH=1")
     # 0025 以 LOCK TABLE … NOWAIT 取鎖，大量建資料後可能撞到 autovacuum 而失敗（整個 Migration 是單一交易，
     # 失敗即完整回復）。只有回填量測才重試，每次重試都印出 W5_MIGRATION_0025_RETRY 留下紀錄，計時只算
     # 成功的那一次；平常的功能測試不重試，取鎖失敗要照實失敗。
@@ -123,7 +127,7 @@ def main() -> None:
             # 各階段在同一個容器內執行（/tmp 的種子檔案才能跨階段共用）：
             # 1) 升到 0023 並以舊版函式建立「存量」來源（驗證 P1：含既有資料升級 0024）；
             # 2) 升到 0024 並建立「已登錄／未登錄」兩種存量（驗證 W5-0025：0025 回填只納入未登錄者）；
-            # 3) 升到 head（執行 0025）；
+            # 3) 先單獨升到 0025（計時，輸出 W5_MIGRATION_0025_MS），再升到 head；
             # 4) 跑主測試。glob 讓之後新增的 tests/test_m2_05_*_postgres.py 自動納入。
             seed = "tests/test_m2_05_candidates_postgres.py"
             seed_0024 = "tests/test_m2_05_queue_postgres.py"

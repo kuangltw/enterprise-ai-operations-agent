@@ -5,8 +5,8 @@
   completed 工作都已有向量授權。0024 的查詢要走過全部歷史列才能確認「沒有候選」，成本為 O(N)；
   W5-0025（Migration 0025）改由待登錄佇列驅動，已登錄的工作已出列，空掃描不應再隨存量成長。
   這個空掃描每個輪詢間隔（預設 2 秒）就發生一次，是 W5 要量的最壞情況。
-- 資料全程走正式契約：``upload_recovery.claim``／``finish`` 建立工作，由真正的 ``VectorJobRegistrar``
-  登錄向量授權。不以 ``session_replication_role`` 或直接 INSERT 複製列：授權表的保護觸發器是 ENABLE ALWAYS，
+- 資料走正式契約：``upload_recovery.claim``／``finish`` 建立工作，由真正的 ``VectorJobRegistrar``
+  登錄向量授權；只有「解析完成」這一步由管理員直接 UPDATE（會觸發 0025 的入列觸發器）。不以 ``session_replication_role`` 或直接 INSERT 複製列：授權表的保護觸發器是 ENABLE ALWAYS，
   而且 ``(tenant_id, document_version_id)`` 唯一，複製列會牽動 6 張表，也會讓資料失真。
 - 以線性回歸呈現每千筆的掃描成本與固定成本；0024 的歷史數字見 TEST_EVIDENCE 2026-12-08 W5。
   W5-0025 的驗收（使用者 2026-12-08）：completed 50 萬與 100 萬筆，每次輪詢耗時不得隨存量明顯增加。
@@ -106,12 +106,17 @@ def _grow_to(admin, ctx, target, batch=int(os.getenv("W5_BENCH_SEED_BATCH", "100
 def _register_all(registrar):
     """以產品 run_once 登錄到收斂；回傳登錄筆數。"""
     total = 0
+    stalled = 0
     while True:
         report = registrar.run_once()
         assert not report.early_backoff_triggered, report
-        total += report.accepted + report.replayed
+        progressed = report.accepted + report.replayed
+        total += progressed
         if report.candidates_fetched == 0:
             return total
+        # 取得候選卻連續沒有登錄任何一筆（例如全部在冷卻中）時直接失敗，避免空轉到容器逾時。
+        stalled = 0 if progressed else stalled + 1
+        assert stalled < 5, report
 
 
 def _time_scan(engine, expected_rows=0):
@@ -167,7 +172,7 @@ def _refresh_stats(admin):
 
 
 def _explain(admin):
-    """對 head 函式（0025）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
+    """對 0025 定義的函式（之後的版本沒有重新定義）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
     驅動節點，證明查詢由佇列索引的有序掃描驅動。"""
     with admin.connect() as db:
         plan = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _first_page_sql())).scalar()
@@ -309,6 +314,8 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
     # 1) 掃描本身（EXPLAIN 執行時間，不含固定成本）：最大量級不得超過最小量級的 1.5 倍加 5 ms。
     #    0024 在 10 倍存量時掃描成長約 14 倍（TEST_EVIDENCE 2026-12-08 W5），這個門檻足以分辨。
     # 2) 函式總耗時（含固定的閉包檢查）：1.5 倍加 50 ms，容許快取與量測抖動。
+    # 成長判定是「最後一個量級對第一個量級」，只有一個檢查點時下列比較恆為真，所以直接失敗。
+    assert len(points) >= 2, "W5_BENCH_CHECKPOINTS 至少要兩個量級才能判定成本是否隨存量成長"
     first, last = points[0], points[-1]
     assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 5, (first, last)
     assert last["scan_ms_median"] <= first["scan_ms_median"] * 1.5 + 50, (first, last)
@@ -358,8 +365,10 @@ def test_w5_backfill_queues_every_seeded_job_and_first_page_stays_fast(admin, lo
 
     回填耗時由隔離腳本在 ``alembic upgrade 0025`` 前後計時，輸出 ``W5_MIGRATION_0025_MS``。
     """
-    if not BACKFILL_ROWS or not os.path.exists(BACKFILL_SEED_FILE):
-        pytest.skip("需要 W5_BACKFILL_ROWS 與 0024 階段的回填種子")
+    if not BACKFILL_ROWS:
+        pytest.skip("需要 W5_BACKFILL_ROWS")
+    # 有要求回填量測卻沒有種子，代表 0024 階段沒有建立資料；略過會讓整體顯示通過，所以直接失敗。
+    assert os.path.exists(BACKFILL_SEED_FILE), "找不到 0024 階段的回填種子，回填量測沒有資料可量"
     with open(BACKFILL_SEED_FILE, encoding="utf-8") as fh:
         seed = json.load(fh)
     with admin.connect() as db:
@@ -396,5 +405,6 @@ def test_w5_backfill_queues_every_seeded_job_and_first_page_stays_fast(admin, lo
     # 以讀取頁數判定：每筆候選約 20～30 頁，50 筆不應超過 1 萬頁；並須在 Registrar 掃描交易的
     # statement_timeout 之內，否則回填後的存量永遠排不掉。
     # ANALYZE 之前的數字只記錄、不斷言，由 TEST_EVIDENCE 判讀是否需要在升級程序補 ANALYZE。
-    assert after["first_page_ms_median"] < TIMEOUT_MS, after
+    # Registrar 每一次掃描超過逾時都會被取消，所以每個樣本都必須在逾時之內；中位數只留作紀錄。
+    assert max(after["first_page_ms"]) < TIMEOUT_MS, after
     assert _buffers(after["explain"]) <= 10000, after
