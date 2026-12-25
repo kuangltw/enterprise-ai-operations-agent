@@ -230,8 +230,13 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
             registered = 0
             # 分段建立、分段登錄：一次堆出數十萬筆待登錄時，取第一頁的成本會隨待登錄量成長
             # （見回填量測），登錄過程可能碰到 Registrar 的 statement_timeout。
+            # 每段建完先更新佇列統計再登錄：統計過時（規劃器以為佇列是空的）時，2 萬筆待登錄就可能
+            # 讓 Registrar 的掃描超過 5 秒被取消（2026-12-26 第二輪實際發生，sqlstate 57014）。
+            # 這是為了能建出百萬筆資料的量測手段，不是產品行為；該現象另記於 TEST_EVIDENCE。
             while (have := _completed(admin, ctx.tenant)) < target:
                 _grow_to(admin, ctx, min(target, have + REGISTER_CHUNK))
+                with admin.begin() as db:
+                    db.exec_driver_sql(f"ANALYZE {QUEUE}")
                 registered += _register_all(registrar)
             seed_s = time.perf_counter() - t0
             # 佇列表也更新統計：正式環境的 autovacuum 會在大量入列、出列後把它視為空表，
