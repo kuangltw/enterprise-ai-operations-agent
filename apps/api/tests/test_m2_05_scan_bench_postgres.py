@@ -48,7 +48,6 @@ BACKFILL_SEED_FILE = "/tmp/w5_backfill_seed.json"
 REGISTER_CHUNK = int(os.getenv("W5_BENCH_REGISTER_CHUNK", "20000"))
 BACKLOG_PROBE = int(os.getenv("W5_BENCH_BACKLOG_PROBE", "1000"))
 QUEUE = "vector_index.initial_candidate_queue"
-INDEX_SCANS = ("Index Scan:", "Index Only Scan:")
 
 # 以 runtime 登入在資料庫內迴圈呼叫正式的 upload 契約；每批一個交易，避免單一交易過大。
 _CREATE_BATCH = """
@@ -72,6 +71,19 @@ SET status = 'completed', lease_token = gen_random_uuid(), lease_generation = ge
     lease_binding_id = :b, lease_expires_at = clock_timestamp() + interval '1 hour', completion_hash = repeat('a', 64)
 WHERE tenant_id = :t AND status = 'pending'
 """
+
+
+def _bench_tenant(admin):
+    """建立量測用租戶，並把工作階段效期延長到 7 天。
+
+    夾具預設 1 小時；百萬筆的建資料超過 1 小時後，upload_recovery 會依契約以 P1201 拒絕
+    （2026-12-26 實際發生）。候選查詢不看工作階段，延長效期不影響量測對象。
+    """
+    ctx = _new_tenant(admin)
+    with admin.begin() as db:
+        db.execute(text("UPDATE public.sessions SET expires_at = clock_timestamp() + interval '7 days' "
+                        "WHERE id = :s"), {"s": ctx.session})
+    return ctx
 
 
 def _completed(admin, tenant):
@@ -103,17 +115,21 @@ def _register_all(registrar):
 
 
 def _time_scan(engine, expected_rows=0):
-    """在 Registrar 登入下呼叫正式函式；關掉 statement_timeout 才能量到超過 5 秒的實際耗時。"""
+    """在 Registrar 登入下呼叫正式函式；關掉 statement_timeout 才能量到超過 5 秒的實際耗時。
+
+    函式本體會 ``SET LOCAL statement_timeout = '5000ms'``，對當次呼叫不生效，但會限制同交易之後的語句
+    （2026-12-26 實測：第二次呼叫在 5 秒被取消）。所以每次呼叫各用一個交易，並在呼叫前重新關掉逾時。
+    """
     samples = []
     with engine.connect() as db:
-        db.exec_driver_sql("SET statement_timeout = 0")
         for _ in range(REPEATS):
+            db.exec_driver_sql("SET LOCAL statement_timeout = 0")
             started = time.perf_counter()
             rows = db.execute(text("SELECT count(*) FROM vector_index.list_initial_candidates(:h, 50)"),
                               {"h": HYBRID_HASH}).scalar()
             samples.append((time.perf_counter() - started) * 1000)
+            db.rollback()
             assert rows == expected_rows
-        db.rollback()
     return samples
 
 
@@ -134,24 +150,27 @@ def _explain(admin):
     return {"execution_ms": round(top["Execution Time"], 1),
             "shared_hit": node.get("Shared Hit Blocks"), "shared_read": node.get("Shared Read Blocks"),
             "queue_scans": sorted(_scans_on(node, "initial_candidate_queue")),
-            "queue_loops": _loops_on(node, "initial_candidate_queue"), "sort_nodes": _count(node, "Sort")}
+            "queue_inner": _is_inner(node, "initial_candidate_queue"), "sort_nodes": _count(node, "Sort")}
 
 
-def _loops_on(node, relation):
-    """指定表的掃描節點被執行的最大次數。1 表示它是驅動端；大於 1 表示它只是巢狀迴圈的內側，
-    查詢其實由別的表驅動（2026-12-26 實測：佇列量與歷史量相當時，規劃器改由授權快照表循序掃描驅動）。"""
-    own = node.get("Actual Loops", 0) if node.get("Relation Name") == relation else 0
-    return max([own] + [_loops_on(child, relation) for child in node.get("Plans", [])])
+def _is_inner(node, relation, inner=False):
+    """指定表的掃描是否落在某個巢狀迴圈的內側。是的話，查詢其實由別的表驅動，佇列只是被逐筆查找
+    （2026-12-26 實測：佇列量與歷史量相當時，規劃器改由授權快照表循序掃描驅動）。
+    不用 Actual Loops 判斷：平行查詢下每個工作行程各算一次，驅動端的迴圈數也會大於 1。"""
+    if node.get("Relation Name") == relation:
+        return inner
+    children = node.get("Plans", [])
+    nested = node["Node Type"] == "Nested Loop"
+    return any(_is_inner(child, relation, inner or (nested and i > 0)) for i, child in enumerate(children))
 
 
 def _count(node, node_type):
     return (node["Node Type"] == node_type) + sum(_count(child, node_type) for child in node.get("Plans", []))
 
 
-def _queue_driven(explain):
-    """佇列必須以索引掃描、且作為驅動端（只執行一次）出現在計畫中。"""
-    scans = explain["queue_scans"]
-    return bool(scans) and all(s.startswith(INDEX_SCANS) for s in scans) and explain["queue_loops"] == 1
+def _buffers(explain):
+    """查詢讀取的共享緩衝頁數（命中加讀取）。與計畫形狀無關，是判斷成本是否隨資料量成長最直接的依據。"""
+    return (explain["shared_hit"] or 0) + (explain["shared_read"] or 0)
 
 
 def _outline(node):
@@ -202,7 +221,7 @@ def _regression(xs, ys):
 
 
 def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):  # noqa: F811
-    ctx = _new_tenant(admin)
+    ctx = _bench_tenant(admin)
     registrar, reg_engine, raw_engine = _registrar_login(admin, logins)
     points = []
     try:
@@ -259,15 +278,17 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
     first, last = points[0], points[-1]
     assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 5, (first, last)
     assert last["scan_ms_median"] <= first["scan_ms_median"] * 1.5 + 50, (first, last)
-    # 查詢必須由佇列「索引」驅動：佇列表要出現在計畫中、不得是循序掃描，而且是驅動端。
-    # 少量待登錄時只要求佇列是驅動端（成本隨待登錄量、不隨歷史量）：佇列只有數百筆時，
-    # 循序掃描後排序是合理的計畫，不要求走索引；另須在 Registrar 的 statement_timeout 之內。
-    for p in points:
-        assert _queue_driven(p["explain"]), p["explain"]
-        if "backlog_probe" in p:
-            probe = p["backlog_probe"]
-            assert probe["explain"]["queue_scans"] and probe["explain"]["queue_loops"] == 1, probe
-            assert probe["scan_ms_median"] < TIMEOUT_MS, probe
+    # 3) 讀取的緩衝頁數不得隨存量成長：這項與計畫形狀、快取、機器負載都無關。計畫中出現佇列表並不足以證明
+    #    成本與存量無關（佇列可能只是巢狀迴圈的內側，或被循序掃描），所以用頁數判定；
+    #    queue_scans／queue_inner／sort_nodes 只記錄供判讀。
+    assert _buffers(last["explain"]) <= _buffers(first["explain"]) * 1.5 + 200, (first, last)
+    assert all(p["explain"]["queue_scans"] for p in points), [p["explain"] for p in points]
+    # 少量待登錄（平常運作）：成本只能隨待登錄量、不得隨歷史量成長，且在 Registrar 的 statement_timeout 之內。
+    probes = [p["backlog_probe"] for p in points if "backlog_probe" in p]
+    for probe in probes:
+        assert probe["scan_ms_median"] < TIMEOUT_MS, probe
+        assert _buffers(probe["explain"]) <= _buffers(probes[0]["explain"]) * 1.5 + 2000, (probes[0], probe)
+        assert probe["explain"]["execution_ms"] <= probes[0]["explain"]["execution_ms"] * 1.5 + 20, (probes[0], probe)
 
 
 def test_w5_seed_at_0024_unregistered_backlog(admin):
@@ -280,7 +301,7 @@ def test_w5_seed_at_0024_unregistered_backlog(admin):
         pytest.skip("僅由隔離腳本在 0024 階段、設定 W5_BACKFILL_ROWS 時執行")
     with admin.connect() as db:
         assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0024_vector_initial_candidates"
-    ctx = _new_tenant(admin)
+    ctx = _bench_tenant(admin)
     try:
         t0 = time.perf_counter()
         _grow_to(admin, ctx, BACKFILL_ROWS)
@@ -337,8 +358,9 @@ def test_w5_backfill_queues_every_seeded_job_and_first_page_stays_fast(admin, lo
               "queue_analyzed_before_first_measure": analyzed_before,
               "before_analyze": before, "after_analyze": after}
     print("W5_BACKFILL " + json.dumps(result), flush=True)
-    # 斷言只針對 ANALYZE 之後（穩定狀態）：必須由佇列索引的有序掃描驅動、上方沒有排序（LIMIT 才能提早
-    # 停止），且在 Registrar 掃描交易的 statement_timeout 之內，否則回填後的存量永遠排不掉。
+    # 斷言只針對 ANALYZE 之後（穩定狀態）：取 50 筆的成本必須與佇列總量無關（LIMIT 提早停止），
+    # 以讀取頁數判定：每筆候選約 20～30 頁，50 筆不應超過 1 萬頁；並須在 Registrar 掃描交易的
+    # statement_timeout 之內，否則回填後的存量永遠排不掉。
     # ANALYZE 之前的數字只記錄、不斷言，由 TEST_EVIDENCE 判讀是否需要在升級程序補 ANALYZE。
     assert after["first_page_ms_median"] < TIMEOUT_MS, after
-    assert _queue_driven(after["explain"]) and after["explain"]["sort_nodes"] == 0, after
+    assert _buffers(after["explain"]) <= 10000, after
