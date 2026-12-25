@@ -163,7 +163,7 @@ ASP.NET Core Demo ERP 需具備 Transaction（交易）、Unique Constraint（�
 | 程序隔離與回收 | 本機 `systemd --system` 真實推論、核心硬截止、精確 cgroup 回收及 Fence；管理連線失聯在隔離的 `systemd --user` 實測 |
 | 發布與刪除邊界 | 向量完成只更新內部候選 head，`ready`／`current_version` 維持原發布契約，Cleaner DELETE 維持禁止 |
 
-專案負責人正式放行 `dev/m2-03` 含結案文件快轉合併至本機 `main`。合併須包含上述程式基準，結案提交只含文件。P3 float32 讀回溢位保留原封閉失敗行為，列為[非阻斷技術債](../development/issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。M2-04 尚未開始，後續工作依 [當前交接](../development/CURRENT_STATE.md#m2-04-接續開發)。
+專案負責人正式放行 `dev/m2-03` 含結案文件快轉合併至本機 `main`。合併須包含上述程式基準，結案提交只含文件。P3 float32 讀回溢位保留原封閉失敗行為，列為[非阻斷技術債](../development/issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md)。M2-04 尚未開始，後續工作依 [當前交接](../development/CURRENT_STATE_ARCHIVE.md#m2-04-接續開發)。
 
 ### 部署前必要驗收
 

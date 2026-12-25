@@ -86,7 +86,7 @@
 - Codex Architect、Security Reviewer 各自以 `gpt-6.1-sol / high` 完成最後增量唯讀複驗，兩角色及主代理均為 **PASS**。剩餘 P2 的異常 2xx 回覆已導入同一 Operation 的讀回對帳。最終覆核實跑專項 **21 passed、0 skipped** 與五個合成 HTTP／SQL 情境，承接既有整合與隔離證據。[實際執行紀錄與測試](TEST_EVIDENCE.md#2026-12-03-m2-03-最終獨立複驗)
 - 結案差異限於交接、驗收與 P3 紀錄，風險評分 0，產品程式、測試、Migration 及部署腳本沿用已驗收版本。結案驗證以文件差異、連結、機密掃描及 Git 整合為準，產品測試沿用最終覆核證據。
 - [P3 float32 讀回溢位](issues/M2-03-QDRANT-FLOAT32-READBACK-OVERFLOW.md) 保留為非阻斷技術債，維持現有 fail-closed（封閉失敗）行為。
-- 目標正式環境依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 補核。M2-04 尚未開始，接續入口見 [當前交接](CURRENT_STATE.md#m2-04-接續開發)。文件發布及 Cleaner DELETE 仍遵守各自的授權契約。
+- 目標正式環境依 [部署前必要驗收](../testing/ACCEPTANCE.md#部署前必要驗收) 補核。M2-04 尚未開始，接續入口見 [當前交接](CURRENT_STATE_ARCHIVE.md#m2-04-接續開發)。文件發布及 Cleaner DELETE 仍遵守各自的授權契約。
 
 ## 2026-12-03 M2-03 剩餘 P2 修正（Qdrant 2xx 異常 `result` 型別防呆與對帳保護）
 
