@@ -79,6 +79,25 @@ def test_reapplying_0028_is_rejected_by_anti_reapply_guard(admin):
             tx.rollback()
 
 
+def test_0028_refuses_to_replace_a_body_that_is_not_the_0025_version(admin):
+    """函式本體若已被之後的 Migration 改寫（不是 0025 的版本），重跑 0028 不得把它蓋回去。
+
+    在回滾的交易內把本體換成不含 0025 與 0028 特徵的內容，模擬版本表被誤操作後重跑的情況。
+    """
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            definition = db.scalar(text("SELECT pg_get_functiondef(to_regprocedure(:s))"), {"s": SIGNATURE})
+            head, sep, _ = definition.partition("AS $function$")
+            assert sep
+            db.connection.driver_connection.execute(head + "AS $function$ BEGIN RETURN; END $function$")
+            with pytest.raises(psycopg.Error) as exc:
+                db.connection.driver_connection.execute(SQL_0028.read_text(encoding="utf-8"))
+            assert "不是 0025 版本" in str(exc.value), str(exc.value)
+        finally:
+            tx.rollback()
+
+
 def test_0028_downgrade_is_forbidden():
     spec = importlib.util.spec_from_file_location("m0028", SQL_0028.with_suffix(".py"))
     module = importlib.util.module_from_spec(spec)
