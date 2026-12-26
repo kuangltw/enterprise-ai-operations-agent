@@ -336,6 +336,14 @@ M3 的 ERP API 全部唯讀。採購寫入、冪等鍵與單價欄位留待 M4�
 - **`0015_index_auth_consume`**：建立雙角色隔離機制（`agent_index_broker` 負責 `claim`、`issue_stage_permit`、`renew_stage_permit`、`fail`、`cancel_job`；`agent_index_writer` 負責 `finish` 與無原文 `reconcile_completion`）、`index_worker.broker_login_identities`／`broker_bindings` 單租戶登入綁定、`index_worker.stage_permits` 短期階段許可狀態機，以及 `public.document_chunks` 切分區塊表。所有核心函式採用 15 步共同線性鎖序、單次 `clock_timestamp()` 期限判定與 3VL 安全之 `compute_completion_hash`。既有未帶 grant 之 `0012` 工作保持隔離 fail closed；Cleaner `DELETE` 持續禁止，待獨立安全審查後方可另案評估。
 - **`0016_index_cancel_lease`**：新增 `index_worker.cancel_lease(j, tok, gen, binding, reason)`，強制於交易鎖下核對四維租約身分、活躍 `scope('index_broker')` 綁定與不可變 `index_auth_grant.accepted`，僅撤銷對應租約之 active `stage_permits`；同時撤銷 `agent_index_broker` 對 `index_worker.cancel_job(uuid, text)` 之 `EXECUTE` 權限，防止舊持有者影響新接手之租約與許可。
 
+## 10.1 向量工作候選佇列（Migration `0025_vector_candidate_queue`、`0028_vector_candidate_queue_scan`，已實作）
+
+DDL 以 [`0025_vector_candidate_queue.sql`](../../apps/api/migrations/versions/0025_vector_candidate_queue.sql) 與 [`0028_vector_candidate_queue_scan.sql`](../../apps/api/migrations/versions/0028_vector_candidate_queue_scan.sql) 為準，不在此重複。
+
+- `vector_index.initial_candidate_queue`：解析完成、尚未登錄向量工作的索引工作清單，主鍵 `(tenant_id, source_parse_job_id)`。由觸發器維護：索引工作完成時入列，建立向量授權（grant）時出列。佇列只是提示，不是授權依據。
+- `vector_index.list_initial_candidates(...)`：`SECURITY DEFINER`，只授權 `agent_runtime`。0028 起沿佇列索引依 `(parse_created_at, source_parse_job_id)` 走訪，每列以唯一鍵查找核對與入隊時相同的授權條件（五個授權世代、儲存鍵、上傳紀錄、尚無 grant），取滿 `p_limit` 即停。權威檢查仍在 `vector_index.accept_initial`。
+- 授權已失效的列不會出列，也不會被回傳；每次呼叫都要走過。部署限制與查核方式見 [GETTING_STARTED](../development/GETTING_STARTED.md#啟用向量工作登錄器m2-05-registrar)。
+
 ## 11. 待實作營運資料表與 Migration 限制
 
 `background_jobs`、`audit_logs`、`llm_usage`、`erp_tool_calls` 用於工作、稽核、成本與工具歷程。所有 Tenant 資料需補齊複合 `(tenant_id,id)` FK 或等效強制不變條件，並評估 PostgreSQL RLS（資料列層級安全）。

@@ -75,7 +75,46 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
 
    Registrar 遇到設定錯誤或權限不符時，會以非零碼退出，而且刻意不自動重啟（Fail-Closed）。如果狀態是 `exited`，查看 `logs vector-registrar` 的 `stage=` 與 `sqlstate=`。
 6. **選用：限定單一租戶。** 預設處理全部有效租戶。只有需要限定時，才加上 `-f docker-compose.workers.tenant.yml`，並設定 `VECTOR_REGISTRAR_TENANT_ID`。加了這個檔案卻沒設定時，Compose 會直接失敗。
-7. **已有大量文件、第一次啟用 Registrar 之前先確認待登錄量。** 升級到 0025 時，所有「解析完成、還沒有向量工作」的文件會回填進佇列。待登錄量很大時（實測 100 萬筆），Registrar 取第一頁會超過 5 秒逾時而無法開始處理，日誌會持續出現 `scan_failed … sqlstate=57014`。此問題尚未修正，見[說明](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)；預期存量超過約 5 萬筆且尚未啟用 Registrar 的部署，先不要啟用。待登錄量可由資料庫管理員查詢：`SELECT count(*) FROM vector_index.initial_candidate_queue;`
+7. **啟用前與啟用後都要查核「授權已失效的待登錄列數」。** 待登錄量本身已不是限制（Migration 0028，實測 100 萬筆待登錄時取一頁約 7～9 ms）。限制改為佇列中**授權已失效**的列：成員被改角色、移除或停用，文件被刪除等情況下，當事人已上傳、尚未登錄的工作不會被登錄，也不會自動離開佇列，Registrar 每次輪詢都要走過它們。[說明](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)
+   - **門檻**（開發機、熱快取、失效原因為成員世代不符的實測，每列約 0.1 ms）：全佇列失效列 **1 萬筆為警戒值**（每次輪詢約 1 秒資料庫 CPU）、**2 萬筆為上限**（約 2 秒）。實測 5 萬筆時 5.3～6.2 秒，已超過 5 秒逾時。其他失效原因與冷快取會更慢，正式主機須重新量測。
+   - **症狀**：日誌持續出現 `scan_failed … sqlstate=57014`，登錄停止且不會自行恢復。全庫模式下任一租戶的失效列會影響所有租戶；限定租戶模式只受該租戶影響。
+   - **快速查核**（Registrar 正常運作且已追上進度時，停留超過 10 分鐘的列幾乎都是失效列）：`SELECT count(*) FROM vector_index.initial_candidate_queue WHERE parse_created_at < now() - interval '10 minutes';`
+   - **精確查核**（唯讀，由資料庫管理員執行；條件與函式的授權檢查相同。佇列很大時較慢，請在離峰執行並自行設定 `statement_timeout`）：
+
+   ```sql
+   SELECT q.tenant_id, count(*) AS invalid_rows
+   FROM vector_index.initial_candidate_queue q
+   WHERE NOT EXISTS (
+         SELECT 1
+         FROM public.document_index_jobs dij
+         JOIN index_auth_grant.accepted ag
+           ON (ag.tenant_id, ag.job_id, ag.version_id) = (dij.tenant_id, dij.id, dij.document_version_id)
+         JOIN public.users u ON u.id = ag.actor_id AND u.status = 'active' AND u.auth_epoch = ag.user_epoch
+         JOIN public.tenants tn ON tn.id = dij.tenant_id AND tn.status = 'active' AND tn.auth_epoch = ag.tenant_epoch
+         JOIN public.memberships m ON (m.tenant_id, m.user_id) = (dij.tenant_id, ag.actor_id)
+          AND m.role IN ('admin', 'manager', 'staff') AND m.auth_epoch = ag.membership_epoch
+         JOIN public.documents d ON (d.tenant_id, d.id, d.owner_id, d.status) = (dij.tenant_id, ag.document_id, ag.actor_id, 'active')
+          AND d.auth_epoch = ag.document_epoch
+         JOIN public.document_user_acl dua ON (dua.tenant_id, dua.document_id, dua.user_id) = (dij.tenant_id, ag.document_id, ag.actor_id)
+          AND dua.auth_epoch = ag.acl_epoch
+         JOIN public.document_versions dv ON (dv.tenant_id, dv.document_id, dv.id) = (dij.tenant_id, ag.document_id, ag.version_id)
+          AND dv.recovery_managed AND dv.storage_status = 'stored'
+          AND (dv.storage_namespace, dv.active_storage_key, dv.storage_generation) = (ag.namespace, ag.storage_key, ag.generation)
+         WHERE (dij.tenant_id, dij.id, dij.created_at) = (q.tenant_id, q.source_parse_job_id, q.parse_created_at)
+           AND dij.status = 'completed' AND dij.completion_hash IS NOT NULL
+           AND EXISTS (SELECT 1 FROM public.document_storage_keys dsk
+             WHERE (dsk.namespace, dsk.storage_key, dsk.tenant_id, dsk.document_id, dsk.document_version_id, dsk.generation, dsk.state)
+                 = (ag.namespace, ag.storage_key, dij.tenant_id, ag.document_id, ag.version_id, ag.generation, 'live'))
+           AND EXISTS (SELECT 1 FROM upload_recovery.attempts ura
+             WHERE (ura.id, ura.tenant_id, ura.document_id, ura.version_id, ura.generation, ura.storage_key, ura.actor_id, ura.state)
+                 = (ag.attempt_id, dij.tenant_id, ag.document_id, ag.version_id, ag.generation, ag.storage_key, ag.actor_id, 'stored'))
+           AND NOT EXISTS (SELECT 1 FROM vector_index.grants vg
+                           WHERE vg.tenant_id = dij.tenant_id AND vg.source_parse_job_id = dij.id)
+   )
+   GROUP BY q.tenant_id ORDER BY invalid_rows DESC;
+   ```
+
+   - **超過門檻時**：目前沒有自動清除，也沒有受支援的手動清除程序。可先對未受影響的租戶改用限定租戶的 Registrar（第 6 點）；清除機制為待決定的提案（[W5-0025 設計](W5-0025-DESIGN.md) 提案 P1）。
 8. **升級 0025 失敗於鎖定時可直接重試。** Migration 0025 以 `LOCK TABLE … NOWAIT` 鎖表，autovacuum 正在處理相關資料表時會以 `LockNotAvailable` 立即失敗；整個 Migration 會回復，不留殘餘。大量寫入後先等 autovacuum 結束（或手動 `VACUUM ANALYZE`）再升級。回填 100 萬筆時約持有鎖 5 秒。
 9. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
 
@@ -90,7 +129,7 @@ Worker 與本機模型定義在獨立的 `docker-compose.agent.yml`。**此 Comp
    SELECT "Id", "Sku" FROM erp_products WHERE "Sku" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$';
    ```
 
-2. 執行 `docker compose run --rm agent-migrate`，資料庫版本需為 `0027_agent_worker_privilege`。升級時不得有其他資料庫連線。
+2. 執行 `docker compose run --rm agent-migrate`，資料庫版本需為 `0028_vector_candidate_queue_scan`（Worker 相關的是 `0027_agent_worker_privilege`）。升級時不得有其他資料庫連線。
 
    由 0026 升級時，若既有 Worker 登入屬於 `agent_runtime`，須先執行 `REVOKE agent_runtime FROM agent_worker;` 並關閉該連線，否則升級會中止。
 3. 以資料庫管理員建立 Worker 專用登入，不得與 API 共用，也不得使用 `IN ROLE`：
