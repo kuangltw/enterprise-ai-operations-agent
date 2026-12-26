@@ -40,13 +40,17 @@ pytestmark = pytest.mark.skipif(
 )
 
 CHECKPOINTS = [int(x) for x in os.getenv("W5_BENCH_CHECKPOINTS", "10000,50000,100000").split(",")]
-REPEATS = 5
+REPEATS = 10  # 同一連線連續呼叫：Registrar 是長連線，plpgsql 的語句第 6 次執行起可能改用通用計畫
 TIMEOUT_MS = 5000  # 與 Registrar 掃描交易的 statement_timeout 一致
 # 回填量測：在 0024 階段建立這麼多筆「completed 但未登錄」的工作，讓 0025 的回填全部入列（最壞情況）。
 BACKFILL_ROWS = int(os.getenv("W5_BACKFILL_ROWS", "0"))
 BACKFILL_SEED_FILE = "/tmp/w5_backfill_seed.json"
 REGISTER_CHUNK = int(os.getenv("W5_BENCH_REGISTER_CHUNK", "20000"))
 BACKLOG_PROBE = int(os.getenv("W5_BENCH_BACKLOG_PROBE", "1000"))
+# 回填量測在消化這麼多筆之後再量一次第一頁（0 表示不做）。
+BACKFILL_DRAIN = int(os.getenv("W5_BACKFILL_DRAIN", "20000"))
+# 失效列量測的各個量級；未設定時該測試略過。
+REVOKED_ROWS = [int(x) for x in os.getenv("W5_REVOKED_ROWS", "").split(",") if x]
 QUEUE = "vector_index.initial_candidate_queue"
 
 # 以 runtime 登入在資料庫內迴圈呼叫正式的 upload 契約；每批一個交易，避免單一交易過大。
@@ -119,47 +123,32 @@ def _register_all(registrar):
         assert stalled < 5, report
 
 
-def _time_scan(engine, expected_rows=0):
-    """在 Registrar 登入下呼叫正式函式；關掉 statement_timeout 才能量到超過 5 秒的實際耗時。
+_CALL = ("SELECT * FROM vector_index.list_initial_candidates(CAST(:h AS text), 50, CAST(:t AS uuid), "
+         "CAST(:a AS timestamptz), CAST(:j AS uuid))")
+
+
+def _call_params(tenant=None, after=None):
+    """after 為上一頁最後一列的 (parse_created_at, source_parse_job_id)；None 表示第一頁。"""
+    return {"h": HYBRID_HASH, "t": tenant, "a": after[0] if after else None, "j": after[1] if after else None}
+
+
+def _time_scan(engine, expected_rows=0, tenant=None, after=None, repeats=REPEATS):
+    """在 Registrar 登入下、同一連線連續呼叫正式函式；關掉 statement_timeout 才能量到超過 5 秒的實際耗時。
 
     函式本體會 ``SET LOCAL statement_timeout = '5000ms'``，對當次呼叫不生效，但會限制同交易之後的語句
     （2026-12-26 實測：第二次呼叫在 5 秒被取消）。所以每次呼叫各用一個交易，並在呼叫前重新關掉逾時。
+    回傳 (各次耗時, 最後一次呼叫的結果列)。
     """
-    samples = []
+    samples, rows = [], []
     with engine.connect() as db:
-        for _ in range(REPEATS):
+        for _ in range(repeats):
             db.exec_driver_sql("SET LOCAL statement_timeout = 0")
             started = time.perf_counter()
-            rows = db.execute(text("SELECT count(*) FROM vector_index.list_initial_candidates(:h, 50)"),
-                              {"h": HYBRID_HASH}).scalar()
+            rows = db.execute(text(_CALL), _call_params(tenant, after)).all()
             samples.append((time.perf_counter() - started) * 1000)
             db.rollback()
-            assert rows == expected_rows
-    return samples
-
-
-def _first_page_sql():
-    """取出 head 函式（0025）全租戶、無游標分支的查詢本體，LIMIT 固定為 50。"""
-    sql = open(os.path.join(os.path.dirname(__file__), "..", "migrations", "versions",
-                            "0025_vector_candidate_queue.sql"), encoding="utf-8").read()
-    start = sql.index("RETURN QUERY", sql.index("IF p_tenant_id IS NULL AND p_after_created_at IS NULL"))
-    return sql[start + len("RETURN QUERY"): sql.index("LIMIT p_limit;", start)] + "LIMIT 50"
-
-
-def _print_planned(admin, label):
-    """只做規劃、不執行（計畫很差時執行會花很久）：印出規劃器此刻選的計畫與估計列數，診斷用。"""
-    if os.getenv("W5_BENCH_PRINT_PLAN") != "1":
-        return
-    with admin.connect() as db:
-        plan = db.execute(text("EXPLAIN (FORMAT JSON) " + _first_page_sql())).scalar()
-        db.rollback()
-
-    def outline(node):
-        target = node.get("Index Name") or node.get("Relation Name")
-        return {"node": node["Node Type"] + (f" on {target}" if target else ""), "est_rows": node.get("Plan Rows"),
-                "children": [outline(child) for child in node.get("Plans", [])]}
-
-    print(f"W5_PLANNED {label} " + json.dumps(outline(plan[0]["Plan"])), flush=True)
+            assert len(rows) == expected_rows
+    return samples, rows
 
 
 def _refresh_stats(admin):
@@ -171,63 +160,36 @@ def _refresh_stats(admin):
         db.exec_driver_sql("ANALYZE" if mode == "all" else f"ANALYZE {QUEUE}")
 
 
-def _explain(admin):
-    """對 0025 定義的函式（之後的版本沒有重新定義）全租戶、無游標分支的查詢做 EXPLAIN (ANALYZE, BUFFERS)，取總時間、buffer 數與
-    驅動節點，證明查詢由佇列索引的有序掃描驅動。"""
-    with admin.connect() as db:
-        plan = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _first_page_sql())).scalar()
-        db.rollback()
+def _explain(engine, tenant=None, after=None):
+    """以 Registrar 登入對「函式呼叫本身」做 EXPLAIN (ANALYZE, BUFFERS)，取執行時間與讀取的緩衝頁數。
+
+    Function Scan 節點的頁數包含函式內所有語句的讀取量（含每次呼叫固定的閉包檢查），執行時間也含固定成本。
+    W5-0028 起函式改為游標逐筆驗權，沒有單一查詢語句可以單獨 EXPLAIN，所以量整個呼叫；
+    2026-12-26 以前的紀錄量的是 0025 的查詢語句本身（不含固定成本），兩者的絕對值不能直接比較。
+    先在同一連線呼叫 6 次再量：排除新連線填系統目錄快取的讀取，也讓函式內的語句進入可能改用通用計畫的狀態。
+    temp_blocks 必須為 0：游標若退化成排序整個佇列，排序可能落到暫存檔而不計入共享頁數。
+    """
+    params = _call_params(tenant, after)
+    with engine.connect() as db:
+        try:
+            for _ in range(6):
+                db.exec_driver_sql("SET LOCAL statement_timeout = 0")
+                db.execute(text(_CALL), params).all()
+                db.rollback()
+            db.exec_driver_sql("SET LOCAL statement_timeout = 0")
+            plan = db.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _CALL), params).scalar()
+        finally:
+            db.rollback()
     top = plan[0]
     node = top["Plan"]
-    if os.getenv("W5_BENCH_PRINT_PLAN") == "1":
-        print("W5_PLAN " + json.dumps(_outline(node)), flush=True)
-    return {"execution_ms": round(top["Execution Time"], 1),
+    return {"execution_ms": round(top["Execution Time"], 1), "rows": node.get("Actual Rows"),
             "shared_hit": node.get("Shared Hit Blocks"), "shared_read": node.get("Shared Read Blocks"),
-            "queue_scans": sorted(_scans_on(node, "initial_candidate_queue")),
-            "queue_inner": _is_inner(node, "initial_candidate_queue"), "sort_nodes": _count(node, "Sort")}
-
-
-def _is_inner(node, relation, inner=False):
-    """指定表的掃描是否落在某個巢狀迴圈的內側。是的話，查詢其實由別的表驅動，佇列只是被逐筆查找
-    （2026-12-26 實測：佇列量與歷史量相當時，規劃器改由授權快照表循序掃描驅動）。
-    不用 Actual Loops 判斷：平行查詢下每個工作行程各算一次，驅動端的迴圈數也會大於 1。"""
-    if node.get("Relation Name") == relation:
-        return inner
-    children = node.get("Plans", [])
-    nested = node["Node Type"] == "Nested Loop"
-    return any(_is_inner(child, relation, inner or (nested and i > 0)) for i, child in enumerate(children))
-
-
-def _count(node, node_type):
-    return (node["Node Type"] == node_type) + sum(_count(child, node_type) for child in node.get("Plans", []))
+            "temp_blocks": node.get("Temp Read Blocks", 0) + node.get("Temp Written Blocks", 0)}
 
 
 def _buffers(explain):
     """查詢讀取的共享緩衝頁數（命中加讀取）。與計畫形狀無關，是判斷成本是否隨資料量成長最直接的依據。"""
     return (explain["shared_hit"] or 0) + (explain["shared_read"] or 0)
-
-
-def _outline(node):
-    """把計畫樹縮成節點型別、對象、實際列數與迴圈數，用來判讀 LIMIT 是否提早停止（診斷用）。"""
-    label = node["Node Type"]
-    target = node.get("Index Name") or node.get("Relation Name")
-    if target:
-        label += f" on {target}"
-    if node.get("Join Type"):
-        label += f" [{node['Join Type']}]"
-    return {"node": label, "rows": node.get("Actual Rows"), "loops": node.get("Actual Loops"),
-            "removed": node.get("Rows Removed by Filter"), "sort_key": node.get("Sort Key"),
-            "children": [_outline(child) for child in node.get("Plans", [])]}
-
-
-def _scans_on(node, relation):
-    """列出計畫中掃描指定表的節點型別與索引名稱（例如 Index Scan on idx_initial_candidate_queue_created）。"""
-    found = set()
-    if node.get("Relation Name") == relation:
-        found.add(f"{node['Node Type']}:{node.get('Index Name', '-')}")
-    for child in node.get("Plans", []):
-        found |= _scans_on(child, relation)
-    return found
 
 
 def _registrar_login(admin, logins):  # noqa: F811
@@ -270,7 +232,6 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
             while (have := _completed(admin, ctx.tenant)) < target:
                 _grow_to(admin, ctx, min(target, have + REGISTER_CHUNK))
                 _refresh_stats(admin)
-                _print_planned(admin, f"before_register completed={min(target, have + REGISTER_CHUNK)}")
                 registered += _register_all(registrar)
             seed_s = time.perf_counter() - t0
             # 佇列表也更新統計：正式環境的 autovacuum 會在大量入列、出列後把它視為空表，
@@ -278,58 +239,53 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
             with admin.begin() as db:
                 for tbl in ("public.document_index_jobs", "index_auth_grant.accepted", "vector_index.grants", QUEUE):
                     db.exec_driver_sql(f"ANALYZE {tbl}")
-            samples = _time_scan(raw_engine)
+            samples, _ = _time_scan(raw_engine)
             points.append({"completed": _completed(admin, ctx.tenant), "registered_this_step": registered,
                            "seed_seconds": round(seed_s, 1), "scan_ms": [round(s, 1) for s in samples],
-                           "scan_ms_median": round(statistics.median(samples), 1), "explain": _explain(admin)})
+                           "scan_ms_median": round(statistics.median(samples), 1), "explain": _explain(raw_engine)})
             if BACKLOG_PROBE:
                 # 少量待登錄（平常運作的狀態）：大量歷史之上新增一小批，量取第一頁的耗時與計畫。
                 _grow_to(admin, ctx, points[-1]["completed"] + BACKLOG_PROBE)
                 with admin.begin() as db:
                     db.exec_driver_sql(f"ANALYZE {QUEUE}")
-                probe = _time_scan(raw_engine, expected_rows=min(50, BACKLOG_PROBE))
+                probe, _ = _time_scan(raw_engine, expected_rows=min(50, BACKLOG_PROBE))
                 points[-1]["backlog_probe"] = {
                     "queued": BACKLOG_PROBE, "scan_ms": [round(s, 1) for s in probe],
-                    "scan_ms_median": round(statistics.median(probe), 1), "explain": _explain(admin)}
+                    "scan_ms_median": round(statistics.median(probe), 1), "explain": _explain(raw_engine)}
                 _register_all(registrar)
             print("W5_POINT " + json.dumps(points[-1]), flush=True)
     finally:
         reg_engine.dispose()
         raw_engine.dispose()
 
-    # 函式每次呼叫都先做角色閉包安全檢查（0025 沿用 0024 的檢查），是與資料量無關的固定成本；
-    # 掃描成本以 EXPLAIN 的執行時間做線性回歸，固定成本取「總耗時 − 掃描時間」的中位數。
+    # EXPLAIN 量的是整個函式呼叫：每次呼叫固定的角色閉包檢查（與資料量無關）加上掃描。
+    # 以呼叫耗時對 completed 存量做線性回歸；斜率接近 0 才代表成本與存量無關。
     xs = [p["completed"] for p in points]
     ys = [p["explain"]["execution_ms"] for p in points]
-    overhead = statistics.median(p["scan_ms_median"] - p["explain"]["execution_ms"] for p in points)
     slope, intercept, correlation = _regression(xs, ys)
-    threshold = int((TIMEOUT_MS - overhead - intercept) / slope) if slope > 0 else None
-    result = {"points": points, "scan_ms_per_1k_rows": round(slope * 1000, 3), "scan_intercept_ms": round(intercept, 2),
-              "fixed_overhead_ms": round(overhead, 1), "estimated_rows_at_5s_timeout": threshold,
-              "correlation": correlation}
+    threshold = int((TIMEOUT_MS - intercept) / slope) if slope > 0 else None
+    result = {"points": points, "call_ms_per_1k_rows": round(slope * 1000, 3), "call_intercept_ms": round(intercept, 2),
+              "estimated_rows_at_5s_timeout": threshold, "correlation": correlation}
     print("W5_BENCH " + json.dumps(result), flush=True)
     with open("/tmp/w5_bench.json", "w", encoding="utf-8") as fh:
         json.dump(result, fh)
-    # W5-0025 驗收：空掃描不得隨 completed 存量明顯增加。分兩層檢查：
-    # 1) 掃描本身（EXPLAIN 執行時間，不含固定成本）：最大量級不得超過最小量級的 1.5 倍加 5 ms。
-    #    0024 在 10 倍存量時掃描成長約 14 倍（TEST_EVIDENCE 2026-12-08 W5），這個門檻足以分辨。
-    # 2) 函式總耗時（含固定的閉包檢查）：1.5 倍加 50 ms，容許快取與量測抖動。
+    # 驗收：空掃描不得隨 completed 存量明顯增加。
     # 成長判定是「最後一個量級對第一個量級」，只有一個檢查點時下列比較恆為真，所以直接失敗。
     assert len(points) >= 2, "W5_BENCH_CHECKPOINTS 至少要兩個量級才能判定成本是否隨存量成長"
     first, last = points[0], points[-1]
-    assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 5, (first, last)
+    # 1) 呼叫耗時（含固定的閉包檢查，約 200～400 ms）：1.5 倍加 50 ms，容許快取與量測抖動。
+    #    0024 在 10 倍存量時掃描成長約 14 倍（TEST_EVIDENCE 2026-12-08 W5），這個門檻足以分辨。
+    assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 50, (first, last)
     assert last["scan_ms_median"] <= first["scan_ms_median"] * 1.5 + 50, (first, last)
-    # 3) 讀取的緩衝頁數不得隨存量成長：這項與計畫形狀、快取、機器負載都無關。計畫中出現佇列表並不足以證明
-    #    成本與存量無關（佇列可能只是巢狀迴圈的內側，或被循序掃描），所以用頁數判定；
-    #    queue_scans／queue_inner／sort_nodes 只記錄供判讀。
+    # 2) 讀取的緩衝頁數不得隨存量成長：這項與計畫形狀、快取、機器負載都無關，是最直接的依據。
     assert _buffers(last["explain"]) <= _buffers(first["explain"]) * 1.5 + 200, (first, last)
-    assert all(p["explain"]["queue_scans"] for p in points), [p["explain"] for p in points]
+    assert all(p["explain"]["temp_blocks"] == 0 for p in points), [p["explain"] for p in points]
     # 少量待登錄（平常運作）：成本只能隨待登錄量、不得隨歷史量成長，且在 Registrar 的 statement_timeout 之內。
     probes = [p["backlog_probe"] for p in points if "backlog_probe" in p]
     for probe in probes:
-        assert probe["scan_ms_median"] < TIMEOUT_MS, probe
+        assert max(probe["scan_ms"]) < TIMEOUT_MS, probe
         assert _buffers(probe["explain"]) <= _buffers(probes[0]["explain"]) * 1.5 + 2000, (probes[0], probe)
-        assert probe["explain"]["execution_ms"] <= probes[0]["explain"]["execution_ms"] * 1.5 + 20, (probes[0], probe)
+        assert probe["explain"]["execution_ms"] <= probes[0]["explain"]["execution_ms"] * 1.5 + 50, (probes[0], probe)
 
 
 def test_w5_seed_at_0024_unregistered_backlog(admin):
@@ -375,36 +331,94 @@ def test_w5_backfill_queues_every_seeded_job_and_first_page_stays_fast(admin, lo
         queued = db.scalar(text(f"SELECT count(*) FROM {QUEUE} WHERE tenant_id = :t"), {"t": seed["tenant"]})
         size = db.scalar(text(f"SELECT pg_total_relation_size('{QUEUE}')"))
     assert queued == seed["rows"]
-    _, reg_engine, raw_engine = _registrar_login(admin, logins)
     expected = min(50, seed["rows"])
 
     def measure():
-        samples = _time_scan(raw_engine, expected_rows=expected)
-        return {"first_page_ms": [round(s, 1) for s in samples],
-                "first_page_ms_median": round(statistics.median(samples), 1), "explain": _explain(admin)}
+        """全庫第一頁、帶游標的下一頁、限定租戶的第一頁各量一次（對應函式的三個游標分支）。"""
+        out = {}
+        samples, rows = _time_scan(raw_engine, expected_rows=expected)
+        cursor = (rows[-1][2], rows[-1][1])
+        for name, kwargs in (("first_page", {}), ("next_page", {"after": cursor}),
+                             ("tenant_first_page", {"tenant": seed["tenant"]})):
+            if kwargs:
+                samples, _ = _time_scan(raw_engine, expected_rows=expected, **kwargs)
+            out[name] = {"ms": [round(x, 1) for x in samples], "ms_median": round(statistics.median(samples), 1),
+                         "explain": _explain(raw_engine, **kwargs)}
+        return out
 
+    registrar, reg_engine, raw_engine = _registrar_login(admin, logins)
     try:
-        # 0025 回填後沒有對佇列做 ANALYZE，升級剛完成時規劃器沒有佇列的統計資訊；autovacuum 之後才會補上。
-        # 兩種狀態分開量：前者是升級後第一段時間的實際狀況，後者是穩定後的狀況。
+        # 兩種統計狀態分開量：升級剛完成時佇列可能還沒有統計資訊，autovacuum 之後才會補上。
         with admin.connect() as db:
             analyzed_before = db.scalar(text(
                 "SELECT (last_analyze IS NOT NULL OR last_autoanalyze IS NOT NULL) FROM pg_stat_user_tables "
                 "WHERE schemaname = 'vector_index' AND relname = 'initial_candidate_queue'"))
-        before = measure()
+        measures = {"before_analyze": measure()}
         with admin.begin() as db:
             db.exec_driver_sql(f"ANALYZE {QUEUE}")
-        after = measure()
+        measures["after_analyze"] = measure()
+        # 消化一段之後再量：已登錄的列出列後，佇列索引前端會留下尚未回收的項目，取第一頁要先跳過它們。
+        drained = 0
+        while drained < BACKFILL_DRAIN:
+            report = registrar.run_once()
+            assert not report.early_backoff_triggered, report
+            assert report.accepted + report.replayed > 0, report
+            drained += report.accepted + report.replayed
+        if drained:
+            measures["after_draining"] = measure()
     finally:
         reg_engine.dispose()
         raw_engine.dispose()
     result = {"queued": queued, "queue_total_bytes": size, "seed_seconds": seed["seed_seconds"],
-              "queue_analyzed_before_first_measure": analyzed_before,
-              "before_analyze": before, "after_analyze": after}
+              "queue_analyzed_before_first_measure": analyzed_before, "drained": drained, **measures}
     print("W5_BACKFILL " + json.dumps(result), flush=True)
-    # 斷言只針對 ANALYZE 之後（穩定狀態）：取 50 筆的成本必須與佇列總量無關（LIMIT 提早停止），
-    # 以讀取頁數判定：每筆候選約 20～30 頁，50 筆不應超過 1 萬頁；並須在 Registrar 掃描交易的
-    # statement_timeout 之內，否則回填後的存量永遠排不掉。
-    # ANALYZE 之前的數字只記錄、不斷言，由 TEST_EVIDENCE 判讀是否需要在升級程序補 ANALYZE。
-    # Registrar 每一次掃描超過逾時都會被取消，所以每個樣本都必須在逾時之內；中位數只留作紀錄。
-    assert max(after["first_page_ms"]) < TIMEOUT_MS, after
-    assert _buffers(after["explain"]) <= 10000, after
+    # 取 50 筆的成本必須與佇列總量無關（取滿即停），以讀取頁數判定：每筆候選約 20～30 頁，
+    # 加上閉包檢查的固定讀取量，不應超過 1 萬頁；並且每個樣本都必須在 Registrar 掃描交易的
+    # statement_timeout 之內（超過就會被取消，回填後的存量永遠排不掉；中位數只留作紀錄）。
+    # 統計資訊更新前後都要成立：W5-0028 的設計目標就是不依賴統計資訊
+    # （0025 在 100 萬筆時，更新統計後反而從 1.2 秒變成 20 秒）。
+    for state, branches in measures.items():
+        for branch, measured in branches.items():
+            assert max(measured["ms"]) < TIMEOUT_MS, (state, branch, measured)
+            assert _buffers(measured["explain"]) <= 10000, (state, branch, measured)
+            assert measured["explain"]["temp_blocks"] == 0, (state, branch, measured)
+
+
+def test_w5_revoked_rows_at_queue_head_cost(admin, logins):  # noqa: F811
+    """量測（不設通過門檻）：授權已失效的列連續堆在佇列前端時，走過它們要多久。
+
+    這類列不會被回傳也不會出列，每次呼叫都要走過；超過 5 秒可走過的量時 Registrar 每次掃描都逾時。
+    結果用來訂部署限制（docs/development/issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md）。
+    做法：同一租戶逐級建立待登錄工作，再更新該成員的 membership 使授權世代改變，讓已上傳、尚未登錄的
+    工作全部失效（等同租戶管理員修改成員角色的效果）；限定租戶呼叫，函式必須走完全部失效列並回傳 0 筆。
+    """
+    if not REVOKED_ROWS:
+        pytest.skip("需要 W5_REVOKED_ROWS（以逗號分隔的失效列筆數）")
+    _, reg_engine, raw_engine = _registrar_login(admin, logins)
+    ctx = _bench_tenant(admin)
+    points = []
+    try:
+        for target in REVOKED_ROWS:
+            _grow_to(admin, ctx, target)
+            with admin.begin() as db:
+                db.execute(text("UPDATE public.memberships SET role = role WHERE tenant_id = :t AND user_id = :u"),
+                           {"t": ctx.tenant, "u": ctx.user})
+                db.exec_driver_sql("ANALYZE")
+            with admin.connect() as db:
+                queued = db.scalar(text(f"SELECT count(*) FROM {QUEUE} WHERE tenant_id = :t"), {"t": ctx.tenant})
+            assert queued == target
+            samples, _ = _time_scan(raw_engine, expected_rows=0, tenant=ctx.tenant, repeats=5)
+            explain = _explain(raw_engine, tenant=ctx.tenant)
+            median = statistics.median(samples)
+            points.append({"revoked_rows": target, "ms": [round(x, 1) for x in samples], "ms_median": round(median, 1),
+                           "explain": explain, "us_per_row": round(median * 1000 / target, 1),
+                           "pages_per_row": round(_buffers(explain) / target, 1)})
+            print("W5_REVOKED_POINT " + json.dumps(points[-1]), flush=True)
+    finally:
+        reg_engine.dispose()
+        raw_engine.dispose()
+    # 以最大量級的每列耗時換算 5 秒內可走過的失效列數（含固定成本，偏保守）。
+    last = points[-1]
+    result = {"points": points, "rows_walkable_in_5s": int(TIMEOUT_MS * 1000 / last["us_per_row"])}
+    print("W5_REVOKED " + json.dumps(result), flush=True)
+    assert all(p["explain"]["temp_blocks"] == 0 for p in points), points

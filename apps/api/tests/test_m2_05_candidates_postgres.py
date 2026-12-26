@@ -253,7 +253,7 @@ def test_upgrade_keeps_preexisting_data_and_lists_it(admin, logins):
 def test_candidate_function_postflight_facts_hold_at_head(admin):
     """0025 以相同簽章重建函式後，0024 建立的擁有者、安全屬性與 ACL 白名單必須維持不變。"""
     with admin.connect() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0027_agent_worker_privilege"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0028_vector_candidate_queue_scan"
         proc = db.execute(text("""SELECT p.oid, p.proowner::regrole::text AS owner, p.prosecdef, p.proconfig,
             p.prosrc, (SELECT count(*) FROM pg_proc q JOIN pg_namespace n ON n.oid = q.pronamespace
                        WHERE n.nspname='vector_index' AND q.proname='list_initial_candidates') AS overloads
@@ -268,8 +268,9 @@ def test_candidate_function_postflight_facts_hold_at_head(admin):
         for role, expected in (("public", False), ("agent_vector_worker", False), ("agent_runtime", True)):
             assert db.scalar(text("SELECT has_function_privilege(:r, :o, 'EXECUTE')"),
                              {"r": role, "o": proc["oid"]}) is expected
-        # 靜態 plpgsql：沒有動態 SQL，且 2x2 分支各為一個無 OR 的 RETURN QUERY。
-        assert proc["prosrc"].count("RETURN QUERY") == 4
+        # 靜態 plpgsql：沒有動態 SQL，且 2x2 分支各為一個無 OR 的靜態游標
+        # （W5-0028 起由 RETURN QUERY 改為游標逐筆驗權；游標版的其餘事實見 test_m2_05_queue_scan_postgres.py）。
+        assert proc["prosrc"].count("OPEN v_cur FOR") == 4 and "RETURN QUERY" not in proc["prosrc"]
         assert not __import__("re").search(r"(^|\s)EXECUTE\s+(format|'|\w+\s*\|\|)", proc["prosrc"], __import__("re").I)
         assert "p_after_created_at IS NULL OR" not in proc["prosrc"]
         assert "p_tenant_id IS NULL OR" not in proc["prosrc"]

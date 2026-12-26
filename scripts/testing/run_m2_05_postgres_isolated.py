@@ -156,7 +156,7 @@ def main() -> None:
                 # W5 效能量測（選用）：只在主機有設定時才傳入；未設定時 docker 不傳，壓測維持 skip。
                 # 用法：RUN_M2_05_BENCH=1 python scripts/testing/run_m2_05_postgres_isolated.py -k w5_empty -s
                 "-e", "RUN_M2_05_BENCH", "-e", "W5_BENCH_CHECKPOINTS", "-e", "W5_BENCH_SEED_BATCH",
-                "-e", "W5_BACKFILL_ROWS", "-e", "W5_BENCH_PRINT_PLAN",
+                "-e", "W5_BACKFILL_ROWS", "-e", "W5_BACKFILL_DRAIN", "-e", "W5_REVOKED_ROWS",
                 "-e", "W5_BENCH_REGISTER_CHUNK", "-e", "W5_BENCH_BACKLOG_PROBE", "-e", "W5_BENCH_STATS",
                 api_img,
                 "sh", "-c", cmd,

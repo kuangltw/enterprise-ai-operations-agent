@@ -1116,3 +1116,12 @@ def test_0025_protected_lists_add_only_the_candidate_queue():
     assert set(runs[0]) == set(PROTECTED_TABLES)
     for run in runs[1:]:
         assert set(run) == set(PROTECTED_TABLES_0025)
+
+
+def test_0028_protected_lists_match_0025():
+    """W5-0028：0028 以 CREATE OR REPLACE 重寫函式本體，閉包清單又多一份副本；函式閉包、Postflight 計數、
+    Postflight 零權限三份都必須與 0025 的 27 筆相同（Preflight 不再另列清單）。"""
+    runs = _protected_value_lists_in_0024(_SQL_0024.with_name("0028_vector_candidate_queue_scan.sql"))
+    assert [len(run) for run in runs] == [27, 27, 27]
+    for run in runs:
+        assert set(run) == set(PROTECTED_TABLES_0025)
