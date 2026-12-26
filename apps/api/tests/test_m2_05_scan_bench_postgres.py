@@ -273,10 +273,10 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
     # 成長判定是「最後一個量級對第一個量級」，只有一個檢查點時下列比較恆為真，所以直接失敗。
     assert len(points) >= 2, "W5_BENCH_CHECKPOINTS 至少要兩個量級才能判定成本是否隨存量成長"
     first, last = points[0], points[-1]
-    # 1) 呼叫耗時（含固定的閉包檢查，約 200～400 ms）：1.5 倍加 50 ms，容許快取與量測抖動。
-    #    0024 在 10 倍存量時掃描成長約 14 倍（TEST_EVIDENCE 2026-12-08 W5），這個門檻足以分辨。
-    assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 50, (first, last)
-    assert last["scan_ms_median"] <= first["scan_ms_median"] * 1.5 + 50, (first, last)
+    # 1) 呼叫耗時：同一連線第 2 次起，空掃描實測約 1 ms（閉包檢查的系統目錄查詢只在新連線第一次呼叫
+    #    花約 400 ms）。1.5 倍加 10 ms，容許量測抖動；0024 在 10 萬筆時是 1,500 ms，足以分辨。
+    assert last["explain"]["execution_ms"] <= first["explain"]["execution_ms"] * 1.5 + 10, (first, last)
+    assert last["scan_ms_median"] <= first["scan_ms_median"] * 1.5 + 10, (first, last)
     # 2) 讀取的緩衝頁數不得隨存量成長：這項與計畫形狀、快取、機器負載都無關，是最直接的依據。
     assert _buffers(last["explain"]) <= _buffers(first["explain"]) * 1.5 + 200, (first, last)
     assert all(p["explain"]["temp_blocks"] == 0 for p in points), [p["explain"] for p in points]
@@ -285,7 +285,7 @@ def test_w5_empty_scan_cost_does_not_grow_with_completed_backlog(admin, logins):
     for probe in probes:
         assert max(probe["scan_ms"]) < TIMEOUT_MS, probe
         assert _buffers(probe["explain"]) <= _buffers(probes[0]["explain"]) * 1.5 + 2000, (probes[0], probe)
-        assert probe["explain"]["execution_ms"] <= probes[0]["explain"]["execution_ms"] * 1.5 + 50, (probes[0], probe)
+        assert probe["explain"]["execution_ms"] <= probes[0]["explain"]["execution_ms"] * 1.5 + 20, (probes[0], probe)
 
 
 def test_w5_seed_at_0024_unregistered_backlog(admin):

@@ -63,6 +63,14 @@ DO $$ BEGIN
      OR to_regprocedure('vector_index.accept_initial(uuid,uuid,text,uuid)') IS NULL THEN
     RAISE EXCEPTION '0028 前置條件不符：缺少必要物件或 0025 尚未套用';
   END IF;
+
+  -- 前身必須是 0025 的本體（由佇列驅動的 RETURN QUERY 版）。版本表若被誤操作（例如 alembic stamp）後重跑，
+  -- 不得把之後的 Migration 改寫過的本體蓋回 0028。之後改寫此函式的 Migration 也應自帶前身檢查。
+  IF NOT EXISTS (SELECT FROM pg_proc p
+       WHERE p.oid = to_regprocedure('vector_index.list_initial_candidates(text,integer,uuid,timestamptz,uuid)')
+         AND p.prosrc LIKE '%RETURN QUERY%' AND p.prosrc LIKE '%vector_index.initial_candidate_queue%') THEN
+    RAISE EXCEPTION '0028 前置條件不符：候選查詢函式的本體不是 0025 版本';
+  END IF;
 END $$;
 
 -- ========== 候選查詢函式 ==========

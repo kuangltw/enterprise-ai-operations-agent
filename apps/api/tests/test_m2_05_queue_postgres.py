@@ -85,7 +85,7 @@ def test_upgrade_backfills_only_unregistered_completed_jobs(admin, logins):
 
 # ---------------------------------------------------------------- Migration 事實
 
-def test_head_is_0025_and_queue_objects_are_locked_down(admin):
+def test_queue_objects_from_0025_are_locked_down_at_head(admin):
     with admin.connect() as db:
         assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0028_vector_candidate_queue_scan"
         table = db.execute(text(f"""SELECT c.oid, c.relowner::regrole::text AS owner FROM pg_class c

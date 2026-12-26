@@ -251,7 +251,7 @@ def test_upgrade_keeps_preexisting_data_and_lists_it(admin, logins):
 
 
 def test_candidate_function_postflight_facts_hold_at_head(admin):
-    """0025 以相同簽章重建函式後，0024 建立的擁有者、安全屬性與 ACL 白名單必須維持不變。"""
+    """0025 重建、0028 替換函式本體之後，0024 建立的擁有者、安全屬性與 ACL 白名單必須維持不變。"""
     with admin.connect() as db:
         assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0028_vector_candidate_queue_scan"
         proc = db.execute(text("""SELECT p.oid, p.proowner::regrole::text AS owner, p.prosecdef, p.proconfig,

@@ -119,6 +119,8 @@ def test_first_page_cost_does_not_grow_with_queue_size(admin, logins):
     """待登錄量變成五倍，取第一頁（50 筆）讀取的頁數不得跟著成長。
 
     限定租戶呼叫，避免同一個資料庫中其他測試留下的佇列列影響比較。
+    本測試擋的是「逐列成本」與「取滿即停」。游標退化成先排序整個佇列在這個資料量下看不出來
+    （幾千筆的排序只讀幾十頁），那一項由函式本體形狀的檢查（必須 OPEN／FETCH）與百萬筆壓力量測把關。
     """
     _, engine = logins.registrar()
     ctx = _bench_tenant(admin)
@@ -182,3 +184,27 @@ def test_call_leaves_no_open_cursor_in_the_callers_transaction(admin, logins, te
                 assert db.execute(text("SELECT name FROM pg_cursors")).all() == []
         finally:
             db.rollback()
+
+
+def test_missing_close_would_leave_a_cursor_the_caller_can_see(admin, logins, tenant):
+    """反向驗證上一個測試抓得到問題：把函式的 CLOSE 拿掉，呼叫後 pg_cursors 就會多出一個游標。
+
+    在回滾的交易內替換函式並切換成 Registrar 身分呼叫，不影響其他測試；用來證明「無條件 CLOSE」
+    是必要的，而且 pg_cursors 檢查不是恆為空。
+    """
+    name, _ = logins.registrar()
+    _add_job(admin, tenant, "completed")
+    with admin.connect() as db:
+        tx = db.begin()
+        try:
+            definition = db.scalar(text("SELECT pg_get_functiondef(to_regprocedure(:s))"), {"s": SIGNATURE})
+            assert definition.count("CLOSE v_cur;") == 1
+            db.connection.driver_connection.execute(definition.replace("CLOSE v_cur;", "NULL;"))
+            db.exec_driver_sql(f'SET LOCAL SESSION AUTHORIZATION "{name}"')
+            rows = db.execute(text(
+                "SELECT * FROM vector_index.list_initial_candidates(CAST(:m AS text), 50, CAST(:t AS uuid))"),
+                {"m": HYBRID_HASH, "t": tenant.tenant}).all()
+            assert len(rows) == 1
+            assert db.scalar(text("SELECT count(*) FROM pg_cursors")) == 1
+        finally:
+            tx.rollback()
