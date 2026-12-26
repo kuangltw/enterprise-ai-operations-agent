@@ -3,20 +3,23 @@
 ## 2026-12-26 W5-0028 候選查詢沿佇列逐筆驗權（綁定程式快照 `26b395d`）
 
 - 範圍：Migration 0028 把 `vector_index.list_initial_candidates` 改為沿待登錄佇列的索引依序走訪、逐列驗權、取滿即停。[設計](W5-0028-DESIGN.md)、[審查](../reviews/w5-0028/IMPLEMENTATION_REVIEW_LOG.md)、[問題與殘留限制](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)
-- 快照：量測與 CI 比照、M3 回歸綁定 commit `26b395d`（tree `71108935ab6f75d03c11f3664a68f95a15a397d2`）。之後只新增一個測試（`7618bec`，`apps/api` tree `e7af76159def164a30f801ac14fb4b262abad0e7`，Migration 與產品程式未變），M2-05 回歸以 `7618bec` 重跑。執行時工作目錄有未提交的變更，全部是 `docs/` 下的文件。
+- 快照：三項量測綁定 commit `26b395d`（tree `71108935ab6f75d03c11f3664a68f95a15a397d2`）。之後依審查只新增測試與文件（`7618bec`、`1d8bf9d`、`13db04a`），Migration 與產品程式沒有變更；三項回歸以 `13db04a`（tree `491afc0da467afb56051ba04763f5f3510f4c51f`，`apps/api` tree `b71a34c0727529d0b733813cdd63f837451bdde5`）重跑。
+- 證據限制：量測執行時工作目錄有 1～2 個未提交的檔案，都是 `docs/` 下的文件，但紀錄只記了數量、沒有記清單。最終回歸的紀錄已列出清單（5 個，全在 `docs/` 與 README）。
 - 環境：Windows 11、Docker Desktop（WSL2）、`postgres:16-alpine` 拋棄式容器；量測加 `M2_05_PG_FAST=1`（關閉 fsync 等，只影響灌資料速度）。原始輸出保存在儲存庫外的 `~/w5-0025-evidence/2026-12-26-w5-0028/`。
-- 量測方法：以 Registrar 登入在同一連線連續呼叫函式 10 次（失效列為 5 次），耗時取第 2 次起的中位數；另以 `EXPLAIN (ANALYZE, BUFFERS)` 對函式呼叫取得讀取頁數（含函式內所有語句）與暫存檔用量。每頁 50 筆。
+- 量測方法：以 Registrar 登入在同一連線連續呼叫函式 10 次（失效列為 5 次），中位數取全部樣本（含新連線的第一次呼叫）；另以 `EXPLAIN (ANALYZE, BUFFERS)` 對函式呼叫取得讀取頁數（含函式內所有語句）與暫存檔用量。每頁 50 筆。
 
 ### 回歸
 
 | 項目 | 指令 | 快照 | 時間（+08:00） | 結果 | 結束碼 |
 |---|---|---|---|---|---|
 | 先紅：新測試在 0027 上 | `run_m2_05_postgres_isolated.py`（實作前） | 實作前工作目錄 | 11:08 | 4 failed、1 passed（成本測試 400／2,000 筆讀 14,291／53,213 頁） | 1（預期） |
-| M2-05 隔離回歸 | `python scripts/testing/run_m2_05_postgres_isolated.py` | `7618bec` | 13:08～13:09 | 單元 195 passed；整合 189 passed、3 skipped（壓力量測，需另行啟用）、0 failed | 0 |
-| M3 隔離回歸 | `python scripts/testing/run_m3_isolated.py` | `26b395d` | ～13:07 | 331 passed | 0 |
-| 比照 CI 的全部測試 | 拋棄式 PostgreSQL 16 與 Redis 7，`alembic upgrade head` 後 `pytest -p no:cacheprovider -q`（`RUN_POSTGRES_TESTS=1`、`RUN_REDIS_TESTS=1`，非 root 帳號） | `26b395d` | 11:33～11:35 | 1,045 passed、716 skipped（需專用隔離環境的專項，不代表通過）、0 failed | 0 |
+| M2-05 隔離回歸 | `python scripts/testing/run_m2_05_postgres_isolated.py` | `13db04a` | 13:19～13:20 | 單元 195 passed；整合 190 passed、3 skipped（壓力量測，需另行啟用）、0 failed | 0 |
+| M3 隔離回歸 | `python scripts/testing/run_m3_isolated.py` | `13db04a` | 13:20～13:22 | 331 passed | 0 |
+| 比照 CI 的全部測試 | 拋棄式 PostgreSQL 16 與 Redis 7，`alembic upgrade head` 後 `pytest -p no:cacheprovider -q -rs`（`RUN_POSTGRES_TESTS=1`、`RUN_REDIS_TESTS=1`，非 root 帳號；完整指令記在紀錄內） | `13db04a` | 13:22～13:24 | 1,046 passed、718 skipped（需專用隔離環境的專項，不代表通過）、0 failed | 0 |
 
-比照 CI 的第一次執行因只掛載 `apps/api`、測試找不到儲存庫的腳本而在收集階段中止（環境設定錯誤，紀錄封存為 `ci-like-failed-setup-20261226T1133.log`）；改掛整個儲存庫後通過。
+- 比照 CI 的結束碼直接取自 pytest；紀錄內附包裝的自我檢查（故意失敗時記為 1）。
+- 較早的執行紀錄保留在同一目錄：`26b395d` 的 M3 回歸（331 passed）與比照 CI（1,045 passed、716 skipped；該次包裝沒有傳回 pytest 的結束碼，只能依摘要行判定），`7618bec`、`1d8bf9d` 的 M2-05 回歸（189、190 passed）。
+- 比照 CI 的第一次執行因只掛載 `apps/api`、測試找不到儲存庫的腳本而在收集階段中止（環境設定錯誤，紀錄封存為 `ci-like-failed-setup-20261226T1133.log`）；改掛整個儲存庫後通過。
 
 ### 量測一：回填 100 萬筆待登錄後取一頁（驗收 1、2）
 
@@ -35,7 +38,7 @@
 | 同上 | 限定租戶第一頁 | 544.5 ms | 7.1～9.3 ms | 7.6 ms | 2,170 | 0 |
 
 - 每個樣本都低於 5 秒、讀取頁數都低於 1 萬頁（驗收 1 通過）。修正前（0025，快照 `a555c67`）為 1,156.7 ms／約 401 萬頁（無統計資訊）與 20,269.2 ms／約 2,804 萬頁（`ANALYZE` 後）。
-- 小量對照（2 萬筆待登錄，試跑於實作提交前的工作目錄）讀 1,726～1,829 頁；100 萬筆讀 2,016 頁，頁數不隨佇列大小成長（驗收 2 通過）。
+- 同一快照下，待登錄 1,000 筆讀 2,106～2,194 頁（量測二），100 萬筆讀 2,016～2,170 頁，頁數不隨佇列大小成長（驗收 2 通過）。
 - 每條新連線的第一次呼叫約 420～540 ms，之後約 7～9 ms。先前記錄的「固定成本約 220～280 ms」同屬新連線第一次呼叫的成本，Registrar 使用長連線，只發生一次。
 
 ### 量測二：空掃描不隨歷史存量成長（驗收 3）
@@ -60,13 +63,13 @@
 | 50,000 | 5,261～6,179 ms | 5,863.8 ms | 900,721 | 117.3 µs、18 頁 |
 | 100,000 | 9,912～11,827 ms | 11,137.9 ms | 2,101,181（其中 12,552 頁讀自磁碟） | 111.4 µs、21 頁 |
 
-- 線性換算 5 秒約可走 44,883 列；5 萬筆時 Registrar（逾時 5 秒）會每次掃描都失敗。
+- 線性換算 5 秒約可走 44,883 列；5 萬筆時 Registrar（逾時 5 秒）幾乎每次掃描都會失敗（6 個樣本中 1 個為 4,950 ms）。
 - 部署限制訂為警戒 1 萬筆、上限 2 萬筆（約為換算值的四成，留給冷快取與其他失效原因）。數值來自開發機、熱快取、單一失效原因；正式主機須重量。
 - 這是殘留限制，不是本次驗收條件；清除機制為待決定的提案。
 
 ### 審查與驗收結論
 
-- 設計審查與實作審查各一輪（architect、security-reviewer），皆為同模型獨立審查（備援），結論 CONDITIONAL PASS；發現的處置與文件複驗見[審查紀錄](../reviews/w5-0028/IMPLEMENTATION_REVIEW_LOG.md)。
+- 設計審查與實作審查各一輪（architect、security-reviewer），皆為同模型獨立審查（備援），結論 CONDITIONAL PASS；實作審查另有第 2 輪複驗。發現的處置見[審查紀錄](../reviews/w5-0028/IMPLEMENTATION_REVIEW_LOG.md)。
 - 驗收 1～4 全部通過。結論與交付限制見 [PROGRESS](PROGRESS.md#2026-12-26-w5-0028-候選查詢沿佇列逐筆驗權分支-devw5-0028-queue-scan)。
 
 ## 2026-12-26 W5-0025 壓力測試（綁定程式快照 `3b0dd16` 與 `a555c67`）

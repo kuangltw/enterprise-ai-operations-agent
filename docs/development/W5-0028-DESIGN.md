@@ -1,6 +1,6 @@
 # W5-0028 候選查詢改為沿佇列逐筆驗權（設計 v2）
 
-- 狀態：設計審查 CONDITIONAL PASS（architect、security 各 1 輪，同模型獨立審查，備援），v2 已納入全部發現，[紀錄](../reviews/w5-0028/DESIGN_REVIEW_LOG.md)。使用者 2026-12-26 核准採用[問題文件](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)的選項 A（設計提案 P10）。
+- 狀態：**已實作（Migration 0028），驗收 CONDITIONAL PASS（2026-12-26）**；[證據](TEST_EVIDENCE.md#2026-12-26-w5-0028-候選查詢沿佇列逐筆驗權綁定程式快照-26b395d)、[實作審查](../reviews/w5-0028/IMPLEMENTATION_REVIEW_LOG.md)。設計審查 CONDITIONAL PASS（architect、security 各 1 輪，同模型獨立審查，備援），v2 已納入全部發現，[紀錄](../reviews/w5-0028/DESIGN_REVIEW_LOG.md)。使用者 2026-12-26 核准採用[問題文件](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)的選項 A（設計提案 P10）。
 - 範圍：新增 Migration 0028，只改寫 `vector_index.list_initial_candidates` 的函式本體。不改資料表、索引、觸發器、授權、Registrar 程式與輪詢頻率。
 
 ## 1. 問題與驗收
