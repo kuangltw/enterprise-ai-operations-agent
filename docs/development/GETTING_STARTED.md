@@ -42,7 +42,7 @@ API 以獨立的 `AGENT_RUNTIME_DATABASE_URL` 登入。首次布建使用上述�
 
 Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並自動登錄，定義在獨立的 `docker-compose.workers.yml`（`workers` profile）。它只接專用的 `registrar-db` 網路（`internal: true` 加 `inhibit_ipv4`），只連得到 agent-db。設計見 [M2-05-DESIGN](M2-05-DESIGN.md)。
 
-1. 先完成上方「啟動」中的 `agent-migrate`，資料庫版本需在 `0024_vector_initial_candidates` 以上。
+1. 先完成上方「啟動」中的 `agent-migrate`，資料庫版本需為 `0028_vector_candidate_queue_scan`（較舊的版本在資料量大時會逾時，見第 7 點）。
 2. 以資料庫管理員帳號（`.env` 的 `AGENT_DB_USER`）建立專屬受限登入。屬性必須照設計文件，**不得使用 `CREATE ROLE … IN ROLE agent_runtime`**：它固定建立 `SET TRUE` 的成員關係，Registrar 因此可以 `SET ROLE agent_runtime`，違反設計。**Registrar 的啟動檢查不會擋下這種錯誤設定**（0024 只檢查連線當下是否已執行 `SET ROLE`），所以務必照下列 SQL 建立，並以下方的查核 SQL 確認。
 
    ```sql
@@ -75,9 +75,12 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
 
    Registrar 遇到設定錯誤或權限不符時，會以非零碼退出，而且刻意不自動重啟（Fail-Closed）。如果狀態是 `exited`，查看 `logs vector-registrar` 的 `stage=` 與 `sqlstate=`。
 6. **選用：限定單一租戶。** 預設處理全部有效租戶。只有需要限定時，才加上 `-f docker-compose.workers.tenant.yml`，並設定 `VECTOR_REGISTRAR_TENANT_ID`。加了這個檔案卻沒設定時，Compose 會直接失敗。
-7. **啟用前與啟用後都要查核「授權已失效的待登錄列數」。** 待登錄量本身已不是限制（Migration 0028，實測 100 萬筆待登錄時取一頁約 7～9 ms）。限制改為佇列中**授權已失效**的列：成員被改角色、移除或停用，文件被刪除等情況下，當事人已上傳、尚未登錄的工作不會被登錄，也不會自動離開佇列，Registrar 每次輪詢都要走過它們。[說明](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)
-   - **門檻**（開發機、熱快取、失效原因為成員世代不符的實測，每列約 0.1 ms）：全佇列失效列 **1 萬筆為警戒值**（每次輪詢約 1 秒資料庫 CPU）、**2 萬筆為上限**（約 2 秒）。實測 5 萬筆時 5.3～6.2 秒，已超過 5 秒逾時。其他失效原因與冷快取會更慢，正式主機須重新量測。
+7. **啟用前與啟用後都要查核「授權已失效的待登錄列數」。** 待登錄量本身已不是限制（Migration 0028，實測 100 萬筆待登錄時取一頁約 7～9 ms）。限制改為佇列中**授權已失效**的列：成員、使用者、租戶、文件或文件存取清單任一筆資料被更新時（例如變更成員角色——改成相同角色也算、移除或停用成員、發布同一文件的其他版本），相關的已上傳未登錄工作就會失效（發布造成失效是依程式路徑推論，尚未實測）。失效的工作不會被登錄，也不會自動離開佇列，Registrar 每次輪詢都要走過它們。[說明](issues/W5-0025-LARGE-BACKLOG-TIMEOUT.md)
+   - **門檻**（開發機、熱快取、失效原因為成員世代不符的實測，每列約 0.1 ms）：全佇列失效列 **1 萬筆為警戒值**（每次輪詢約 1 秒）、**2 萬筆為上限**（約 2 秒）。實測 5 萬筆時 5.3～6.2 秒，已超過 5 秒逾時。
+   - **這是持續的負擔**：沒有新文件時 Registrar 仍每 2 秒輪詢一次，每次都走過全部失效列。1 萬筆約長期占用三分之一個資料庫 CPU 核心，2 萬筆約半個核心。
+   - **其他失效原因更慢**：量測的失效原因在授權檢查中段就結束（每列 18～21 頁）。檢查走到最後才失敗的原因（例如儲存鍵或上傳紀錄狀態）每列成本接近合法列（約 40 頁、0.14～0.18 ms），估計 2 萬筆約 3～3.6 秒，仍低於逾時但餘裕較小；冷快取會更慢。正式主機須重新量測，並加量一種檢查走到最後才失敗的原因。
    - **症狀**：日誌持續出現 `scan_failed … sqlstate=57014`，登錄停止且不會自行恢復。全庫模式下任一租戶的失效列會影響所有租戶；限定租戶模式只受該租戶影響。
+   - **查核時機**：啟用前；啟用後每週一次；大量成員異動或 Registrar 停機之後。
    - **快速查核**（Registrar 正常運作且已追上進度時，停留超過 10 分鐘的列幾乎都是失效列）：`SELECT count(*) FROM vector_index.initial_candidate_queue WHERE parse_created_at < now() - interval '10 minutes';`
    - **精確查核**（唯讀，由資料庫管理員執行；條件與函式的授權檢查相同。佇列很大時較慢，請在離峰執行並自行設定 `statement_timeout`）：
 
@@ -114,7 +117,7 @@ Registrar 會掃描「解析完成、還沒有向量工作」的文件版本並�
    GROUP BY q.tenant_id ORDER BY invalid_rows DESC;
    ```
 
-   - **超過門檻時**：目前沒有自動清除，也沒有受支援的手動清除程序。可先對未受影響的租戶改用限定租戶的 Registrar（第 6 點）；清除機制為待決定的提案（[W5-0025 設計](W5-0025-DESIGN.md) 提案 P1）。
+   - **超過門檻時**：目前沒有自動清除，也沒有受支援的手動清除程序。可先調高輪詢間隔（`VECTOR_REGISTRAR_POLL_INTERVAL_SECONDS`，0.5～300 秒）降低持續負擔，但單次掃描超過 5 秒時無效；或改用限定租戶的 Registrar（第 6 點）優先恢復一個未受影響的租戶（一個 Registrar 只服務一個租戶；同時執行多個 Registrar 未經驗證）。清除機制為待決定的提案（[W5-0025 設計](W5-0025-DESIGN.md) 提案 P1）。
 8. **升級 0025 失敗於鎖定時可直接重試。** Migration 0025 以 `LOCK TABLE … NOWAIT` 鎖表，autovacuum 正在處理相關資料表時會以 `LockNotAvailable` 立即失敗；整個 Migration 會回復，不留殘餘。大量寫入後先等 autovacuum 結束（或手動 `VACUUM ANALYZE`）再升級。回填 100 萬筆時約持有鎖 5 秒。
 9. 部署到新的主機或 Engine 版本時，以 `RUN_M2_05_COMPOSE_TESTS=1`、`RUN_M2_05_COMPOSE_RUNTIME_TESTS=1` 重跑 `apps/api/tests/test_m2_05_cli_compose.py`，確認網路隔離仍然成立（W19）。
 
