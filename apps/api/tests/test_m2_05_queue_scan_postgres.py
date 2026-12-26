@@ -208,3 +208,37 @@ def test_missing_close_would_leave_a_cursor_the_caller_can_see(admin, logins, te
             assert db.scalar(text("SELECT count(*) FROM pg_cursors")) == 1
         finally:
             tx.rollback()
+
+
+# ---------------------------------------------------------------- 部署查核 SQL
+
+def invalid_rows_sql(function_body: str) -> str:
+    """由函式本體產生「佇列中授權已失效的列數（依租戶）」的查核 SQL。
+
+    做法是把逐列授權檢查原文的 v_q 換成佇列別名 q，再取反。部署說明（GETTING_STARTED）
+    刊載的查核 SQL 就是這個函式對 0028 本體的輸出；之後的 Migration 若改了授權條件，
+    必須用同樣方式重新產生文件中的 SQL。
+    """
+    match = re.search(r"IF EXISTS \(\s*(SELECT 1\s+FROM public\.document_index_jobs dij.*?)\n\s*\) THEN",
+                      function_body, re.S)
+    assert match, "找不到逐列授權檢查"
+    check = match.group(1).replace("v_q.", "q.")
+    return ("SELECT q.tenant_id, count(*) AS invalid_rows\nFROM vector_index.initial_candidate_queue q\n"
+            f"WHERE NOT EXISTS (\n      {check}\n)\nGROUP BY q.tenant_id ORDER BY invalid_rows DESC")
+
+
+def test_deployment_check_sql_counts_exactly_the_rows_the_function_skips(admin, logins, tenant):
+    """部署說明的查核 SQL 算出的失效列數，等於函式實際略過的列數。"""
+    _, engine = logins.registrar()
+    revoked = [_add_job(admin, tenant, "completed") for _ in range(3)]
+    with admin.begin() as db:
+        db.execute(text("""UPDATE public.documents SET status = 'deleted' WHERE tenant_id = :t AND id IN (
+            SELECT document_id FROM index_auth_grant.accepted WHERE job_id = ANY(:jobs))"""),
+                   {"t": tenant.tenant, "jobs": revoked})
+    valid = [_add_job(admin, tenant, "completed") for _ in range(2)]
+    with admin.connect() as db:
+        sql = invalid_rows_sql(db.scalar(text("SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(:s)"),
+                                         {"s": SIGNATURE}))
+        counts = {str(row[0]): row[1] for row in db.exec_driver_sql(sql)}
+    assert counts.get(str(tenant.tenant)) == 3
+    assert sorted(row[1] for row in _list(engine, tenant_id=tenant.tenant, limit=50)) == sorted(valid)
